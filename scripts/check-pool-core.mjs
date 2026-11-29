@@ -639,6 +639,15 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
     p({ gated: true, aborted: true, streamEnded: true }).reason === "stream-complete");
   ok("ux-v56 只有中途真断才延迟归还",
     p({ gated: true, aborted: true, streamEnded: false }).action === "delay");
+  ok("ux-v57 成功交付默认立即归还（tailMs 未设）",
+    p({ gated: true, aborted: true, streamEnded: true }).action === "release");
+  ok("ux-v57 配了会话尾则按 tailMs 延迟（且只延迟那么久）",
+    p({ gated: true, aborted: true, streamEnded: true, tailMs: 5000 }).delayMs === 5000
+      && p({ gated: true, aborted: true, streamEnded: true, tailMs: 5000 }).reason === "session-tail");
+  ok("ux-v57 会话尾不叠加在真中断上（真中断仍走 15-30s）",
+    p({ gated: true, aborted: true, streamEnded: false, tailMs: 5000 }).reason === "interrupted");
+  ok("ux-v57 无闸门路由不吃会话尾", p({ gated: false, aborted: true, streamEnded: true, tailMs: 5000 }).action === "release");
+  ok("ux-v57 tailMs=0 等于关闭", p({ gated: true, aborted: true, streamEnded: true, tailMs: 0 }).action === "release");
 }
 
 if (failed > 0) {

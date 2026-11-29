@@ -90,7 +90,7 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "burnExpiringFirst", "latch �
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "poolKindOf", "codearts 错误体归一为池词汇");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "codearts 区分 IAM 失效");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v56"', "内核版本标记已升 ux-v55");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v57"', "内核版本标记已升 ux-v55");
 // ux-v42：latch 让位条件必须是两级排序（当日桶 + 更早到期），不能退回只看 expiring 的窄条件。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "function ranksBefore", "两级排序比较器在位（ranksBefore）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "!burnsToday && !balanceAnchors.has(head.routeKey) && !ranksBefore(head, ordered[at])", "latch 让位同时看当日桶、均衡锚点与更早到期");
@@ -205,6 +205,10 @@ mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "inflightReleasePlan
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function inflightReleasePlan(", "ux-v56 归还算子已导出");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v56 流已跑完（宿主读完就走）即使 abort 也立即归还", "ux-v56 成功交付断言在位");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v56 只有中途真断才延迟归还", "ux-v56 真中断断言在位");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "reason: \"session-tail\"", "ux-v57 会话尾分支在位");
+mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "inflightTailMs: codeartsSessionTailMs(),", "ux-v57 CodeArts 会话尾已接线路由");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'ev: plan.reason === "session-tail" ? "route-inflight-tail" : "route-inflight-ghost"', "ux-v57 会话尾独立事件");
+mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v57 tailMs=0 等于关闭", "ux-v57 关闭断言在位");
 
 // ux-v29：路由「莫名其妙掉了」的三处根因回归闸。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "deepseek-v4-flash-official", "Trae 兜底 id 进白名单（不再静默过滤）");
