@@ -26,15 +26,23 @@ import {
   inflightReleasePlan,
 } from "../lib/shared/pool.js";
 import { HIDE_ALL_SENTINEL } from "../lib/shared/hidden.js";
-import { writeRegistryEntry, rollRegistryExpiry, registryExpiry } from "../lib/shared/expiry-registry.js";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { writeRegistryEntry, rollRegistryExpiry, registryExpiry, registryStatus } from "../lib/shared/expiry-registry.js";
+import { configureDshHome, dshHomeDir, dshHomePath, dshHomeStatus, tryDshHomeDir } from "../lib/shared/dsh-home.js";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// 自检封闭性：把 DSH 家目录指到临时目录 —— 否则账本 / 日志会落到仓库里（.dsh-unresolved）。
+// 必须写在任何断言之前：usage.js / pool.js 都是**调用时**才解析家目录的。
+process.env.DSH_HOME = mkdtempSync(join(tmpdir(), "dsh-check-home-"));
 // 自检封闭性：屏蔽操作员本机 pool-burn-first.json 覆盖层（ee4026d 之后顺序断言必须不受本地配置干扰）
 process.env.DSH_POOL_BURN_FIRST_DISABLE = "1";
 // 自检封闭性：同样屏蔽操作员本机 pool-expiry-real.json（ux-v55 的登记断言自带临时文件）
 process.env.DSH_POOL_EXPIRY_REGISTRY_DISABLE = "1";
+
+function fsExists(target) {
+  try { statSync(target); return true; } catch { return false; }
+}
 
 let failed = 0;
 function ok(label, cond, extra) {
@@ -648,6 +656,53 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
     p({ gated: true, aborted: true, streamEnded: false, tailMs: 5000 }).reason === "interrupted");
   ok("ux-v57 无闸门路由不吃会话尾", p({ gated: false, aborted: true, streamEnded: true, tailMs: 5000 }).action === "release");
   ok("ux-v57 tailMs=0 等于关闭", p({ gated: true, aborted: true, streamEnded: true, tailMs: 0 }).action === "release");
+}
+
+// ── ux-v58：家目录解析只有一处，且解析不到必须炸（Muse / Gemini 定稿门禁）────
+// 背景：以前六处各写一份「DSH_HOME 优先，否则 join(homedir(), '.dsh')」。宿主一旦用
+// --dsh-home 指到别的目录，任何一处回退成功都会造成「宿主写 A、插件读 B」而**没有报错**
+// —— 症状是面板一直显示政策估算、登记表像没生效。这里把三条门禁钉进自检：
+//   ① 不注入 + 无 DSH_HOME + 宿主包不可用 → dshHomeDir() 必须抛错（不许静默回退）；
+//   ② 注入 tmpDir 后，所有读盘落点都在 tmpDir 里，一棵目录都没有写进真家目录；
+//   ③ 登记表路径来自同一解析器（不再自己拼字符串）。
+{
+  const sentinelRoot = mkdtempSync(join(tmpdir(), "dsh-home-sentinel-"));
+  const savedDshHome = process.env.DSH_HOME;
+  const savedRegistry = process.env.DSH_POOL_EXPIRY_REGISTRY;
+  try {
+    delete process.env.DSH_HOME;
+    process.env.DSH_POOL_EXPIRY_REGISTRY = "";
+    configureDshHome(undefined);
+    let thrown = "";
+    try { dshHomeDir(); } catch (error) { thrown = error instanceof Error ? error.message : String(error); }
+    ok("ux-v58 解析不到家目录必须抛错（不静默回退 ~/.dsh）", thrown !== "", { thrown });
+    ok("ux-v58 报错文案点明拒绝静默回退", thrown.includes("拒绝静默回退"), { thrown });
+    ok("ux-v58 tryDshHomeDir 同名场景只返回 undefined", tryDshHomeDir() === undefined);
+    ok("ux-v58 dshHomePath 无家目录时返回 undefined", dshHomePath("x.json") === undefined);
+    ok("ux-v58 dshHomeStatus 不抛且带原因", (() => {
+      const st = dshHomeStatus();
+      return st.dir === undefined && typeof st.error === "string" && st.error !== "";
+    })());
+
+    // ② 注入后：登记表 / 日志 / 账本全部落到注入目录
+    // 先解掉文件顶部的 DISABLE（那是给其它断言封闭用的），否则登记表整条被关掉。
+    process.env.DSH_POOL_EXPIRY_REGISTRY_DISABLE = "";
+    configureDshHome(sentinelRoot);
+    ok("ux-v58 注入优先于一切", dshHomeDir() === sentinelRoot, { got: dshHomeDir() });
+    ok("ux-v58 dshHomePath 拼在注入目录下", dshHomePath("a", "b.json") === join(sentinelRoot, "a", "b.json"));
+    const status = registryStatus();
+    ok("ux-v58 登记表路径来自统一解析器", status.path === join(sentinelRoot, "pool-expiry-real.json"), status);
+    writeRegistryEntry("trae-home-test", { expiryAt: "2027-01-09T13:44:00.000Z", note: "注入目录写入", source: "test" });
+    const written = readFileSync(join(sentinelRoot, "pool-expiry-real.json"), "utf8");
+    ok("ux-v58 登记表真的写进注入目录", written.includes("trae-home-test"));
+    ok("ux-v58 注入目录外没有多写一棵 .dsh", !fsExists(join(sentinelRoot, ".dsh")));
+  } finally {
+    configureDshHome(undefined);
+    if (savedDshHome === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = savedDshHome;
+    if (savedRegistry === undefined) delete process.env.DSH_POOL_EXPIRY_REGISTRY; else process.env.DSH_POOL_EXPIRY_REGISTRY = savedRegistry;
+    process.env.DSH_POOL_EXPIRY_REGISTRY_DISABLE = "1";
+    try { rmSync(sentinelRoot, { recursive: true, force: true }); } catch {}
+  }
 }
 
 if (failed > 0) {

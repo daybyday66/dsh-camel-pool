@@ -1,3 +1,40 @@
+## 内核 ux-v58：家目录解析收敛到一处 + 补领队列不再空转（2026-11-29）
+
+- **现象**：① 面板上 trae / trae2 的到期日一直是「11-30 政策估算」，操作员登记表
+  ~/.dsh/pool-expiry-real.json 写了真实到期（特依安 2027-01-09 / dd 2026-12-11）却像没生效；
+  ② `.dsh-checkin-retry.json` 里 qoder1 留着一条 `{day:"2026-11-22", attempts:24}`，
+  每轮补领扫描都会再打一次上游、每次都失败，积分永远不增；③ 自检跑完会在仓库里留下
+  `.dsh-unresolved/.dsh-pool-usage.json`。
+- **根因 1（静默脑裂）**：家目录解析分散在六处，写法都是「`DSH_HOME` 优先，否则
+  `join(homedir(), ".dsh")`」。宿主一旦用 `--dsh-home` / 别处 `DSH_HOME` 指向另一棵目录，
+  任何一处回退成功就会「宿主写 A、插件读 B」——**没有任何报错**，表象就是登记表不生效。
+  独立跑 check 时宿主包 `@deepseek-ai/dsh-home-paths` 根本解析不到（软链目标随宿主升级消失），
+  所以旧代码只能靠回退「看起来能跑」，反而把回退分支当成了生产分支在测。
+- **根因 2（补领空转）**：`readRetryDoc` 只裁 `days`（保留最近 7 天），`pending` 永不清理；
+  而 `runCheckinRetrySweep` 的 due 过滤写的是 `if (p && p.day === day && p.attempts >= 24) return false`——
+  跨天残留的条目 `day` 不等于今天，上限判据永远不成立，于是它被当成「今天待补领」反复重试。
+- **修复**：
+  1. 新增 `lib/shared/dsh-home.js`：**全插件唯一**的家目录解析，顺序为
+     「显式注入 `configureDshHome()` → `DSH_HOME` → 宿主包 → 抛错（fail-fast）」，
+     删掉 `~/.dsh` 静默回退；`tryDshHomeDir()` 供日志/账本热路径使用，第一次解析失败打一条 warn。
+  2. `lib/index.js` 的 `apply()` 第一步就 `configureDshHome(resolveDshHome())`，完成宿主依赖注入。
+  3. 账本 `usage.js`、日志 `pool.js:logPath`、shim `poolShimPath`、登记表 `expiry-registry.js`、
+     qiniu key（`routes-builtin.js`）、gemini 三处（`index/quota/oauth/codeassist`）、
+     本机 burn-first 覆盖层全部改走该解析器；`burnFirstPath` 改为惰性求值（模块 import 早于注入）。
+  4. `panel.js` 的 `readRetryDoc` 增加 pending 清理（只留「今天 + attempts<24」），
+     due 过滤的上限判据改为只看 attempts，跨天记录不再空转。
+  5. `check-pool-core.mjs` 顶部把 `DSH_HOME` 指到临时目录，自检不再往仓库里写账本。
+- **测试**：`check-pool-core` 新增 10 条 ux-v58 断言（解析不到必须抛错 / 文案点明拒绝回退 /
+  tryDshHomeDir 返回 undefined / 注入优先于一切 / 登记表写进注入目录 / 注入目录外零写入）；
+  `check-all` 新增静态扫描闸（`lib/` 下禁 `homedir() + ".dsh"` 自拼，注释行豁免）与 7 条 mustContain 闸。
+  patch → ux-v58。
+- **留给 Muse / 云端复核**：① 家目录解析已按 k025 定稿改为「注入优先 + fail-fast」，请复核
+  `lib/index.js` 的注入时机是否早于所有读盘模块（目前是 apply() 第一段）；② `routes-builtin.js`
+  的 qiniu key 以前并列查 `DSH_HOME` 与 `~/.dsh` 两处，现已收成一处 —— 若有人把 key 只放在
+  `~/.dsh` 而宿主用别的 `--dsh-home`，会变成读不到（预期行为，但要确认不会误伤老用户）；
+  ③ pending 清理是「按天 + attempts」双条件，qoder 的「活动未开放」类 pending 到次日会被清掉，
+  是否符合预期请裁决。
+
 ## 内核 ux-v57：闸门补「上游会话尾」，把本地并发计数对齐上游会话（2026-11-29）
 
 - **现象**：ux-v56 让成功交付立即归还槽位后，CodeArts 的 `route-fail kind=capacity`
