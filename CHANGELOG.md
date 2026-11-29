@@ -1,3 +1,49 @@
+# 更新记录
+
+本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
+`patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
+
+## 补丁 ux-v58-fix：断链修正 + 同步建树重传闸（2026-11-29）
+
+**症状**：15:46 的 `0f4318c`（ux-v58 家目录收敛）推上 GitHub 后，插件重载直接 import 失败：
+
+```
+a plugin was already not running and still is not: dsh-camel-pool (dsh-camel-pool):
+failed to import: SyntaxError: The requested module '../../shared/pool.js'
+does not provide an export named 'tryDshHomeDir'
+```
+
+**两处根因（都出在 ux-v58 的搬家动作里）**：
+
+1. `lib/providers/gemini/{index,oauth,quota,codeassist}.js` 与 `lib/providers/pool/routes-builtin.js` 写成 `../shared/dsh-home.js`。
+   它们在 `lib/providers/xxx/` 下，`shared/` 在 `lib/shared/`，正确相对路径是 `../../shared/dsh-home.js`。
+   ESM 在静态解析期就断，所以是「插件压根 import 不进来」，不是运行时某个函数取不到。
+2. `lib/providers/pool/index.js` 把 `tryDshHomeDir` 塞进了 `../../shared/pool.js` 的导入块，而它住在 `shared/dsh-home.js`。
+   `shared/pool.js` 不导出该名字 → 链接期直接 SyntaxError，池 adapter 注册不上（provider 都没挂载，所有模型一次性消失）。
+
+**代价**：16:01:37 插件被判 import 失败而停摆；16:02:57 修好后重载才恢复。这是当天唯一一次真停摆。
+
+**修复**（`493ab69`）：
+
+- 五处 import 各补一层 `../`；`tryDshHomeDir` 归位到 `../../shared/dsh-home.js`。
+- 合入 `scripts/check-imports.mjs` 新增的 149 行静态闸：`stripComments` / `findUnresolvedRelativeImports` / `exportedNamesOf` / `findMissingExports`。
+  它同时查「相对路径指向的文件是否存在」与「导入名是否真的被该模块导出」，正好覆盖本次故障的两个面。
+
+**验证**：用 `git archive 0f4318c` 导出坏 HEAD 跑新闸 → `PATH FAIL: lib/providers/gemini/codeassist.js 导入了 ../shared/dsh-home.js` 等 5 条 +
+`check-imports: 5 处相对路径断链`，RC=1，精确复现线上故障；工作树跑同闸 → 断链 0 处、导出名对不上 0 处，RC=0；
+`git archive 493ab69` 快照跑 `npm run check` 全绿 —— 干净克隆可装。
+
+**同步基建**（`963aaaf`）：推 493ab69 时 GitHub 建树偶发
+`422 {"message":"tree.sha 0afe67e5… is not a valid blob"}`，而同一 sha 的 `GET /git/blobs/<sha>` 返回 200、内容与本地 `git cat-file blob` 逐字节相同（71369 bytes, equal=true）。
+已排除四种假设（blob 缺失 / 去掉 `base_tree` / `type` 字段 / 路径权限 —— 换成父提交 blob 立即 200），判定为 GitHub 侧新上传 blob 的可见性抖动。
+新增 `postTree()`：只识别 `is not a valid blob` 这一种 422 → 清 blob 缓存、强制重传涉及的 blob、按 1.2s / 2.4s / 3.6s 退避最多 4 次；其它 4xx 原样抛出，不掩盖真实错误。
+`buildTree`（全量/增量两条分支）与 `graftHead` 的建树统一走它，三处建树收成一个实现。
+
+**边界**：`493ab69` 刻意未带 `lib/shared/pool.js` 的本机 burn-first 覆盖层（68 行），该文件的 HEAD 版本原样保留 —— 提交内容与「干净克隆能装」这条要求一致。
+
+**自检**：`npm run check` 全绿（check-all / check-imports / check-pool-core / check-hardening / check-qoder-vault 14 / checkin-device 12 / checkin-claim 28 / check-index-fresh），
+`node --check scripts/gh-push.mjs` 通过。
+
 ## 内核 ux-v58：家目录解析收敛到一处 + 补领队列不再空转（2026-11-29）
 
 - **现象**：① 面板上 trae / trae2 的到期日一直是「11-30 政策估算」，操作员登记表
@@ -119,12 +165,6 @@
   Asia/Shanghai 24:00 为界，跨时区机器需确认；② `rollRegistryExpiry` 目前每次 `claimed` 都 +1 天，
   若同一天多次领取成功（多号共用 routeKey）会重复推进 —— 是否需要按 `day` 去重待裁决；
   ③ 登记表只覆盖 trae/trae2，qoder1/qoder2 的真实到期仍需用户截图后补录。
-
-# 更新记录
-
-本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
-`patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
-
 ## 内核 ux-v54：熔断快照按 TTL 过滤 + CodeArts「当日桶」只算今天到期的余额（2026-11-28）
 
 ### 症状
