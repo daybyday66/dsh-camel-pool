@@ -197,45 +197,83 @@ const modeOf = (sha, path) => {
   return out ? out.split(" ")[0] : "100644";
 };
 
-async function uploadBlob(sha, token, full, cache) {
-  if (cache.has(sha)) return cache.get(sha);
+async function uploadBlob(sha, token, full, cache, force = false) {
+  if (!force && cache.has(sha)) return cache.get(sha);
   const buf = execFileSync("git", ["cat-file", "blob", sha], { cwd: ROOT, maxBuffer: 1 << 28 });
   const made = await api("/repos/" + full + "/git/blobs", { method: "POST", body: JSON.stringify({ content: buf.toString("base64"), encoding: "base64" }) }, token);
   cache.set(sha, made.sha);
   return made.sha;
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * 建树重试闸。
+ * 现象：blob 刚上传完就 POST /git/trees，GitHub 偶发回
+ *   422 {"message":"tree.sha <sha> is not a valid blob"}
+ * 而同一个 sha 的 GET /git/blobs/<sha> 明明 200，稍后原样重发同一条请求就 200。
+ * 这是 GitHub 侧对象可见性的抖动，不是我们的树内容有问题 —— 但一次失败就会让
+ * 整个同步中断（2025-11-29 493ab69 卡在这里）。所以：识别该错误 → 清掉 blob 缓存
+ * 强制重传涉及的 blob → 指数退避重试。其它 4xx 一律照原样抛出，不掩盖真实错误。
+ */
+async function postTree(full, token, body, ctx = {}) {
+  const cache = ctx.cache ?? new Map();
+  const blobs = ctx.blobs ?? [];
+  let lastErr;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      return await api("/repos/" + full + "/git/trees", { method: "POST", body: JSON.stringify(body) }, token);
+    } catch (err) {
+      lastErr = err;
+      const msg = String((err && err.message) || "");
+      if (!/is not a valid blob/.test(msg)) throw err;
+      log("  建树被拒（not a valid blob），第 " + (attempt + 1) + " 次重试：重传 " + blobs.length + " 个 blob");
+      cache.clear();
+      for (const sha of blobs) {
+        try { await uploadBlob(sha, token, full, cache, true); } catch { /* 下一轮还会重试 */ }
+      }
+      await sleep(1200 * (attempt + 1));
+    }
+  }
+  throw lastErr;
+}
+
 async function buildTree(commitSha, parentSha, baseTree, token, full, cache) {
   if (baseTree === null) {
     const rows = git(["ls-tree", "-r", commitSha]).trim().split("\n").filter(Boolean);
     const entries = [];
+    const blobs = [];
     for (const row of rows) {
       const tab = row.indexOf("\t");
       const [mode, type, sha] = row.slice(0, tab).split(" ");
       const path = row.slice(tab + 1);
+      if (type === "blob") blobs.push(sha);
       entries.push({ path, mode, type, sha: type === "blob" ? await uploadBlob(sha, token, full, cache) : sha });
     }
-    return (await api("/repos/" + full + "/git/trees", { method: "POST", body: JSON.stringify({ tree: entries }) }, token)).sha;
+    return (await postTree(full, token, { tree: entries }, { cache, blobs })).sha;
   }
   const diff = git(["diff", "--name-status", parentSha, commitSha]).trim();
   if (!diff) return baseTree;
   const entries = [];
+  const blobs = [];
   for (const line of diff.split("\n")) {
     const [status, ...rest] = line.split("\t");
     if (status.startsWith("R") || status.startsWith("C")) {
       const [from, to] = rest;
       entries.push({ path: from, mode: "100644", type: "blob", sha: null });
       const sha = git(["rev-parse", commitSha + ":" + to]).trim();
+      blobs.push(sha);
       entries.push({ path: to, mode: modeOf(commitSha, to), type: "blob", sha: await uploadBlob(sha, token, full, cache) });
       continue;
     }
     const path = rest[0];
     if (status === "D") { entries.push({ path, mode: "100644", type: "blob", sha: null }); continue; }
     const sha = git(["rev-parse", commitSha + ":" + path]).trim();
+    blobs.push(sha);
     entries.push({ path, mode: modeOf(commitSha, path), type: "blob", sha: await uploadBlob(sha, token, full, cache) });
   }
   if (!entries.length) return baseTree;
-  return (await api("/repos/" + full + "/git/trees", { method: "POST", body: JSON.stringify({ base_tree: baseTree, tree: entries }) }, token)).sha;
+  return (await postTree(full, token, { base_tree: baseTree, tree: entries }, { cache, blobs })).sha;
 }
 
 /**
@@ -274,6 +312,7 @@ async function graftHead({ full, token, headSha, remoteSha }) {
   }
   const entries = [];
   const cache = new Map();
+  const blobs = [];
   let reused = 0;
   let uploaded = 0;
   for (const [path, info] of local) {
@@ -281,6 +320,7 @@ async function graftHead({ full, token, headSha, remoteSha }) {
       reused += 1;
       continue;
     }
+    blobs.push(info.sha);
     entries.push({ path, mode: info.mode, type: "blob", sha: await uploadBlob(info.sha, token, full, cache) });
     uploaded += 1;
   }
@@ -296,10 +336,7 @@ async function graftHead({ full, token, headSha, remoteSha }) {
   }
   const tree = entries.length === 0
     ? remoteTreeSha
-    : (await api("/repos/" + full + "/git/trees", {
-      method: "POST",
-      body: JSON.stringify({ base_tree: remoteTreeSha, tree: entries }),
-    }, token)).sha;
+    : (await postTree(full, token, { base_tree: remoteTreeSha, tree: entries }, { cache, blobs })).sha;
   const parts = splitCommit(headSha);
   const made = await api("/repos/" + full + "/git/commits", {
     method: "POST",
