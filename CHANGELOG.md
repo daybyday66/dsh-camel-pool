@@ -1,3 +1,32 @@
+## 内核 ux-v56：成功交付不再被误判成中断（闸门幽灵占槽 / route-inflight-ghost）（2026-11-29）
+
+- **现象**：DeepSeek-V4.1-Flash 单轮延迟忽高忽低（15–30s），日志里 `route-inflight-ghost`
+  与 `route-skip kind=capacity reason=inflight-full inflight=2 maxInflight=2` 交替出现，
+  请求在 codearts 与 workbuddy2 之间来回跳；11-29 单日 codearts 幽灵占槽 100 次。
+- **根因**：闸门槽位归还判据是 `interrupted = controller.signal.aborted`。但宿主（DSH）读到
+  SSE 的 `[DONE]` / `finish_reason` 就主动断开连接，而那时池还没走到 `res.end()`，
+  `res` 的 'close' 先触发且 `writableEnded` 仍为 `false`，`abortOnClientDisconnect`
+  （`lib/shared/http.js:115-117`）于是 abort 掉 controller —— **每一次成功响应**都被记成
+  「被打断」，槽位延迟 15–30s 才归还。实证：served 200 在 07:12:03.774 / 07:12:44.005 /
+  07:12:44.320，幽灵占槽紧跟其后 07:12:05.315 / 07:12:48.539 / 07:12:49.559。
+  `maxInflight=2` 的 CodeArts 被自己的成功请求锁死，新请求只能被 skip 到别的路由。
+- **修复**：新增纯函数 `lib/shared/pool.js#inflightReleasePlan({gated, aborted, streamEnded})`，
+  三条判据取代单一 abort：无闸门 → 立即归还；未 abort → 立即归还；上游流已跑完
+  （读到 `[DONE]` / `finish_reason` / reader done）→ 立即归还（`reason:"stream-complete"`）；
+  只有「中途真断」才保留 15–30s 延迟对齐上游回收相位。`lib/providers/pool/index.js` 在泵流
+  循环里维护 `streamEnded`（四个置位点：无 body、probe 已 done、reader done、终止块嗅探
+  `chunkText.includes("[DONE]") || /"finish_reason"\s*:\s*"/u`），finally 改为按 plan 执行，
+  并在 `stream-complete` 时补一条 `route-inflight-release` 便于验证。
+- **配套**：终止块嗅探与 `streamQuotaError` 复用同一份 `chunkText`，少一次 Buffer 解码。
+- **测试**：`check-pool-core` 新增 4 条断言（无闸门立即归还 / 有闸门未中断立即归还 /
+  流跑完即使 abort 也立即归还 / 只有中途真断才延迟）；`check-all` 升 patch 闸到 ux-v56
+  并加 6 条静态闸。`npm run check` 全绿。
+- **留给 Muse / 云端复核**：① 终止块嗅探只认 `[DONE]` 与 `finish_reason` 字段名，若上游改用
+  别的收尾标记（例如 Anthropic 的 `message_stop`）需补；② `streamEnded` 只在池的直连泵流路径
+  维护，聚合（agg）分支与 4xx 快速失败分支依赖 `aborted` 判据，未见幽灵占槽但请复核；
+  ③ 延迟归还本身仍是「相位对齐」的启发式，CodeArts 3 会话硬墙（TM.00001041）没被根治，
+  只是不再被自己的成功请求放大。
+
 ## 内核 ux-v55：真实到期登记表（operator-registry）+ 签到到账后到期日滚动 +1 天（2026-11-29）
 
 - **现象**：Trae 两个号在面板上到期日都显示「2026-11-30 15:59:59Z（估算）」。dd 的真实最早到期是
