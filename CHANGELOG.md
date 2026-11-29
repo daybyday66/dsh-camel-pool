@@ -3,6 +3,69 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 内核 ux-v59：开窗闸门 —— 按「单位时间开新会话数」排队（2026-11-29）
+
+**症状**：codearts 的 400 capacity（`TM.00001041` /「免费档同时只允许 3 个会话」）一直压不下去。
+- ux-v54 的 `maxInflight=2`、ux-v57 的 5000ms 会话尾都在跑，日志里 `route-skip inflight-full` 也确实在挡，
+  但 11-29 当天 codearts 仍然 `attempt 386 / served 277 / capacity 失败 108`（每次尝试 0.28 的概率撞墙）。
+
+**根因**（全量回放 2580 次 codearts attempt，基线失败率 27.8%）：
+
+- 按**瞬时并发**口径（含自身）：`conc=1` 共 2512 次、失败 27.0%；`conc=2` 只有 68 次、失败 55.9%。
+  —— 本机几乎从不真并发两条 codearts，`maxInflight=2` 这堵闸门根本没在挡事情。
+- 换成**最近 W 秒内开了几次**口径，墙的形状立刻出来（W=60s）：
+
+  | 60s 内第几次开 | n=1 | n=2 | n=3 | n=4 | n=5 | n=6 |
+  |---|---|---|---|---|---|---|
+  | 失败率 | 7% | 3% | 9% | **49%** | 76% | 92% |
+  | 样本 | 275 | 534 | 743 | 669 | 298 | 52 |
+
+  W=30s 同向：n=3 已 52%、n=4 93%。**失败率的分界线在「60 秒内开了第 4 次」，不在同时在线数上。**
+  上游限的是**会话创建速率**。
+
+**闸门选型**（放行那批 vs 拦下那批，全量模拟 2580 attempt）：
+
+| 策略 | 放行 | 放行失败率 | 拦下 | 拦下失败率 | 拦下被接住 | 拦下无服务 | 削减上游 |
+|---|---|---|---|---|---|---|---|
+| 现状 `tail5s` only | 2453 | 26.0% | 127 | 61.4% | 123 | 4 | 4.9% |
+| `tail5s` + 3/60s | 2018 | 11.0% | 562 | 88.1% | 555 | 7 | 21.8% |
+| `tail5s` + 2/60s | 1510 | 7.3% | 1070 | 56.6% | 1060 | 10 | 41.5% |
+| `tail10s` + 3/60s | 1872 | 19.0% | 708 | 50.8% | 702 | 6 | 27.4% |
+| `tail20s` only | 1546 | 21.5% | 1034 | 37.1% | 1026 | 8 | 40.1% |
+
+采用 **`tail5s` + 60 秒内最多 3 次**：放行失败率 26.0% → 11.0%（砍掉 58% 的撞墙），
+拦下的 562 次里 555 次在 15s 内被别的路由 served 接住，仅 7 次（0.27% attempt）无服务。
+不把尾闸加长：`tail10s + 3/60s` 的放行失败率反而升到 19.0% —— 尾闸变长会搅乱窗口信号。
+也不能收成 2/60s：拦掉 41.5% 的尝试、10 次无服务，省下的配额不值这个风险。
+
+**旁证：capacity 失败本身几乎不丢单。** codearts capacity 共 207 次，207/207 在 15s 内被任意路由
+served 接住（≤3s 121 次 58.5%、≤10s 204 次 98.6%），15s 内无 served 的真掉单为 0；
+严口径（8s 内切非 codearts 路由且该 attempt 8s 内 served）202/207 = 97.6%。
+所以这次治理目标是**省上游配额与日志噪声**，不是救请求 —— 这也是为什么宁可跳过、不重试。
+
+**改动**：
+
+- `lib/shared/pool.js` 新增 `openWindowPlan({ stamps, now, maxOpens, windowMs })`（纯判据）、
+  `acquireRouteOpenWindow(routeKey, maxOpens, windowMs)`（**取号即记账**，满额返回 `null`）、
+  `openWindowCountOf(routeKey, windowMs)`（状态/日志用）。
+  窗口槽位**不归还**：它按时间自然过期，不是信号量 —— 这是它和 `acquireRouteInflight` 的本质区别。
+- `lib/providers/codearts/index.js` 新增 `codeartsMaxOpens()`（默认 3，env `DSH_CODEARTS_MAX_OPENS`，0=关）
+  与 `codeartsOpenWindowMs()`（默认 60000，env `DSH_CODEARTS_OPEN_WINDOW_MS`，0=关），
+  接进 `codeartsRoute()` 的 `maxOpens` / `openWindowMs`。
+- `lib/providers/pool/index.js` 在**取得 inflight 槽位之后、发请求之前**查窗口，满就跳过并记
+  `route-skip reason="open-window-full"`（`kind: "capacity"`，不记熔断 —— 忙 ≠ 坏）。
+  取号排在 inflight 之后是有意的：否则「槽位满被跳过」的 attempt 也会白烧一格窗口
+  （11-29 全天 codearts 有 75 次 `inflight-full` 跳过），闸门会越收越紧。
+- `patch` 标记升 `ux-v59`；`scripts/check-all.mjs` 加 9 条静态断言，
+  `scripts/check-pool-core.mjs` 加 9 条运行时断言（窗口滑动、满额即拦、取号即记账、时钟回拨不放大闸门）。
+
+**验证**：`npm run check` 全绿（check-all / check-imports / check-pool-core / check-hardening /
+check-qoder-vault 14 / checkin-device 12 / checkin-claim 28 / check-index-fresh），
+`node --check` 三个改动文件通过。
+
+**边界**：闸门只在路由声明 `maxOpens` + `openWindowMs` 时生效；未声明的路由行为完全不变。
+本轮只有 codearts 声明了这两个字段，其余七条路由不受影响。
+
 ## 补丁 ux-v58-fix：断链修正 + 同步建树重传闸（2026-11-29）
 
 **症状**：15:46 的 `0f4318c`（ux-v58 家目录收敛）推上 GitHub 后，插件重载直接 import 失败：

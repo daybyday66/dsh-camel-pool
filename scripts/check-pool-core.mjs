@@ -24,6 +24,9 @@ import {
   breakerSnapshot,
   expiringToday,
   inflightReleasePlan,
+  openWindowPlan,
+  acquireRouteOpenWindow,
+  openWindowCountOf,
 } from "../lib/shared/pool.js";
 import { HIDE_ALL_SENTINEL } from "../lib/shared/hidden.js";
 import { writeRegistryEntry, rollRegistryExpiry, registryExpiry, registryStatus } from "../lib/shared/expiry-registry.js";
@@ -658,6 +661,28 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
   ok("ux-v57 tailMs=0 等于关闭", p({ gated: true, aborted: true, streamEnded: true, tailMs: 0 }).action === "release");
 }
 
+// ── ux-v59：开窗闸门（单位时间内开新会话数）────────────────────────────────
+// 11-29 全量回放 2580 次 codearts attempt，失败率的分界线在「最近 60 秒内开了第 4 次」
+// （n=1 7% / n=2 3% / n=3 9% / n=4 49% / n=5 76%），而瞬时并发 conc=2 全场只出现 68 次
+// —— 墙按创建速率计，不按同时在线计。这组断言钉住三件事：窗口按时间滑动、满额即拦、
+// 取号与记账是同一步（只判不记等于闸门失效）。
+{
+  const T0 = 1_700_000_000_000;
+  const plan = (stamps, maxOpens, windowMs, now = T0) => openWindowPlan({ stamps, now, maxOpens, windowMs });
+  ok("ux-v59 未声明上限 = 不设闸门", plan([T0 - 1, T0 - 2, T0 - 3, T0 - 4], 0, 60_000).action === "allow");
+  ok("ux-v59 窗口长度 0 = 不设闸门", plan([T0 - 1, T0 - 2, T0 - 3, T0 - 4], 3, 0).action === "allow");
+  ok("ux-v59 60s 内第 4 次被拦", plan([T0 - 1_000, T0 - 2_000, T0 - 3_000, T0 - 4_000], 3, 60_000).reason === "open-window-full");
+  ok("ux-v59 60s 内前 3 次放行", plan([T0 - 1_000, T0 - 2_000], 3, 60_000).action === "allow");
+  ok("ux-v59 窗口按时间滑动（61s 前的记录不算）", plan([T0 - 61_000, T0 - 62_000, T0 - 63_000], 3, 60_000).action === "allow");
+  ok("ux-v59 未来时间戳不参与计数（时钟回拨不放大闸门）", plan([T0 + 5_000, T0 + 6_000, T0 + 7_000], 3, 60_000).recent === 0);
+  const seam = "ux-v59-seam-test";
+  ok("ux-v59 取号即记账（allow 后再查就少一格）",
+    acquireRouteOpenWindow(seam, 2, 60_000, T0)?.action === "allow"
+      && acquireRouteOpenWindow(seam, 2, 60_000, T0 + 1)?.action === "allow"
+      && acquireRouteOpenWindow(seam, 2, 60_000, T0 + 2) === null);
+  ok("ux-v59 满窗时不再记账（窗口不会越拦越长）", openWindowCountOf(seam, 60_000, T0 + 3) === 2, openWindowCountOf(seam, 60_000, T0 + 3));
+  ok("ux-v59 窗口过期后自动恢复", acquireRouteOpenWindow(seam, 2, 60_000, T0 + 60_001)?.action === "allow");
+}
 // ── ux-v58：家目录解析只有一处，且解析不到必须炸（Muse / Gemini 定稿门禁）────
 // 背景：以前六处各写一份「DSH_HOME 优先，否则 join(homedir(), '.dsh')」。宿主一旦用
 // --dsh-home 指到别的目录，任何一处回退成功都会造成「宿主写 A、插件读 B」而**没有报错**
