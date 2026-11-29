@@ -90,7 +90,7 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "burnExpiringFirst", "latch �
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "poolKindOf", "codearts 错误体归一为池词汇");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "codearts 区分 IAM 失效");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v54"', "内核版本标记已升 ux-v54");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v55"', "内核版本标记已升 ux-v55");
 // ux-v42：latch 让位条件必须是两级排序（当日桶 + 更早到期），不能退回只看 expiring 的窄条件。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "function ranksBefore", "两级排序比较器在位（ranksBefore）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "!burnsToday && !balanceAnchors.has(head.routeKey) && !ranksBefore(head, ordered[at])", "latch 让位同时看当日桶、均衡锚点与更早到期");
@@ -186,6 +186,16 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function expiringToda
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "r.endTimeMs <= dayEndMs", "CodeArts 只把今天到期的余额标成当日桶");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v54 已过期的熔断条目不进状态快照", "熔断快照 TTL 断言在位");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v54 套餐期末到期不算当日桶", "当日桶边界断言在位");
+
+// ux-v55：操作员登记的真实到期覆盖政策估算（trae/qoder 上游不返逐包到期）。
+mustContain(path.join(ROOT, "lib/shared/expiry-registry.js"), "export function registryExpiry(routeKey)", "登记读取函数在位");
+mustContain(path.join(ROOT, "lib/shared/expiry-registry.js"), "export function rollRegistryExpiry(routeKey, days = 1)", "签到滚动 +1 天函数在位");
+mustContain(path.join(ROOT, "lib/shared/expiry-registry.js"), "pool-expiry-real.json", "登记文件路径约定在位");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), 'import { registryExpiry } from "./expiry-registry.js";', "池内核接入登记表");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "const reg = registryExpiry(route?.key);", "extractCredits 按路由查登记");
+mustContain(path.join(ROOT, "lib/panel.js"), "rollRegistryExpiry(id, 1)", "签到到账后滚动登记到期日");
+mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v55 登记值覆盖政策估算", "登记覆盖估算断言在位");
+mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v55 签到滚动 +1 天", "签到滚动断言在位");
 
 // ux-v29：路由「莫名其妙掉了」的三处根因回归闸。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "deepseek-v4-flash-official", "Trae 兜底 id 进白名单（不再静默过滤）");

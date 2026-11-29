@@ -25,10 +25,15 @@ import {
   expiringToday,
 } from "../lib/shared/pool.js";
 import { HIDE_ALL_SENTINEL } from "../lib/shared/hidden.js";
-import { readFileSync } from "node:fs";
+import { writeRegistryEntry, rollRegistryExpiry, registryExpiry } from "../lib/shared/expiry-registry.js";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // 自检封闭性：屏蔽操作员本机 pool-burn-first.json 覆盖层（ee4026d 之后顺序断言必须不受本地配置干扰）
 process.env.DSH_POOL_BURN_FIRST_DISABLE = "1";
+// 自检封闭性：同样屏蔽操作员本机 pool-expiry-real.json（ux-v55 的登记断言自带临时文件）
+process.env.DSH_POOL_EXPIRY_REGISTRY_DISABLE = "1";
 
 let failed = 0;
 function ok(label, cond, extra) {
@@ -582,6 +587,42 @@ ok("ee4026d: isQueuedRejection 出口映射 capacity", /return\s+['"]capacity['"
 ok("ee4026d: 池分类器保留 capacity 分类通道", classifierSrc.includes("capacity"), "classifier missing capacity branch");
 ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_?000|capacity\s*:\s*20000/.test(readFileSync(new URL("../lib/shared/pool.js", import.meta.url), "utf8")));
 
+
+// ── ux-v55：操作员登记的真实到期覆盖政策估算 + 签到滚动 +1 天 ──────────
+// trae/qoder 上游不返逐包到期，面板以前一律显示「当前自然月末」估算，把 dd（12/11）
+// 和特依安（2027/01/09）当成同一天。登记值必须覆盖估算、标非估算来源，并且 credited>0 后 +1 天。
+{
+  const tmp = mkdtempSync(join(tmpdir(), "dsh-reg-"));
+  const regFile = join(tmp, "pool-expiry-real.json");
+  process.env.DSH_POOL_EXPIRY_REGISTRY_DISABLE = "";
+  process.env.DSH_POOL_EXPIRY_REGISTRY = regFile;
+  const mk = (key) => ({
+    key, kind: "trae", providerId: key, channelId: key, displayName: key, priority: 1,
+    chatUrl: () => "http://127.0.0.1/", token: async () => "t",
+    models: () => [{ id: MODEL, name: "DeepSeek-V4.1-Flash", contextWindow: 1000, maxTokens: 100, input: ["text"], reasoning: false }],
+    hidden: () => [], status: async () => ({ status: "signed-in" }),
+    credits: async () => ({ status: "signed-in", credits: { remaining: 1000, total: 2000 } }),
+  });
+  const relReg = registerPoolRoute(mk("trae-reg-test"));
+  const relNo = registerPoolRoute(mk("trae-noreg-test"));
+  const expAt = "2027-01-09T13:44:00.000Z";
+  writeRegistryEntry("trae-reg-test", { expiryAt: expAt, note: "特依安，大学生认证奖励", source: "screenshot" });
+  await refreshPoolCredits({ force: true });
+  const cReg = poolRouteCredits("trae-reg-test");
+  ok("ux-v55 登记值覆盖政策估算", cReg && cReg.expiryMs === Date.parse(expAt), cReg);
+  ok("ux-v55 登记路由标非估算", cReg && cReg.expiryEstimated === false && cReg.expirySource === "operator-registry", cReg);
+  const cNo = poolRouteCredits("trae-noreg-test");
+  ok("ux-v55 未登记路由仍走政策估算", cNo && cNo.expiryEstimated === true && cNo.expirySource === "official-policy", cNo);
+  const rolled = rollRegistryExpiry("trae-reg-test", 1);
+  ok("ux-v55 签到滚动 +1 天", rolled && rolled.expiryAt === new Date(Date.parse(expAt) + 86400000).toISOString(), rolled);
+  await refreshPoolCredits({ force: true });
+  const cAfter = poolRouteCredits("trae-reg-test");
+  ok("ux-v55 滚动后池读到新到期", cAfter && cAfter.expiryMs === Date.parse(expAt) + 86400000, cAfter);
+  ok("ux-v55 registryExpiry 读回与盘一致", registryExpiry("trae-reg-test")?.expiryMs === Date.parse(expAt) + 86400000);
+  process.env.DSH_POOL_EXPIRY_REGISTRY = "";
+  process.env.DSH_POOL_EXPIRY_REGISTRY_DISABLE = "1";
+  try { rmSync(tmp, { recursive: true, force: true }); } catch {}
+}
 
 if (failed > 0) {
   console.error("\ncheck-pool-core: " + failed + " 项失败");
