@@ -1,3 +1,33 @@
+## 内核 ux-v55：真实到期登记表（operator-registry）+ 签到到账后到期日滚动 +1 天（2026-11-29）
+
+- **现象**：Trae 两个号在面板上到期日都显示「2026-11-30 15:59:59Z（估算）」。dd 的真实最早到期是
+  2026-12-11 08:26（每日签到剩 21.16/100 那笔），特依安是 2027-01-09 21:44（大学生认证奖励
+  1303.45/2000）。两者被当成同一天，「最早过期优先」的烧钱顺序失真（本应 dd 先烧）。
+- **根因**：Trae / Qoder 上游不返回逐包积分到期。ux-v14 的 `credit-expiry-policy.js` 只能按
+  「当前自然月末」保守估算，估算值对同期所有同渠道路由相同 → 排序键 `[expiryMs, priority, index]`
+  无法区分真实先后。
+- **修复**：新增 `lib/shared/expiry-registry.js` —— 操作员登记表 `~/.dsh/pool-expiry-real.json`
+  （`{version:1, routes:{routeKey:{expiryAt, note, source, rolledAt?, rollDays?}}}`，tmp+rename
+  原子写、mtime 缓存；env `DSH_POOL_EXPIRY_REGISTRY` 改路径，`DSH_POOL_EXPIRY_REGISTRY_DISABLE=1`
+  关闭）。`extractCredits()` 三个返回分支统一走 `applyRegistry(rawExpiryMs)`：登记值优先于上游与
+  政策估算，并标 `expiryEstimated:false / expirySource:"operator-registry" / expiryNote`，
+  面板不再画「估算」虚线。状态快照 route 行新增 `expiryNote`。
+- **签到滚动**：`lib/panel.js` 的 `observeClaimOutcome` 在 `state==="claimed"` 且
+  `payload.credited > 0` 时调用 `rollRegistryExpiry(id, 1)` —— 每天签到 +100 的这笔，
+  到期日 = 前一天那笔 + 1 天，逐日往后推。`already-claimed` 不滚（当天已滚过），
+  `credited===0`（服务端成功但余额未增加）也不滚，避免凭空推移。
+- **测试**：`check-pool-core` 顶部全局置 `DSH_POOL_EXPIRY_REGISTRY_DISABLE=1` 屏蔽本机真实登记表
+  （保证顺序断言封闭），ux-v55 块自带临时 `DSH_POOL_EXPIRY_REGISTRY` + 假 trae 路由做 6 条断言：
+  登记覆盖估算 / 登记路由标非估算 / 未登记仍走政策估算 / 滚动 +1 天 / 滚动后池读到新到期 /
+  登记读回与盘一致。`check-all` 升 patch 闸到 ux-v55 并加 8 条静态闸。`npm run check` 全绿。
+- **登记值（本机，`~/.dsh/pool-expiry-real.json` 仓库外）**：`trae = 2027-01-09T13:44:00.000Z`
+  （特依安，大学生认证奖励，截图登记）；`trae2 = 2026-12-11T00:26:00.000Z`
+  （dd，每日签到最早未花完一笔，截图登记）。
+- **留给 Muse / Gemini 复核**：① `expiringToday(credit, now)` 与登记表的「当日桶」都以
+  Asia/Shanghai 24:00 为界，跨时区机器需确认；② `rollRegistryExpiry` 目前每次 `claimed` 都 +1 天，
+  若同一天多次领取成功（多号共用 routeKey）会重复推进 —— 是否需要按 `day` 去重待裁决；
+  ③ 登记表只覆盖 trae/trae2，qoder1/qoder2 的真实到期仍需用户截图后补录。
+
 # 更新记录
 
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
