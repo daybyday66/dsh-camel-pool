@@ -90,7 +90,7 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "burnExpiringFirst", "latch �
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "poolKindOf", "codearts 错误体归一为池词汇");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "codearts 区分 IAM 失效");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v59"', "内核版本标记已升 ux-v59");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v60"', "内核版本标记已升 ux-v60");
 // ux-v42：latch 让位条件必须是两级排序（当日桶 + 更早到期），不能退回只看 expiring 的窄条件。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "function ranksBefore", "两级排序比较器在位（ranksBefore）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "!burnsToday && !balanceAnchors.has(head.routeKey) && !ranksBefore(head, ordered[at])", "latch 让位同时看当日桶、均衡锚点与更早到期");
@@ -221,6 +221,23 @@ mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'reason: "open-windo
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "const openPlan = acquireRouteOpenWindow(", "ux-v59 闸门在取得 inflight 槽位之后");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v59 60s 内第 4 次被拦", "ux-v59 窗口断言在位");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v59 取号即记账（allow 后再查就少一格）", "ux-v59 记账断言在位");
+
+// ux-v60：上游排期（Retry-After）进熔断 —— 11-29 实测 Qoder 10605 明说等 60 秒，
+// 本机一律按 capacity 的 20 秒去撞，622 次 attempt 有 621 次白撞（每次还先白等 0.46s）。
+// 三条契约：排期必须能从响应头与（双重编码的）正文里解析出来；给了就按它冷却且只抬不压；
+// 没给时行为必须与 ux-v59 完全一致。
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function parseRetryAfterMs(", "ux-v60 排期解析已导出");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function retryAfterFromText(", "ux-v60 正文捞排期已导出");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function noteRouteFailure(routeKey, kind, retryAfterMs = 0)", "ux-v60 熔断接受排期");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "ttlMs > 0 ? { kind: normalized, at: Date.now(), ttlMs }", "ux-v60 排期写进熔断记录");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "const ttl = breakerTtlOf(hit);", "ux-v60 快照按排期算剩余");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "const retryAfterMs = Math.max(retryAfterHeader, retryAfterBody);", "ux-v60 池侧两源取大值");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "parseRetryAfterMs(upstream.headers.get(\"retry-after\"))", "ux-v60 池侧读响应头");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "noteRouteFailure(entry.routeKey, kind, retryAfterMs);", "ux-v60 兜底分支带排期");
+mustContain(path.join(ROOT, "lib/providers/qoder/index.js"), "retryAfterMs: queuedLike ? retryAfterFromText(first.message) : 0,", "ux-v60 Qoder 排队返回排期");
+mustContain(path.join(ROOT, "lib/providers/qoder/index.js"), "\"Retry-After\": String(Math.ceil(retryAfterMs / 1000))", "ux-v60 Qoder shim 回写头");
+mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v60 排期只往上抬不往下压", "ux-v60 冷却方向断言在位");
+mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v60 没给排期时行为与 ux-v59 一致", "ux-v60 退化断言在位");
 
 // ux-v58：家目录解析收敛到一处 —— 静态扫描禁「自己拼 ~/.dsh」，并要求 fail-fast 文案在位。
 // 这一条挡的是最阴的一类回归：某天有人在某个小模块里顺手加一行 join(homedir(), ".dsh")，
