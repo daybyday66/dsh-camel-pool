@@ -294,6 +294,135 @@ function declaredEverywhere(files, srcOverride, root) {
   return map;
 }
 
+/** 只把注释换成空格（字符串原样留着，长度不变）——相对路径的引号不能被抹掉。 */
+export function stripComments(src) {
+  let out = "";
+  let i = 0;
+  const n = src.length;
+  let quote = null;
+  while (i < n) {
+    const c = src[i];
+    const c2 = src[i + 1];
+    if (quote !== null) {
+      out += c;
+      if (c === "\\" && i + 1 < n) { out += src[i + 1]; i += 2; continue; }
+      if (c === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (c === "/" && c2 === "/") {
+      while (i < n && src[i] !== "\n") { out += " "; i++; }
+      continue;
+    }
+    if (c === "/" && c2 === "*") {
+      while (i < n && !(src[i] === "*" && src[i + 1] === "/")) { out += src[i] === "\n" ? "\n" : " "; i++; }
+      out += "  "; i += 2;
+      continue;
+    }
+    if (c === "'" || c === '"' || c === "`") { quote = c; out += c; i++; continue; }
+    out += c; i++;
+  }
+  return out;
+}
+
+/**
+ * 相对导入必须真的落在磁盘上。
+ *
+ * ux-v58 把 `../../shared/dsh-home.js` 写成 `../shared/dsh-home.js`（少一层），
+ * 目标变成不存在的 lib/providers/shared/ —— node --check 只查语法，"引用了但没导入"
+ * 闸只看名字，两者都看不见；插件整个 entry import 失败（ERR_MODULE_NOT_FOUND），
+ * 池的 adapter 因此没注册，界面上就是 no adapter registered for provider "dsh-pool"。
+ */
+export function findUnresolvedRelativeImports(root) {
+  const problems = [];
+  for (const file of walkJs(path.join(root, "lib"))) {
+    const src = stripComments(fs.readFileSync(file, "utf8"));
+    const specRe = /(?:\bfrom\s*|\bimport\s*\(\s*)(["'])(\.{1,2}\/[^"'\n]+)\1/g;
+    let m;
+    while ((m = specRe.exec(src)) !== null) {
+      const spec = m[2];
+      const base = path.resolve(path.dirname(file), spec);
+      const found = fs.existsSync(base)
+        || fs.existsSync(base + ".js")
+        || fs.existsSync(base + ".mjs")
+        || fs.existsSync(path.join(base, "index.js"));
+      if (!found) problems.push({ file: path.relative(root, file).replaceAll("\\", "/"), spec });
+    }
+  }
+  return problems;
+}
+
+/** 一个文件对外暴露的名字集合；`export *` 视为「说不清」，返回 star=true 让调用方跳过。 */
+export function exportedNamesOf(file, cache) {
+  const key = path.resolve(file);
+  if (cache && cache.has(key)) return cache.get(key);
+  const src = stripComments(fs.readFileSync(key, "utf8"));
+  const names = new Set();
+  let star = false;
+  const re = /export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|class|const|let|var)\s+([A-Za-z_$][\w$]*)|export\s+(?:const|let|var)\s*\{([^}]*)\}|export\s*\{([^}]*)\}|export\s+\*/g;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    if (m[0].startsWith("export *")) { star = true; continue; }
+    if (m[1]) names.add(m[1]);
+    const block = m[2] ?? m[3];
+    if (block === undefined) continue;
+    for (const part of block.split(",")) {
+      const text = part.trim();
+      if (text === "") continue;
+      // `A as B` / 解构式 `r: chatStream` —— 导出的是别名那一侧。
+      const alias = text.split(/\s+as\s+/);
+      const destructured = (alias[alias.length - 1] ?? "").split(":");
+      const name = (destructured[destructured.length - 1] ?? "").trim();
+      if (name !== "" && name !== "default") names.add(name);
+    }
+  }
+  if (/export\s+default\b/.test(src)) names.add("default");
+  const out = { names, star };
+  if (cache) cache.set(key, out);
+  return out;
+}
+
+/**
+ * 从相对模块导入的名字，必须真的由那个文件导出。
+ *
+ * 与上面那条断链检查同源：ux-v58 把 tryDshHomeDir 塞进了 `from "../../shared/pool.js"`
+ * 的导入块（它其实住在 shared/dsh-home.js），语法合法、文件存在，只在链接期炸：
+ * SyntaxError: does not provide an export named 'tryDshHomeDir'。
+ */
+export function findMissingExports(root) {
+  const problems = [];
+  const cache = new Map();
+  for (const file of walkJs(path.join(root, "lib"))) {
+    const src = stripComments(fs.readFileSync(file, "utf8"));
+    const re = /import\s+([^;]*?)\s+from\s*["']([^"']+)["']/g;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      const spec = m[2];
+      if (!spec.startsWith(".")) continue;
+      const named = /^.*?\{([\s\S]*)\}/.exec(m[1]);
+      if (!named) continue;
+      let target = path.resolve(path.dirname(file), spec);
+      if (!fs.existsSync(target)) {
+        if (fs.existsSync(target + ".js")) target += ".js";
+        else if (fs.existsSync(path.join(target, "index.js"))) target = path.join(target, "index.js");
+        else continue; // 断链交给 findUnresolvedRelativeImports 报
+      }
+      const { names, star } = exportedNamesOf(target, cache);
+      if (star) continue;
+      for (const part of named[1].split(",")) {
+        const text = part.trim();
+        if (text === "") continue;
+        const imported = text.split(/\s+as\s+/)[0].trim();
+        if (imported === "" || imported === "type") continue;
+        if (!names.has(imported)) {
+          problems.push({ file: path.relative(root, file).replaceAll("\\", "/"), spec, name: imported });
+        }
+      }
+    }
+  }
+  return problems;
+}
+
 /** 返回 [{file, name, count, definedIn}]。 */
 export function findLeakedHelpers(root, srcOverride) {
   const files = walkJs(path.join(root, "lib"));
@@ -379,7 +508,27 @@ if (invokedDirectly) {
     console.error("\ncheck-imports: " + problems.length + " 处漏导入");
     process.exit(1);
   }
+  const unresolved = findUnresolvedRelativeImports(root);
+  if (unresolved.length > 0) {
+    for (const p of unresolved) {
+      console.error("PATH FAIL: " + p.file + " 导入了 " + p.spec + "，磁盘上没有这个文件 —— 插件整个 entry 会 import 失败（ERR_MODULE_NOT_FOUND）");
+    }
+    console.error("\ncheck-imports: " + unresolved.length + " 处相对路径断链");
+    process.exit(1);
+  }
+
+  const missingExports = findMissingExports(root);
+  if (missingExports.length > 0) {
+    for (const p of missingExports) {
+      console.error("EXPORT FAIL: " + p.file + " 从 " + p.spec + " 导入 " + p.name + "，但那个模块没有这个导出 —— 链接期 SyntaxError，整个 entry 起不来");
+    }
+    console.error("\ncheck-imports: " + missingExports.length + " 处导入名对不上导出名");
+    process.exit(1);
+  }
+
   const total = engineExportNames(root).size;
   console.log("[imports] engine.js 的 " + total + " 个导出名，全部先导入后使用");
   console.log("[imports] 跨模块裸调用 0 处（模块级助手名全部有定义或导入）");
+  console.log("[imports] 相对路径断链 0 处（每个 ../ 都落在磁盘上）");
+  console.log("[imports] 导入名对不上导出 0 处（相对模块的每个 {name} 都有对应 export）");
 }
