@@ -23,6 +23,7 @@ import {
   noteRouteFailure,
   breakerSnapshot,
   expiringToday,
+  inflightReleasePlan,
 } from "../lib/shared/pool.js";
 import { HIDE_ALL_SENTINEL } from "../lib/shared/hidden.js";
 import { writeRegistryEntry, rollRegistryExpiry, registryExpiry } from "../lib/shared/expiry-registry.js";
@@ -622,6 +623,22 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
   process.env.DSH_POOL_EXPIRY_REGISTRY = "";
   process.env.DSH_POOL_EXPIRY_REGISTRY_DISABLE = "1";
   try { rmSync(tmp, { recursive: true, force: true }); } catch {}
+}
+
+// ── ux-v56：闸门槽位归还判据（abort ≠ 被打断）──────────────────────────
+// 11-29 实测：codearts 100 次 route-inflight-ghost，每一条都紧跟在 served 200 之后。
+// 原因是宿主读到 [DONE] 就关连接，res 的 'close' 先于 res.end() 到达 → controller.abort()
+// → 旧判据把成功交付当中断，槽位延迟 15–30s 归还，maxInflight=2 自我锁死。
+{
+  const p = inflightReleasePlan;
+  ok("ux-v56 无闸门路由立即归还（ghost 只是空转定时器）",
+    p({ gated: false, aborted: true, streamEnded: false }).action === "release", p({ gated: false }));
+  ok("ux-v56 有闸门未中断立即归还",
+    p({ gated: true, aborted: false, streamEnded: false }).action === "release");
+  ok("ux-v56 流已跑完（宿主读完就走）即使 abort 也立即归还",
+    p({ gated: true, aborted: true, streamEnded: true }).reason === "stream-complete");
+  ok("ux-v56 只有中途真断才延迟归还",
+    p({ gated: true, aborted: true, streamEnded: false }).action === "delay");
 }
 
 if (failed > 0) {
