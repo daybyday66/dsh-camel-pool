@@ -90,7 +90,7 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "burnExpiringFirst", "latch �
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "poolKindOf", "codearts 错误体归一为池词汇");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "codearts 区分 IAM 失效");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v57"', "内核版本标记已升 ux-v55");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v58"', "内核版本标记已升 ux-v58");
 // ux-v42：latch 让位条件必须是两级排序（当日桶 + 更早到期），不能退回只看 expiring 的窄条件。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "function ranksBefore", "两级排序比较器在位（ranksBefore）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "!burnsToday && !balanceAnchors.has(head.routeKey) && !ranksBefore(head, ordered[at])", "latch 让位同时看当日桶、均衡锚点与更早到期");
@@ -209,6 +209,46 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "reason: \"session-tail\"", "
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "inflightTailMs: codeartsSessionTailMs(),", "ux-v57 CodeArts 会话尾已接线路由");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'ev: plan.reason === "session-tail" ? "route-inflight-tail" : "route-inflight-ghost"', "ux-v57 会话尾独立事件");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v57 tailMs=0 等于关闭", "ux-v57 关闭断言在位");
+
+// ux-v58：家目录解析收敛到一处 —— 静态扫描禁「自己拼 ~/.dsh」，并要求 fail-fast 文案在位。
+// 这一条挡的是最阴的一类回归：某天有人在某个小模块里顺手加一行 join(homedir(), ".dsh")，
+// 生产上不会立刻报错，只会在宿主换了 --dsh-home 时悄悄读写另一棵目录。
+{
+  const skipped = new Set(["lib/shared/dsh-home.js"]); // 解析器本体：唯一允许提 ~/.dsh 的地方（且只在错误文案里）
+  const offenders = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "node_modules") walk(full);
+        continue;
+      }
+      if (!entry.name.endsWith(".js")) continue;
+      const rel = path.relative(ROOT, full).split(path.sep).join("/");
+      if (skipped.has(rel)) continue;
+      fs.readFileSync(full, "utf8").split("\n").forEach((line, index) => {
+        const code = line.trim();
+        if (code.startsWith("//") || code.startsWith("*") || code.startsWith("/*")) return; // 注释不算
+        if (/homedir\(\)/.test(code) && /["'`]\.dsh["'`]/.test(code)) offenders.push(rel + ":" + (index + 1));
+      });
+    }
+  };
+  walk(path.join(ROOT, "lib"));
+  if (offenders.length > 0) {
+    console.error("ux-v58 仍有模块自己拼 ~/.dsh：" + offenders.join(", ") + "（统一走 lib/shared/dsh-home.js）");
+    failed += 1;
+  } else {
+    console.log("[all] ok: ux-v58 家目录解析唯一（lib/ 无自拼 ~/.dsh）");
+  }
+}
+mustContain(path.join(ROOT, "lib/shared/dsh-home.js"), "拒绝静默回退 ~/.dsh", "ux-v58 fail-fast 文案在位");
+mustContain(path.join(ROOT, "lib/shared/dsh-home.js"), "export function configureDshHome(", "ux-v58 宿主注入入口在位");
+mustContain(path.join(ROOT, "lib/index.js"), "configureDshHome(resolveDshHome());", "ux-v58 宿主 DI 已接线");
+mustContain(path.join(ROOT, "lib/shared/expiry-registry.js"), "tryDshHomeDir()", "ux-v58 登记表走统一解析");
+mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v58 解析不到家目录必须抛错（不静默回退 ~/.dsh）", "ux-v58 哨兵断言在位");
+mustContain(path.join(ROOT, "lib/panel.js"), "ux-v58：pending 只保留", "ux-v58 补领队列按天/上限清理在位");
+mustContain(path.join(ROOT, "lib/panel.js"), "if (!okDay || !okAttempts) delete raw.pending[id];", "ux-v58 死记录清理逻辑在位");
+mustContain(path.join(ROOT, "lib/panel.js"), "if (p && Number.isFinite(p.attempts) && p.attempts >= 24) return false;", "ux-v58 上限判据不再要求同一天");
 
 // ux-v29：路由「莫名其妙掉了」的三处根因回归闸。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "deepseek-v4-flash-official", "Trae 兜底 id 进白名单（不再静默过滤）");

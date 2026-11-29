@@ -1,4 +1,5 @@
 node_modules/
+.dsh-unresolved/
 %SystemDrive%/
 *.bak
 *.bak-*
@@ -10,3 +11,4 @@ scripts/sync-to-profile.mjs
 .DS_Store
 .polish-preview/
 polish-preview.png
+_pool-live-backup.js
