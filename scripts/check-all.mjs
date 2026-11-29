@@ -90,7 +90,7 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "burnExpiringFirst", "latch �
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "poolKindOf", "codearts 错误体归一为池词汇");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "codearts 区分 IAM 失效");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v60"', "内核版本标记已升 ux-v60");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v61"', "内核版本标记已升 ux-v61");
 // ux-v42：latch 让位条件必须是两级排序（当日桶 + 更早到期），不能退回只看 expiring 的窄条件。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "function ranksBefore", "两级排序比较器在位（ranksBefore）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "!burnsToday && !balanceAnchors.has(head.routeKey) && !ranksBefore(head, ordered[at])", "latch 让位同时看当日桶、均衡锚点与更早到期");
@@ -237,6 +237,11 @@ mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "noteRouteFailure(en
 mustContain(path.join(ROOT, "lib/providers/qoder/index.js"), "retryAfterMs: queuedLike ? retryAfterFromText(first.message) : 0,", "ux-v60 Qoder 排队返回排期");
 mustContain(path.join(ROOT, "lib/providers/qoder/index.js"), "\"Retry-After\": String(Math.ceil(retryAfterMs / 1000))", "ux-v60 Qoder shim 回写头");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v60 排期只往上抬不往下压", "ux-v60 冷却方向断言在位");
+// ux-v61：qoder 的 DeepSeek-Flash（dfmodel，0.1×）归位到 deepseek-v4.1-flash。
+// 11-29 实测上游 model/list：chat 里 13 条，dfmodel = DeepSeek-Flash、0.1×；
+// 旧别名指到裸名 deepseek-v4-flash（白名单只有 ...-official 版本）→ 整档被静默丢弃。
+mustContain(path.join(ROOT, "lib/shared/pool.js"), '["dfmodel", "deepseek-v4.1-flash"]', "ux-v61 qoder DeepSeek-Flash 归位到 deepseek-v4.1-flash");
+mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v61 dfmodel 不再出现在 droppedModels", "ux-v61 丢弃诊断断言在位");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v60 没给排期时行为与 ux-v59 一致", "ux-v60 退化断言在位");
 
 // ux-v58：家目录解析收敛到一处 —— 静态扫描禁「自己拼 ~/.dsh」，并要求 fail-fast 文案在位。

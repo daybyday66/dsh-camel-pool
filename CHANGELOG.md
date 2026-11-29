@@ -3,6 +3,48 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 内核 ux-v61：qoder 的 DeepSeek-Flash 归位 —— 最便宜那档不再被白名单丢掉（2026-11-29）
+
+### 现象
+
+qoder 两个号 1779 + 1300 积分烧不掉，除了上游 p4 排队，还有一层是自己把牌丢了：
+上游 GET /algo/api/v2/model/list?Encode=1 的 chat 里明明有 13 条，池里 qoder 只挂上 10 条，
+status 的 droppedModels 常年写着 ["auto", "dfmodel", "kmodel"]。
+
+### 根因
+
+ID_ALIASES（lib/shared/pool.js:51）里 ["dfmodel", "deepseek-v4-flash"]
+把 qoder 的 dfmodel 指向裸名 deepseek-v4-flash，而 CURATED_MODELS（lib/shared/pool.js:261）
+只收了 deepseek-v4-flash-official，没有裸名那一版。别名指向一个不在白名单里的 id，
+于是 curatedKeyOf 返回空、mergedModelGroups 静默丢弃 —— **最便宜的 0.1× 档位进不了模型库**。
+
+2026-11-29 实测上游目录（两个号各 13 条，HTTP 200）确认两条 DeepSeek：
+
+| key | display_name | price_factor | is_reasoning | max_input_tokens |
+| --- | --- | --- | --- | --- |
+| dmodel | DeepSeek-V4-Pro | 0.5× | true | 96000 |
+| dfmodel | DeepSeek-Flash | 0.1× | false | 180000 |
+
+上游不暴露版本号，只给家族名；dfmodel 就是池里的 deepseek-v4.1-flash 那一档。
+
+### 改动
+
+- ["dfmodel", "deepseek-v4-flash"] → ["dfmodel", "deepseek-v4.1-flash"]。
+  改的是别名落点，不动 CURATED_MODELS：白名单仍只有 29 条，池模型总数不变（28），
+  变的是 deepseek-v4.1-flash 的候选路由里多了 qoder1 / qoder2。
+- 断言两处：check-all 两条 mustContain（别名落点 + 丢弃诊断），
+  check-pool-core 两条运行时断言（dfmodel 并进 deepseek-v4.1-flash 组、不再出现在 droppedModels）。
+
+### 验证
+
+- npm run check 全绿，含 [contract] ok: ux-v61 … 3 条与 [core] ok: ux-v61 … 2 条。
+- 活体 status：改前 deepseek-v4.1-flash => bailian,codearts,workbuddy:workbuddy1,workbuddy:workbuddy2,trae,trae2，
+  改后追加 qoder1,qoder2；池模型总数 28 不变。
+
+### 边界
+
+上游 p4 排队（10605 / isQueued）是账号级软拒绝，归位只保证「排到就烧 qoder」，
+不保证夜里一定排得上 —— 排不上时按原序列落到 bailian / codearts / trae 兜底。
 ## 内核 ux-v60：上游排期进熔断 —— 上游说等多久就等多久（2026-11-29）
 
 ### 现象

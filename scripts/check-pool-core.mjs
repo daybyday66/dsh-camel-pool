@@ -555,6 +555,22 @@ ok("ux-v53 名称变体 Qwen4-Max Preview 不并进 qwen4-max（归一化不跨�
   !renamedIds(renamedQwen).includes("qwen4-max-preview")
   && (routeModelDiagnostics().find((d) => d.key === "renamed-alias")?.droppedModels ?? []).includes("qwen4-max-preview"),
   routeModelDiagnostics().find((d) => d.key === "renamed-alias"));
+
+// ux-v61：qoder 的 DeepSeek-Flash（dfmodel，0.1×）必须归到 deepseek-v4.1-flash 组。
+// 旧别名指到裸名 deepseek-v4-flash，白名单只收 deepseek-v4-flash-official，于是整档被丢。
+const releaseQoderFlash = registerPoolRoute({
+  ...fakeRoute("qoder-flash", 2, { status: "signed-in", credits: { remaining: 1, total: 1 } }),
+  models: () => [
+    { id: "dfmodel", name: "DeepSeek-Flash", contextWindow: 1000000, maxTokens: 200000, input: ["text"] },
+  ],
+});
+const qoderFlashGroups = mergedModelGroups({});
+const dsFlashGroup = qoderFlashGroups.find((g) => g.poolId === "deepseek-v4.1-flash");
+const dsFlashIds = [];
+for (const list of dsFlashGroup?.candidates?.values?.() ?? []) for (const c of list ?? []) dsFlashIds.push(String(c.id).toLowerCase());
+ok("ux-v61 qoder DeepSeek-Flash（dfmodel）并入 deepseek-v4.1-flash", dsFlashIds.includes("dfmodel"), dsFlashIds);
+ok("ux-v61 dfmodel 不再出现在 droppedModels", !(routeModelDiagnostics().find((d) => d.key === "qoder-flash")?.droppedModels ?? []).includes("dfmodel"), routeModelDiagnostics().find((d) => d.key === "qoder-flash"));
+releaseQoderFlash();
 releaseRenamed();
 
 releaseNew();
