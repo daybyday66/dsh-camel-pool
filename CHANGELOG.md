@@ -1,3 +1,29 @@
+## 内核 ux-v57：闸门补「上游会话尾」，把本地并发计数对齐上游会话（2026-11-29）
+
+- **现象**：ux-v56 让成功交付立即归还槽位后，CodeArts 的 `route-fail kind=capacity`
+  比例从 0.22/attempt 抬到 0.50/attempt（15:24–15:28 实测 14 attempt / 7 capfail）。
+  微观时间线：07:24:29.569 attempt → 29.916 400 capacity；07:25:12.447 attempt →
+  12.781 400；served 之后 6–7 秒内再开新会话必被打回。
+- **根因**：上游「免费档同时只允许 3 个会话」（TM.00001041）里的**会话**不等于本地
+  的**在途请求**。SSE 结束后上游会话还要几秒才真正释放，而本地闸门在 `res.end()`
+  之后立刻把槽位还回去 —— 2 个本地槽位可以无限速连续开新会话，上游实际仍在收尾，
+  于是本地看起来「有空位」，上游却已经第 4 个会话。ux-v56 之前的 15–30s 幽灵延迟
+  阴差阳错地掩盖了这段相位差（代价是每次成功都白锁 15–30s）。
+- **修复**：`inflightReleasePlan` 新增 `tailMs` 参数 —— 成功跑完流（`streamEnded`）且
+  路由声明了 `inflightTailMs > 0` 时，返回 `{action:"delay", reason:"session-tail", delayMs}`，
+  只延迟这么点；未声明则维持 ux-v56 的立即归还。真中断（`streamEnded=false`）仍走原
+  15–30s 随机延迟，会话尾不与之叠加。路由侧 `lib/providers/codearts/index.js` 新增
+  `inflightTailMs: codeartsSessionTailMs()`，默认 5000ms，
+  `DSH_CODEARTS_SESSION_TAIL_MS` 可调、`0` 关闭。日志新增 `route-inflight-tail`
+  事件与 `route-inflight-ghost` 分开统计，不再把正常收尾记成「幽灵」。patch → ux-v57。
+- **测试**：`check-pool-core` 加 5 条断言（默认立即归还 / 配了 tail 按 tailMs 延迟 /
+  会话尾不叠加真中断 / 无闸门路由不吃会话尾 / tailMs=0 等于关闭）；`check-all` 升
+  patch 闸到 ux-v57 并加 4 条静态闸。
+- **留给 Muse / 云端复核**：① 5000ms 是实测 6–7s 相位差的下沿，取多少最优需要更长窗口
+  的 capfail 统计；② 会话尾把 codearts 的有效并发从 2 降到「2 个槽位各含 5s 尾巴」，
+  吞吐会掉，是否改用「按上游会话数动态算」待裁决；③ 其他有闸门的路由（目前只有
+  codearts）若将来加闸门，需要各自实测相位差，不能共用 5000。
+
 ## 内核 ux-v56：成功交付不再被误判成中断（闸门幽灵占槽 / route-inflight-ghost）（2026-11-29）
 
 - **现象**：DeepSeek-V4.1-Flash 单轮延迟忽高忽低（15–30s），日志里 `route-inflight-ghost`
