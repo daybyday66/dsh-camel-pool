@@ -3,6 +3,76 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 内核 ux-v60：上游排期进熔断 —— 上游说等多久就等多久（2026-11-29）
+
+### 现象
+
+Qoder 两个号一共 1779 + 1300 积分，burn-first 已把它们排在队首，**一分也没烧掉**。
+全天 .pool-route.log 里 qoder 的 attempt 622 次、route-fail 621 次、served **1** 次。失败文案一律是：
+
+```
+Qoder 上游排队中（10605 / isQueued）：上游暂时无容量，已切换到其它渠道。
+```
+
+而每次失败都要先白等一段时间才切下一条路由：attempt→fail 延迟 p50 **457ms**、p90 863ms。
+也就是说，「qoder 优先」在实际观感上是「每个请求先慢半秒，然后照旧走别人」。
+
+### 根因一（上游侧）：这是账号级 p4 排队，本机改不动
+
+把上游原始回包扒到底，10605 的完整形态是 HTTP 200 + 单行 SSE，信封里再套一层：
+
+```json
+{"headers":{"Content-Type":["application/json"],"Retry-After":["60"]},
+ "body":"{\"code\":\"10605\",\"message\":\"{...}\",\"subCode\":\"RESOURCE_LIMIT\"}",
+ "statusCodeValue":403,"statusCode":"FORBIDDEN"}
+```
+
+解包后的内层字段全部有效：isQueued:true、queueCount:1、queueType:"p4"、retryAfterSeconds:60、serviceAvailable:true、subCode:"RESOURCE_LIMIT"、waitTime:60。三个方向都排除过了：
+
+| 维度 | 试法 | 结果 |
+| --- | --- | --- |
+| 模型 | qoder1 全部 10 个可用模型各发一次 | 全部同一 p4 / queueCount 1 / wait 60 |
+| 客户端身份 | product app·cli × session_type app·qoderclicn × clienttype 10·5 × business.type chat | 四组变体一字不差 |
+| 机器 | 随机 QODERCN_MACHINE_ID 重发 | 仍 10605 |
+
+上游也没有任何排队查询面（/algo/api/v1/queue/status、/algo/api/v2/queue/status、/algo/api/v2/service/queue/status、/algo/api/v2/service/pro/queue/status、/algo/api/v2/model/queue、/algo/api/v2/account/queue 全是 404，且网关 404 体会把 /algo 前缀剥掉 —— 说明签名与路由都生效，只是**没有这个接口**）。用量接口则如实显示：两个号 userType: personal_standard、userQuota{total:0}，余额 100% 在 addOnQuota。**没有套餐额度、只有加油包 ⇒ 固定排在 p4 最低优先级档。** 这一层不是插件能解的。
+
+### 根因二（本机侧，可修）：熔断完全无视上游排期
+
+上游明说 Retry-After: 60 / retryAfterSeconds: 60，而 BREAKER_TTL_MS.capacity 写死 **20 秒**。于是本机每 20 秒就去撞一次必然失败的排队墙 —— 621 次失败里绝大多数就是这么来的。全仓 grep retryAfter|Retry-After|retry_after：**0 命中**（这个能力此前根本不存在）。
+
+顺带一个坑：池侧拿到的错误文本里**捞不到**排期（621 条 route-fail 的 error 字段里 retryAfterSeconds 命中 0 次）—— 因为 describeUpstreamFailure 把原文截到 300 字，排期字段在被截掉的那一段。所以不能只在池侧解析文本，必须由渠道把排期显式转出来。
+
+### 改动
+
+lib/shared/pool.js
+
+- 新增 parseRetryAfterMs(value, now)：接受秒数字符串（"60"）、number（按秒）、HTTP-date；认不出/空/非正数返回 **0**（= 上游没给排期）。夹在 [1s, 15min]：上限防上游给个 3600 把路由锁死一小时，下限是因为 Retry-After: 0 与「没给」不是一回事，真按 0 会立刻回撞。
+- 新增 retryAfterFromText(text)：先剥掉所有反斜杠（SSE 信封是双重编码的），再依次匹配 retryAfterSeconds / Retry-After / waitTime 三种写法。
+- noteRouteFailure(routeKey, kind, retryAfterMs = 0)：第三参给了就把 ttlMs 一并写进熔断记录；**只往上抬、不往下压** —— 上游给 1 秒也至少等该种类的默认值（capacity 20s），「上游说可以了」不等于「本机该立刻再撞一次」。
+- 新增内部 breakerTtlOf(hit)，breakerActive / breakerSnapshot / breakerReport 三处统一走它。
+
+lib/providers/qoder/index.js
+
+- 两处 capacity 返回（HTTP 层、首事件层）补 retryAfterMs，分别从响应正文与信封 message 里捞。
+- writeOpenAIError(res, status, code, message, extraHeaders) 支持附加响应头；排队类失败回写 Retry-After: 60 给池 shim。
+
+lib/providers/pool/index.js
+
+- 非 2xx 分支算一次 retryAfterMs = max(响应头, 正文)：响应头走 parseRetryAfterMs，正文走 retryAfterFromText。
+- 接线到 noteRouteFailure 三处（upstream 分支、兜底 kind 分支、探针窗口的 stream-quota）；开流后的 stream-quota 用当块正文捞。
+- 版本标记 ux-v59 → ux-v60。
+
+### 验证
+
+- npm run check 全绿：check-all 新增 12 条 [contract] ok: ux-v60 …；check-pool-core 新增 12 条 [core] ok: ux-v60 …，含：三种来源解析、上下限夹取、「没给排期时行为与 ux-v59 完全一致」（capacity 仍是 20s）、「给了 60s 排期就按 60s 冷却」、「排期只往上抬不往下压」（给 1s 仍为 20s）。
+- 真报文回归：真实 10605 信封（双重转义）过 retryAfterFromText 得 60000。
+
+### 边界（必须说明）
+
+- **这条补丁不能把 qoder 的积分烧掉。** 上游是账号级 p4 排队，本机只能做到「按它要求的节奏去问」。真正的解法只有：换一个有套餐额度的号，或等上游把该账号从 p4 队列里放出来。
+- capacity 的 20 秒短冷却对 CodeArts 仍然正确 —— 它的 400 容量墙不提供任何排期，只有上游明确给了排期时才覆盖。默认 TTL 常量一个都没改。
+- 没有排期的路由，行为与 ux-v59 逐字一致（有断言钉住）。
 ## 内核 ux-v59：开窗闸门 —— 按「单位时间开新会话数」排队（2026-11-29）
 
 **症状**：codearts 的 400 capacity（`TM.00001041` /「免费档同时只允许 3 个会话」）一直压不下去。

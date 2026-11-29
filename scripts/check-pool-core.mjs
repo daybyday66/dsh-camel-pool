@@ -27,6 +27,8 @@ import {
   openWindowPlan,
   acquireRouteOpenWindow,
   openWindowCountOf,
+  parseRetryAfterMs,
+  retryAfterFromText,
 } from "../lib/shared/pool.js";
 import { HIDE_ALL_SENTINEL } from "../lib/shared/hidden.js";
 import { writeRegistryEntry, rollRegistryExpiry, registryExpiry, registryStatus } from "../lib/shared/expiry-registry.js";
@@ -683,6 +685,36 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
   ok("ux-v59 满窗时不再记账（窗口不会越拦越长）", openWindowCountOf(seam, 60_000, T0 + 3) === 2, openWindowCountOf(seam, 60_000, T0 + 3));
   ok("ux-v59 窗口过期后自动恢复", acquireRouteOpenWindow(seam, 2, 60_000, T0 + 60_001)?.action === "allow");
 }
+// ── ux-v60：上游排期（Retry-After）进熔断 ──────────────────────────────────
+// 11-29 实测：Qoder 10605 的排期写在 SSE 信封里（Retry-After:["60"]、retryAfterSeconds:60,
+// waitTime:60），而池侧一律按 capacity 的 20 秒去撞 —— 622 次 attempt 白撞 621 次。
+// 这组断言钉住：解析三种来源、夹住上下限、给了排期只往上抬不往下压、没给时完全退化。
+{
+  const T0 = 1_700_000_000_000;
+  ok("ux-v60 秒数字符串按秒解", parseRetryAfterMs("60") === 60_000);
+  ok("ux-v60 数字按秒解", parseRetryAfterMs(120) === 120_000);
+  ok("ux-v60 HTTP-date 按差值解", Math.abs(parseRetryAfterMs(new Date(T0 + 30_000).toUTCString(), T0) - 30_000) < 2_000);
+  ok("ux-v60 空值与垃圾返回 0（= 上游没给排期）", parseRetryAfterMs("") === 0 && parseRetryAfterMs(null) === 0 && parseRetryAfterMs("soon") === 0);
+  ok("ux-v60 上限夹 15 分钟（不许一个 3600 把路由锁死）", parseRetryAfterMs("3600") === 15 * 60_000);
+  ok("ux-v60 下限夹 1 秒（Retry-After: 0 不等于没给）", parseRetryAfterMs(0.2) === 1_000);
+  ok("ux-v60 正文捞排期（SSE 信封双重转义）",
+    retryAfterFromText('{"headers":{\"Retry-After\":[\"60\"]},"body":"{\\\"retryAfterSeconds\\\":60}"}') === 60_000);
+  ok("ux-v60 正文捞 waitTime", retryAfterFromText('{"waitTime":45}') === 45_000);
+  ok("ux-v60 正文没排期返回 0", retryAfterFromText("upstream 502 without any hint") === 0);
+  const seam = "ux-v60-seam-test";
+  clearBreakers(seam);
+  noteRouteFailure(seam, "capacity");
+  const base = breakerSnapshot().find((hit) => hit.key === seam);
+  ok("ux-v60 没给排期时行为与 ux-v59 一致", base !== undefined && base.kind === "capacity" && base.leftMs <= 20_000 && base.leftMs > 15_000, JSON.stringify(base));
+  noteRouteFailure(seam, "capacity", 60_000);
+  const longer = breakerSnapshot().find((hit) => hit.key === seam);
+  ok("ux-v60 给了 60s 排期就按 60s 冷却", longer !== undefined && longer.leftMs > 55_000, JSON.stringify(longer));
+  noteRouteFailure(seam, "capacity", 1_000);
+  const shorter = breakerSnapshot().find((hit) => hit.key === seam);
+  ok("ux-v60 排期只往上抬不往下压", shorter !== undefined && shorter.leftMs > 15_000, JSON.stringify(shorter));
+  clearBreakers(seam);
+}
+
 // ── ux-v58：家目录解析只有一处，且解析不到必须炸（Muse / Gemini 定稿门禁）────
 // 背景：以前六处各写一份「DSH_HOME 优先，否则 join(homedir(), '.dsh')」。宿主一旦用
 // --dsh-home 指到别的目录，任何一处回退成功都会造成「宿主写 A、插件读 B」而**没有报错**
