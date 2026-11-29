@@ -90,7 +90,7 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "burnExpiringFirst", "latch �
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "poolKindOf", "codearts 错误体归一为池词汇");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "codearts 区分 IAM 失效");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v58"', "内核版本标记已升 ux-v58");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v59"', "内核版本标记已升 ux-v59");
 // ux-v42：latch 让位条件必须是两级排序（当日桶 + 更早到期），不能退回只看 expiring 的窄条件。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "function ranksBefore", "两级排序比较器在位（ranksBefore）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "!burnsToday && !balanceAnchors.has(head.routeKey) && !ranksBefore(head, ordered[at])", "latch 让位同时看当日桶、均衡锚点与更早到期");
@@ -209,6 +209,18 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "reason: \"session-tail\"", "
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "inflightTailMs: codeartsSessionTailMs(),", "ux-v57 CodeArts 会话尾已接线路由");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'ev: plan.reason === "session-tail" ? "route-inflight-tail" : "route-inflight-ghost"', "ux-v57 会话尾独立事件");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v57 tailMs=0 等于关闭", "ux-v57 关闭断言在位");
+// ux-v59：开窗闸门 —— 11-29 全量回放证明 codearts 失败率的分界在「60 秒内开第 4 次」
+// （9% → 49%），不在并发数上（conc=2 全场只出现 68 次）。闸门因此建在「开新会话」动作上，
+// 与熔断正交：跳过 = 这条路现在不该敲，不是它坏了。
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function openWindowPlan(", "ux-v59 开窗判据已导出");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), 'reason: "open-window-full"', "ux-v59 满窗分支在位");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function acquireRouteOpenWindow(", "ux-v59 取号即记账已导出");
+mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "maxOpens: codeartsMaxOpens(),", "ux-v59 CodeArts 开窗闸已接线路由");
+mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "openWindowMs: codeartsOpenWindowMs(),", "ux-v59 CodeArts 窗口长度已接线");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'reason: "open-window-full"', "ux-v59 池跳过事件已接线");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "const openPlan = acquireRouteOpenWindow(", "ux-v59 闸门在取得 inflight 槽位之后");
+mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v59 60s 内第 4 次被拦", "ux-v59 窗口断言在位");
+mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v59 取号即记账（allow 后再查就少一格）", "ux-v59 记账断言在位");
 
 // ux-v58：家目录解析收敛到一处 —— 静态扫描禁「自己拼 ~/.dsh」，并要求 fail-fast 文案在位。
 // 这一条挡的是最阴的一类回归：某天有人在某个小模块里顺手加一行 join(homedir(), ".dsh")，
