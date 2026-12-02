@@ -329,8 +329,9 @@ mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export func
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export async function refreshCustomModels", "面板「更新模型」有实现");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "const releases = await registerCustomRoutes({", "start() 里真的调用了自定义路由装载");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "for (const release of releases) disposers.push(release);", "自定义路由随热重载回收（release 进 disposers）");
-mustContain(path.join(ROOT, "lib/shared/pool.js"), "const hasCustom = [...group.candidates.keys()].some", "白名单旁路：自定义模型不被静默过滤");
-mustContain(path.join(ROOT, "lib/shared/pool.js"), "customRouteKeys.add(route.key)", "旁路按 route.kind 收集自定义 key");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "const hasBypass = [...group.candidates.keys()].some", "白名单旁路：自定义/豆包模型不被静默过滤（ux-doubao 起变量改名 hasBypass）");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "route.kind === \"custom\" || route.kind === \"doubao\"", "旁路集合同时收集 custom 与 doubao 路由的 key");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "customRouteKeys.add(route.key)", "旁路按 route.kind 收集 key");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "synthetic: true", "旁路给合成 curated 条目（比较器读 c.tier 不抛）");
 // ux-v38：Trae 多槽被自动 adopt 成同一个号。这条链每一环缺了都会退回事故态，逐环上闸。
 // 根因：桌面端同一时刻只能登一个 Trae 号，而 tick() 在该槽 localStale 时无条件 adopt 桌面身份，
