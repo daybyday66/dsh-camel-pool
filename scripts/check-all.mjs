@@ -90,7 +90,7 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "burnExpiringFirst", "latch �
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "poolKindOf", "codearts 错误体归一为池词汇");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "codearts 区分 IAM 失效");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v61"', "内核版本标记已升 ux-v61");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v62"', "内核版本标记已升 ux-v62");
 // ux-v42：latch 让位条件必须是两级排序（当日桶 + 更早到期），不能退回只看 expiring 的窄条件。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "function ranksBefore", "两级排序比较器在位（ranksBefore）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "!burnsToday && !balanceAnchors.has(head.routeKey) && !ranksBefore(head, ordered[at])", "latch 让位同时看当日桶、均衡锚点与更早到期");
@@ -243,6 +243,10 @@ mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v60 排期只往
 mustContain(path.join(ROOT, "lib/shared/pool.js"), '["dfmodel", "deepseek-v4.1-flash"]', "ux-v61 qoder DeepSeek-Flash 归位到 deepseek-v4.1-flash");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v61 dfmodel 不再出现在 droppedModels", "ux-v61 丢弃诊断断言在位");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v60 没给排期时行为与 ux-v59 一致", "ux-v60 退化断言在位");
+// ux-v62：2026-12-06 新上架的 MiniMax-M4 进入选择器；Qoder 指针 mmodel_latest 归入同组。
+mustContain(path.join(ROOT, "lib/shared/pool.js"), '["mmodel_latest", "minimax-m4"]', "ux-v62 qoder M4 指针别名在位");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), '["minimax-m4", 4]', "ux-v62 MiniMax-M4 白名单在位");
+mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v62 WorkBuddy minimax-m4 与 Qoder mmodel_latest 并入同一选择器模型", "ux-v62 M4 跨渠道合并断言在位");
 
 // ux-v58：家目录解析收敛到一处 —— 静态扫描禁「自己拼 ~/.dsh」，并要求 fail-fast 文案在位。
 // 这一条挡的是最阴的一类回归：某天有人在某个小模块里顺手加一行 join(homedir(), ".dsh")，
