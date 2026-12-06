@@ -3,6 +3,32 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 内核 ux-v62：MiniMax-M4 进入模型选择器，Qoder 的 mmodel_latest 同组合并（2026-12-06）
+
+### 现象
+
+核对当天上游目录时发现 WorkBuddy 已上架 `minimax-m4`（MiniMax-M4，0.35×），
+Qoder 也提供 `mmodel_latest` 指针（0.16×）。两个 id 都不在白名单/别名表里，
+因此被 `mergedModelGroups` 静默丢弃，选择器里看不到 M4。
+
+同批目录中的 `glm-5.2`、`minimax-m2.7`、`kimi-k2.8-preview` 仍是上一代存量；
+`auto`、`kmodel` 等指针也维持原有过滤策略，本次不放开。
+
+### 改动
+
+- `CURATED_MODELS` 新增 `["minimax-m4", 4]`，白名单 29 → 30 条；M4 按 Pro 级能力参与组内排序。
+- `ID_ALIASES` 新增 `["mmodel_latest", "minimax-m4"]`：Qoder 与 WorkBuddy 合并为同一个
+  选择器模型，候选路由仍保留各自的原始 id，实际请求继续走对应渠道的协议适配。
+- 新增 3 条运行时断言：两渠道候选进入同一组、别名不产生独立 poolId、两边均过白名单且 auto 仍被过滤；
+  另加 3 条静态契约，防止别名、白名单和回归断言被误删。
+- 包版本 1.0.22 → 1.0.23，状态接口内核标记 ux-v61 → ux-v62。
+
+### 验证
+
+- `npm run check` 全绿。
+- 热重载后检查活体 status：`minimax-m4` 组同时包含 WorkBuddy 与 Qoder 候选，
+  `droppedModels` 不再出现这两个 id。
+
 ## 内核 ux-v61：qoder 的 DeepSeek-Flash 归位 —— 最便宜那档不再被白名单丢掉（2026-11-29）
 
 ### 现象

@@ -571,6 +571,43 @@ for (const list of dsFlashGroup?.candidates?.values?.() ?? []) for (const c of l
 ok("ux-v61 qoder DeepSeek-Flash（dfmodel）并入 deepseek-v4.1-flash", dsFlashIds.includes("dfmodel"), dsFlashIds);
 ok("ux-v61 dfmodel 不再出现在 droppedModels", !(routeModelDiagnostics().find((d) => d.key === "qoder-flash")?.droppedModels ?? []).includes("dfmodel"), routeModelDiagnostics().find((d) => d.key === "qoder-flash"));
 releaseQoderFlash();
+
+// ux-v62：WorkBuddy 直出 minimax-m4，Qoder 用 mmodel_latest 指针指向同一档。
+// Qoder 条目故意使用漂移后的 display name，确保合并依赖 ID_ALIASES 而不是名称模糊匹配。
+const releaseM4WorkBuddy = registerPoolRoute({
+  ...fakeRoute("m4-workbuddy", 2, { status: "signed-in", credits: { remaining: 1, total: 1 } }),
+  models: () => [
+    { id: "minimax-m4", name: "MiniMax-M4", contextWindow: 1000000, maxTokens: 64000, input: ["text"] },
+    { id: "auto", name: "Auto", contextWindow: 1000000, maxTokens: 64000, input: ["text"] },
+  ],
+});
+const releaseM4Qoder = registerPoolRoute({
+  ...fakeRoute("m4-qoder", 2, { status: "signed-in", credits: { remaining: 1, total: 1 } }),
+  models: () => [
+    { id: "mmodel_latest", name: "MiniMax-M4-Latest-Pointer", contextWindow: 1000000, maxTokens: 64000, input: ["text"] },
+    { id: "auto", name: "Auto", contextWindow: 1000000, maxTokens: 64000, input: ["text"] },
+  ],
+});
+const m4Groups = mergedModelGroups({});
+const m4Group = m4Groups.find((g) => g.poolId === "minimax-m4");
+const m4CandidateIds = [];
+for (const list of m4Group?.candidates?.values?.() ?? []) for (const c of list ?? []) m4CandidateIds.push(String(c.id).toLowerCase());
+ok("ux-v62 WorkBuddy minimax-m4 与 Qoder mmodel_latest 并入同一选择器模型",
+  m4Group && m4CandidateIds.includes("minimax-m4") && m4CandidateIds.includes("mmodel_latest"), m4CandidateIds);
+ok("ux-v62 mmodel_latest 不再作为独立 poolId 出现",
+  !m4Groups.some((g) => g.poolId === "mmodel_latest"), m4Groups.map((g) => g.poolId));
+const diagM4Wb = routeModelDiagnostics().find((d) => d.key === "m4-workbuddy");
+const diagM4Qoder = routeModelDiagnostics().find((d) => d.key === "m4-qoder");
+ok("ux-v62 两个渠道的 M4 均通过白名单且 auto 仍被过滤",
+  diagM4Wb?.curatedModelCount === 1 && diagM4Qoder?.curatedModelCount === 1
+  && !(diagM4Wb?.droppedModels ?? []).includes("minimax-m4")
+  && !(diagM4Qoder?.droppedModels ?? []).includes("mmodel_latest")
+  && (diagM4Wb?.droppedModels ?? []).includes("auto")
+  && (diagM4Qoder?.droppedModels ?? []).includes("auto"),
+  { workbuddy: diagM4Wb, qoder: diagM4Qoder });
+releaseM4WorkBuddy();
+releaseM4Qoder();
+
 releaseRenamed();
 
 releaseNew();
