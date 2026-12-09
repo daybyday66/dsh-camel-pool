@@ -410,6 +410,7 @@
 		function useHubStatus(live) {
 			const [status, setStatus] = react.useState(undefined);
 			const [loadedAt, setLoadedAt] = react.useState(0);
+			const [loadError, setLoadError] = react.useState("");
 			const loadRef = react.useRef(undefined);
 
 			react.useEffect(() => {
@@ -455,14 +456,18 @@
 							headers: { accept: "application/json" },
 							signal: controller.signal,
 						});
-						if (!response.ok) return;
+						if (!response.ok) {
+							if (alive && !controller.signal.aborted) setLoadError(`HTTP ${response.status}`);
+							return;
+						}
 						const value = await response.json().catch(() => undefined);
 						if (alive && !controller.signal.aborted && isStatusDocument(value)) {
 							setStatus(value);
 							setLoadedAt(Date.now());
+							setLoadError("");
 						}
-					} catch {
-						/* 只读装饰：失败静默，绝不影响输入框 */
+					} catch (error) {
+						if (alive && !controller.signal.aborted) setLoadError(String((error && error.message) || error || "load failed"));
 					}
 				};
 				loadRef.current = load;
@@ -490,7 +495,7 @@
 				if (fn !== undefined) void fn(true);
 			}, []);
 
-			return { status, setStatus, loadedAt, reload };
+			return { status, setStatus, loadedAt, loadError, reload: () => load(true) };
 		}
 
 		//#endregion
@@ -690,7 +695,7 @@
 								style: { ...S.linkBtn, ...(busy === true ? S.disabledBtn : {}) },
 								disabled: busy === true,
 								title: t("doubaoLoginHint"),
-								onClick: () => void onDoubaoLogin(row),
+								onClick: () => void runTrae("doubao-login", () => onDoubaoLogin(row)),
 							},
 							row.state === "signed-in" ? t("doubaoOpenWindow") : t("doubaoLoginAction"),
 						),
@@ -865,7 +870,7 @@
 								"span",
 								{
 									style: { ...S.chip, cursor: "default", color: TONE.muted, borderStyle: "dashed" },
-									title: t("authDeleteWarn"),
+									title: t("channelDisabled"),
 								},
 								t("channelDisabled"),
 							)
@@ -1150,6 +1155,7 @@
 		function AuthSection(props) {
 			const { t } = props;
 			const [rows, setRows] = react.useState(undefined);
+			const [loadError, setLoadError] = react.useState("");
 			const [drafts, setDrafts] = react.useState({});
 			const [notes, setNotes] = react.useState({});
 			const [busy, setBusy] = react.useState(undefined);
@@ -1204,13 +1210,15 @@
 			const load = react.useCallback(async () => {
 				try {
 					const response = await fetch(AUTH_PATH, { credentials: "same-origin", headers: { accept: "application/json" } });
+					if (!response.ok) { setLoadError(`HTTP ${response.status}`); return; }
 					const body = await response.json().catch(() => undefined);
 					if (body !== undefined && Array.isArray(body.channels)) {
 						setRows(body.channels);
+						setLoadError("");
 						if (typeof body.nextWorkbuddySlot === "number") setNextSlot(body.nextWorkbuddySlot);
 					}
-				} catch {
-					/* 只读装饰：失败静默 */
+				} catch (error) {
+					setLoadError(String((error && error.message) || error || "load failed"));
 				}
 			}, []);
 			react.useEffect(() => {
@@ -1301,7 +1309,17 @@
 				}
 			};
 
-			if (rows === undefined) return react.createElement("div", { style: S.muted }, t("loading"));
+			if (rows === undefined) {
+				if (loadError !== "") {
+					return react.createElement(
+						"div",
+						{ style: { ...S.muted, display: "flex", alignItems: "center", gap: "8px" } },
+						react.createElement("span", null, loadError),
+						react.createElement("button", { type: "button", style: S.chip, onClick: () => void load() }, t("refresh")),
+					);
+				}
+				return react.createElement("div", { style: S.muted }, t("loading"));
+			}
 			/**
 			 * 分成两组：已配置的（能登录/粘贴/禁用/删除/改名）与空闲槽位（同样一套操作）。
 			 *
@@ -1383,12 +1401,24 @@
 										onChange: (event) => {
 											const kind = event.target.value;
 											setNewKind(kind);
-											// trae / qoder 单例：id 钉死为 kind，用户不用填；
-											// workbuddy 多实例：预填下一个空号；
-											// custom 的 id 是**线路名**（同时当 provider id、凭据文件名与模型组名），
-											// 没有可预测形状，必须自己填，所以清空。
 											if (kind === "workbuddy") setNewId(nextSlot === undefined ? "" : `workbuddy${nextSlot}`);
-											else if (kind === "custom") setNewId("");
+											else if (kind === "trae") {
+												const list = Array.isArray(rows) ? rows : [];
+												let nextTrae = "trae";
+												for (let i = 1; ; i += 1) {
+													const cand = i === 1 ? "trae" : `trae${i}`;
+													if (list.every((r) => r && r.id !== cand)) { nextTrae = cand; break; }
+												}
+												setNewId(nextTrae);
+											} else if (kind === "qoder") {
+												const list = Array.isArray(rows) ? rows : [];
+												let nextQoder = "qoder1";
+												for (let i = 1; ; i += 1) {
+													const cand = `qoder${i}`;
+													if (list.every((r) => r && r.id !== cand)) { nextQoder = cand; break; }
+												}
+												setNewId(nextQoder);
+											} else if (kind === "custom") setNewId("");
 											else setNewId(kind);
 										},
 									},
@@ -1420,7 +1450,7 @@
 										),
 									)
 								: null,
-							newKind === "workbuddy" || newKind === "custom"
+							newKind === "workbuddy" || newKind === "trae" || newKind === "qoder" || newKind === "custom"
 								? react.createElement(
 										"label",
 										{ style: { display: "flex", alignItems: "center", gap: "8px" } },
@@ -1551,7 +1581,7 @@
 		}
 
 		function HubPanel(props) {
-			const { t, status, setStatus, reload, layout } = props;
+			const { t, status, setStatus, reload, loadError, layout } = props;
 			const [claim, setClaim] = react.useState("idle");
 			const [busyId, setBusyId] = react.useState(undefined);
 			const [note, setNote] = react.useState(undefined);
@@ -1771,11 +1801,12 @@
 			 * 弹窗被宿主拦掉时返回文案里带着 URL，用户仍可手动打开。
 			 */
 			const onTraeLogin = async (row) => {
+				const wanted = typeof row?.userId === "string" ? row.userId : "";
 				const response = await fetch(`${traeSlotOf(row)}/login`, {
 					method: "POST",
 					credentials: "same-origin",
 					headers: { accept: "application/json", "content-type": "application/json" },
-					body: JSON.stringify({ action: "start" }),
+					body: JSON.stringify(wanted !== "" ? { action: "start", expectUserId: wanted } : { action: "start" }),
 				});
 				const body = await response.json().catch(() => undefined);
 				if (body === undefined) return `HTTP ${response.status}`;
@@ -1910,7 +1941,14 @@
 										busyAll: busyAll === row.id,
 									}),
 								),
-								rows.length === 0 ? react.createElement("div", { key: "empty", style: S.muted }, t("loading")) : null,
+								rows.length === 0
+									? react.createElement(
+											"div",
+											{ key: "empty", style: { ...S.muted, display: "flex", alignItems: "center", gap: "8px" } },
+											react.createElement("span", null, loadError ? loadError : (status === undefined ? t("loading") : "暂无渠道")),
+											loadError ? react.createElement("button", { type: "button", style: S.chip, onClick: reload }, t("refresh")) : null,
+										)
+									: null,
 								prefs === undefined
 									? null
 									: react.createElement(Preferences, { key: "prefs", prefs, t, onPatch, busy: patchBusy }),
@@ -2127,8 +2165,9 @@
 
 		/** 宿主设置页的卡片形态：同一份面板，只是不弹层。 */
 		function HubSettingsCard(props) {
-			const { status, setStatus, reload } = useHubStatus(false);
-			return react.createElement(HubPanel, { t: props.t, status, setStatus, reload, layout: "card" });
+			react.useEffect(() => { ensureHubStyle(); }, []);
+			const { status, setStatus, loadError, reload } = useHubStatus(false);
+			return react.createElement(HubPanel, { t: props.t, status, setStatus, loadError, reload, layout: "card" });
 		}
 
 		//#endregion

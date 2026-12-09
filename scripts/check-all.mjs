@@ -61,6 +61,16 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), 'expiring', "expiring 信号�
 function mustNotContain(file, needle, label) {
   const rel = path.relative(ROOT, file).replaceAll("\\", "/");
   const text = fs.readFileSync(file, "utf8");
+  if (needle.includes("\n")) {
+    const normalized = text.replace(/\r\n/g, "\n");
+    if (normalized.includes(needle)) {
+      failed++;
+      console.error(`CONTRACT FAIL: ${label} —— ${rel} 仍含多行匹配 ${JSON.stringify(needle)}`);
+    } else {
+      console.log(`[contract] ok: ${label} (${rel})`);
+    }
+    return;
+  }
   const hit = text.split("\n").findIndex((line) => line.includes(needle));
   if (hit !== -1) {
     failed++;
@@ -70,10 +80,13 @@ function mustNotContain(file, needle, label) {
   }
 }
 
-mustNotContain(path.join(ROOT, "lib/providers/gemini/index.js"), "libraryBypass: true", "gemini 不再绕过白名单");
+if (fs.existsSync(path.join(ROOT, "lib/providers/gemini"))) {
+  failed++;
+  console.error("CONTRACT FAIL: gemini 死代码目录未清理 (lib/providers/gemini)");
+} else {
+  console.log("[contract] ok: gemini 死代码目录已彻底清理 (lib/providers/gemini)");
+}
 mustNotContain(path.join(ROOT, "lib/shared/pool.js"), "hasLibraryBypassRoute", "白名单无绕过分支");
-mustContain(path.join(ROOT, "lib/providers/gemini/index.js"), "setExternalHidden", "gemini 隐藏钩子已接线");
-mustContain(path.join(ROOT, "lib/providers/gemini/index.js"), "externalHidden(GEMINI_ROUTE_KEY)", "gemini hidden 读面板规则");
 // ux-v22：Gemini 整组移出驼峰池 —— 反向断言，防止有人把接线又加回来。
 mustNotContain(path.join(ROOT, "lib/index.js"), '["gemini", gemini]', "gemini 不再进 HOOKED_PROVIDERS");
 mustNotContain(path.join(ROOT, "lib/index.js"), 'providers/gemini/index.js', "lib/index.js 不再 import gemini 模块");
@@ -305,7 +318,6 @@ mustContain(path.join(ROOT, "lib/client.js"), "showAllRoutes", "路由默认折�
 mustContain(path.join(ROOT, "lib/client.js"), "const filteredRoutes = routes.filter", "折叠计数与展开态无关（按钮不会消失）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "routeDiagnostics.delete(key)", "注销路由清诊断（不留幽灵条目）");
 mustNotContain(path.join(ROOT, "lib/client.js"), ".dcp-gq-grid", "Gemini 限额 CSS 已删干净");
-mustNotContain(path.join(ROOT, "lib/providers/gemini/oauth.js"), "请运行 `node scripts/gemini-oauth-login.mjs`", "Gemini 登录提示不再指已删脚本");
 mustNotContain(path.join(ROOT, "lib/shared/pool.js"), '["deepseek-v4-flash-official", "deepseek-v4-flash"]', "误导性别名已删（official id 本身已在白名单）");
 // ux-v31：DeepSeek 第二轮审计的回归闸。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "modelList = Array.isArray(models)", "models() 返回值先归一化（P0：脏路由不打挂整池，ux-v32 起展开也在 try 内）");

@@ -981,7 +981,9 @@
 		}, []);
 		react.useEffect(() => {
 		if (live !== true) return undefined;
+		if (shared.doc === undefined || shared.at <= 0 || Date.now() - shared.at >= 20000) {
 		void loadPool(true);
+		}
 		const timer = setInterval(() => { if (document.visibilityState !== 'hidden') void loadPool(false); }, POLL_MS);
 		const onVis = () => { if (document.visibilityState === 'visible') void loadPool(false); };
 		document.addEventListener('visibilitychange', onVis);
@@ -1364,7 +1366,8 @@
 		};
 		/** 新建槽位：注册表能立刻写入，但 provider 的拓扑是进程启动时定死的，必须重启才进池。 */
 		const addCreateSlot = (kind) => {
-			const id = String(addDraft[kind] === undefined ? '' : addDraft[kind]).trim();
+			const raw = addDraft[kind] === undefined ? addNextId(kind) : addDraft[kind];
+			const id = String(raw || '').trim();
 			if (id === '') { addSay(false, t('addNeedId')); return; }
 			setAddBusy('create:' + kind);
 			postJson(AUTH_PATH, { op: 'create', kind, id, displayName: id })
@@ -1675,10 +1678,18 @@
 		);
 		const tabList = [['overview', 'tabOverview'], ['usage', 'tabUsage'], ['detail', 'tabDetail']];
 		const onTabKeyDown = (e, idx) => {
-		if (e.key === 'ArrowRight') { e.preventDefault(); setView(tabList[(idx + 1) % tabList.length][0]); }
-		else if (e.key === 'ArrowLeft') { e.preventDefault(); setView(tabList[(idx + tabList.length - 1) % tabList.length][0]); }
-		else if (e.key === 'Home') { e.preventDefault(); setView(tabList[0][0]); }
-		else if (e.key === 'End') { e.preventDefault(); setView(tabList[tabList.length - 1][0]); }
+		let nextIdx = -1;
+		if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabList.length;
+		else if (e.key === 'ArrowLeft') nextIdx = (idx + tabList.length - 1) % tabList.length;
+		else if (e.key === 'Home') nextIdx = 0;
+		else if (e.key === 'End') nextIdx = tabList.length - 1;
+		if (nextIdx >= 0) {
+		e.preventDefault();
+		const nextKey = tabList[nextIdx][0];
+		setView(nextKey);
+		const el = typeof document !== 'undefined' ? document.getElementById('dcp-tab-' + nextKey) : null;
+		if (el && typeof el.focus === 'function') el.focus();
+		}
 		};
 		const overviewAlert = broken.length > 0 || (doc !== undefined && !caHealthy);
 		const tabs = react.createElement('div', { className: 'dcp-tabs', role: 'tablist' },
@@ -1877,12 +1888,10 @@
 				return 'workbuddy' + (Number.isFinite(n) && n > 0 ? n : addOf('workbuddy').length + 1);
 			}
 			if (kind === 'trae') {
-				for (let i = 1; i <= 3; i += 1) { const id = i === 1 ? 'trae' : 'trae' + i; if (addOf('trae').every((c) => c.id !== id)) return id; }
-				return 'trae3';
+				for (let i = 1; ; i += 1) { const id = i === 1 ? 'trae' : 'trae' + i; if (addOf('trae').every((c) => c.id !== id)) return id; }
 			}
 			if (kind === 'qoder') {
-				for (let i = 1; i <= 3; i += 1) { const id = 'qoder' + i; if (addOf('qoder').every((c) => c.id !== id)) return id; }
-				return 'qoder3';
+				for (let i = 1; ; i += 1) { const id = 'qoder' + i; if (addOf('qoder').every((c) => c.id !== id)) return id; }
 			}
 			return '';
 		};
@@ -1944,17 +1953,17 @@
 			}),
 			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: addBusy === 'create:' + kind, onClick: () => addCreateSlot(kind) }, addBusy === 'create:' + kind ? t('addCreating') : t('addNewSlot')),
 		);
-		const addField = (key, placeholder) => react.createElement('input', {
+		const addField = (key, placeholder, extraProps) => react.createElement('input', Object.assign({
 			className: 'dcp-input', placeholder,
 			value: addCustom[key] === undefined ? '' : addCustom[key],
 			onChange: (e) => setAddCustom(Object.assign({}, addCustom, { [key]: e.target.value })),
-		});
+		}, extraProps || {}));
 		const addCustomForm = react.createElement('div', { className: 'dcp-add__form' },
 			addField('id', t('addCustomId')),
 			addField('baseUrl', t('addCustomBase')),
 			addField('apiPath', t('addCustomPath')),
 			addField('models', t('addCustomModels')),
-			addField('key', t('addCustomKey')),
+			addField('key', t('addCustomKey'), { type: 'password', autoComplete: 'off' }),
 			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--primary dcp-btn--sm', disabled: addBusy === 'custom', onClick: addSubmitCustom }, addBusy === 'custom' ? t('addCreating') : t('addCustomSubmit')),
 		);
 		const addCard = (kind, title, extra, footer) => react.createElement('div', { className: 'dcp-add__card', key: 'add-card-' + kind },
@@ -2046,7 +2055,7 @@
 		onClick: () => setLibFilter(fk),
 		}, t(fl))))) : null,
 		libModels.length === 0
-		? react.createElement('div', { className: 'dcp-empty' }, t('loading'))
+		? react.createElement('div', { className: 'dcp-empty' }, doc === undefined ? t('loading') : t('noRoutes'))
 		: (libFiltered.length === 0
 		? react.createElement('div', { className: 'dcp-empty' }, t('noMatch'))
 		: react.createElement('div', { className: 'dcp-lib__list' }, libFiltered.map((m, i) => {
@@ -2161,6 +2170,7 @@
 		    let disposed = false;
 		    const applyHighest = () => {
 		      if (disposed || !directory) return;
+		      if (!shared.prefs || shared.prefs.poolAutoBoostEffort !== true) return;
 		      let snap;
 		      try { snap = directory.store.getSnapshot(); } catch { return; }
 		      const current = snap && snap.current;
@@ -2209,8 +2219,10 @@
 		      applyHighest();
 		    };
 		    resolve();
+		    listeners.add(applyHighest);
 		    return () => {
 		      disposed = true;
+		      listeners.delete(applyHighest);
 		      if (unsubscribe) { try { unsubscribe(); } catch {} }
 		    };
 		  }, [scope, sessionId]);
@@ -2249,7 +2261,7 @@
 		let top = rect.bottom - h;
 		if (top < 8) top = rect.top;
 		if (top + h + 8 > vh) top = Math.max(8, vh - h - 8);
-		setPos({ left: left, top: top, width: w, height: h });
+		setPos((prev) => (prev && prev.left === left && prev.top === top && prev.width === w && prev.height === h ? prev : { left: left, top: top, width: w, height: h }));
 		}, []);
 
 		react.useEffect(() => {
@@ -2268,16 +2280,20 @@
 		setOpen(false);
 		};
 		const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+		const onScroll = (e) => {
+		if (panel.current !== null && panel.current !== undefined && e && e.target instanceof Node && panel.current.contains(e.target)) return;
+		place();
+		};
 		document.addEventListener('mousedown', onDown);
 		document.addEventListener('keydown', onKey);
 		window.addEventListener('resize', place);
-		window.addEventListener('scroll', place, true);
+		window.addEventListener('scroll', onScroll, true);
 		return () => {
 		clearTimeout(focusId);
 		document.removeEventListener('mousedown', onDown);
 		document.removeEventListener('keydown', onKey);
 		window.removeEventListener('resize', place);
-		window.removeEventListener('scroll', place, true);
+		window.removeEventListener('scroll', onScroll, true);
 		if (btn.current !== null && typeof btn.current.focus === 'function') btn.current.focus();
 		};
 		}, [open, place]);

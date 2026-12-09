@@ -142,7 +142,7 @@
 		    const ctrl = new AbortController();
 		    const to = setTimeout(function () { ctrl.abort(); }, REQUEST_TIMEOUT_MS);
 		    return fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(payload || {}), signal: ctrl.signal })
-		      .then(function (r) { return r.json().catch(function () { return undefined; }).then(function (v) { return { ok: r.ok, body: v }; }); })
+		      .then(function (r) { return r.json().catch(function () { return undefined; }).then(function (v) { return { ok: r.ok, status: r.status, body: v }; }); })
 		      .finally(function () { clearTimeout(to); });
 		  }
 		  function pick(doc) {
@@ -180,9 +180,13 @@
 		        .finally(function () { setBusy(''); });
 		    }
 		    function probe() {
-		      setBusy('queue');
-		      post(QUEUE_PATH, {}).then(function () { later(function () { void load(false); }, 300); })
-		        .catch(function () {}).finally(function () { setBusy(''); });
+		      setBusy('queue'); setNote('');
+		      post(QUEUE_PATH, {}).then(function (r) {
+		        if (!r.ok) throw new Error((r.body && r.body.error) || ('HTTP ' + (r.status || '')));
+		        later(function () { void load(false); }, 300);
+		      })
+		        .catch(function (e) { setNote(String((e && e.message) || e)); })
+		        .finally(function () { setBusy(''); });
 		    }
 		    const accountRows = authAccounts.map(function (a, i) {
 		      return react.createElement('div', { className: 'dca-acc', key: String(a.id || i) },
@@ -193,24 +197,26 @@
 		            a.paused ? react.createElement('span', { className: 'dca-pill dca-pill--muted' }, t('paused')) : null,
 		            a.stale ? react.createElement('span', { className: 'dca-pill dca-pill--warn' }, t('stale')) : null)),
 		        react.createElement('div', { className: 'dca-row', style: { margin: 0 } },
-		          react.createElement('button', { className: 'dca-btn', disabled: busy !== '', onClick: function () { act('pause', { account: a.id, paused: !a.paused }); } }, a.paused ? t('resume') : t('pause')),
-		          react.createElement('button', { className: 'dca-btn', disabled: busy !== '', onClick: function () { act('pin', { account: a.id, pinned: !a.pinned }); } }, a.pinned ? t('unpin') : t('pin')),
-		          react.createElement('button', { className: 'dca-btn', disabled: busy !== '', onClick: function () { act('logout', { account: a.id }); } }, t('logout'))));
+		          react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () { act('pause', { account: a.id, paused: !a.paused }); } }, a.paused ? t('resume') : t('pause')),
+		          react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () { act('pin', { account: a.id, pinned: !a.pinned }); } }, a.pinned ? t('unpin') : t('pin')),
+		          react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () { act('logout', { account: a.id }); } }, t('logout'))));
 		    });
 		    return react.createElement(react.Fragment, null,
 		      react.createElement('div', { className: 'dca-row' },
-		        react.createElement('button', { className: 'dca-btn dca-btn--primary', disabled: busy === 'start', onClick: function () { act('start', {}); } }, busy === 'start' ? t('loggingIn') : t('oauthLogin'))),
+		        react.createElement('button', { type: 'button', className: 'dca-btn dca-btn--primary', disabled: busy === 'start', onClick: function () { act('start', {}); } }, busy === 'start' ? t('loggingIn') : t('oauthLogin'))),
 		      react.createElement('div', { className: 'dca-note' }, t('oauthHint')),
 		      react.createElement('div', { className: 'dca-row' },
 		        react.createElement('input', { className: 'dca-input', type: 'password', autoComplete: 'off', placeholder: t('pasteLabel'), value: paste, onChange: function (e) { setPaste(e.target.value); } }),
-		        react.createElement('button', { className: 'dca-btn', disabled: busy === 'submit' || !paste.trim(), onClick: function () { act('submit', { token: paste }); } }, busy === 'submit' ? t('busy') : t('paste'))),
+		        react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy === 'submit' || !paste.trim(), onClick: function () { act('submit', { token: paste }); } }, busy === 'submit' ? t('busy') : t('paste'))),
 		      react.createElement('div', { className: 'dca-note' }, t('pasteHint')),
 		      authAccounts.length ? accountRows : react.createElement('div', { className: 'dca-note' }, t('noAccounts')),
-		      authAccounts.length ? react.createElement('button', { className: 'dca-btn', disabled: busy !== '', onClick: function () { act('logout', {}); } }, t('logoutAll')) : null,
+		      authAccounts.length ? react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () { act('logout', {}); } }, t('logoutAll')) : null,
 		      react.createElement('div', { className: 'dca-row' },
-		        react.createElement('button', { className: 'dca-btn', disabled: busy === 'queue', onClick: probe }, busy === 'queue' ? t('busy') : t('probeQueue')),
-		        react.createElement('button', { className: 'dca-btn', onClick: function () { void load(true); } }, t('refresh')),
+		        react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy === 'queue', onClick: probe }, busy === 'queue' ? t('busy') : t('probeQueue')),
+		        react.createElement('button', { type: 'button', className: 'dca-btn', onClick: function () { void load(true); } }, t('refresh')),
 		        react.createElement('span', { className: 'dca-note', style: { margin: 0 } }, t('modelCount', { count: num(d.ca && d.ca.modelCount) }))),
+		      st.error ? react.createElement('div', { className: 'dca-note' }, t('error') + ' · ' + st.error) : null,
+		      d.queue && typeof d.queue === 'object' ? react.createElement('div', { className: 'dca-note' }, JSON.stringify(d.queue)) : null,
 		      note ? react.createElement('div', { className: 'dca-note' }, note) : null,
 		      st.busy ? react.createElement('div', { className: 'dca-note' }, t('busy')) : null);
 		  }
