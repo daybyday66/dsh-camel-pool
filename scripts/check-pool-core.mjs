@@ -11,6 +11,7 @@
 // 全部用假路由注入，不碰网络、不碰真实凭据，可在 CI 直接跑。
 import {
   refreshPoolCredits,
+  resolvePoolModelGroup,
   poolRouteCredits,
   registerPoolRoute,
   orderedRoutesFor,
@@ -1001,6 +1002,88 @@ if (failed > 0) {
   ok("noteCreditObservation 超阈值跳变后基线推进、后续正常记账",
     pWedge && pWedge.credits === 10,
     pWedge);
+
+  // 6. 跨模式模型查找与 PoolPiAiAdapter.modelOf 兜底（poolMergeModels 切换兼容老会话/压缩）
+  const relCross = registerPoolRoute({
+    key: "cross-mode-test", kind: "workbuddy", providerId: "cross-mode-test", channelId: "cross-mode-test",
+    displayName: "CrossMode", priority: 1,
+    chatUrl: () => "http://127.0.0.1/", token: async () => "t",
+    models: () => [{ id: MODEL, name: "DeepSeek-V4.1-Flash", contextWindow: 128000, maxTokens: 8192, input: ["text"], reasoning: false }],
+    hidden: () => [], status: async () => ({ status: "signed-in" }),
+  });
+  try {
+    const gMerged = resolvePoolModelGroup(MODEL, { merge: false });
+    const gUnmerged = resolvePoolModelGroup("cross-mode-test/" + MODEL, { merge: true });
+    const gUnknown = resolvePoolModelGroup("no-such-pool-model", { merge: false });
+    ok("resolvePoolModelGroup 支持跨模式（合并 ↔ 拆分）回退",
+      gMerged?.poolId === MODEL && gUnmerged?.poolId === "cross-mode-test/" + MODEL && gUnknown === undefined,
+      { gMerged: gMerged?.poolId, gUnmerged: gUnmerged?.poolId, gUnknown });
+
+    let createPoolAdapter;
+    try {
+      ({ createPoolAdapter } = await import("../lib/providers/pool/index.js"));
+    } catch (err) {
+      if (err?.code === "ERR_MODULE_NOT_FOUND") {
+        console.log("[core] skip: createPoolAdapter（可选 peer 依赖未安装）");
+      } else {
+        throw err;
+      }
+    }
+    if (createPoolAdapter) {
+      let prefs = { poolEnabled: true, poolMergeModels: false };
+      const adapter = createPoolAdapter({
+        proxy: { baseUrl: () => "http://127.0.0.1:5999", token: () => "test-tok" },
+        readPreferences: () => prefs,
+      });
+
+      const listSplit = await adapter.listModels("dsh-pool");
+      ok("拆分模式 listModels 只包含拆分 ID、不含裸合并 ID",
+        listSplit.some((m) => m.id === "cross-mode-test/" + MODEL) && !listSplit.some((m) => m.id === MODEL),
+        listSplit.map((m) => m.id));
+
+      const resolvedMerged = await adapter.resolveModel("dsh-pool", MODEL);
+      const preparedMerged = await adapter.prepareCall("dsh-pool", MODEL);
+      ok("拆分模式下 resolveModel/prepareCall 可回退解析合并 ID",
+        resolvedMerged?.id === MODEL &&
+        resolvedMerged?.provider === "dsh-pool" &&
+        typeof resolvedMerged?.context?.contextWindow === "number" &&
+        preparedMerged?.model?.id === MODEL,
+        { resolvedMerged, preparedId: preparedMerged?.model?.id });
+
+      prefs = { poolEnabled: true, poolMergeModels: true };
+      const listMerged = await adapter.listModels("dsh-pool");
+      ok("合并模式 listModels 只包含裸合并 ID、不含拆分 ID",
+        listMerged.some((m) => m.id === MODEL) && !listMerged.some((m) => m.id === "cross-mode-test/" + MODEL),
+        listMerged.map((m) => m.id));
+
+      const resolvedSplit = await adapter.resolveModel("dsh-pool", "cross-mode-test/" + MODEL);
+      ok("合并模式下 resolveModel 可回退解析拆分 ID",
+        resolvedSplit?.id === "cross-mode-test/" + MODEL,
+        resolvedSplit);
+
+      let missingCode;
+      try {
+        await adapter.resolveModel("dsh-pool", "definitely-nonexistent-model");
+      } catch (err) {
+        missingCode = err?.code;
+      }
+      ok("不存在的模型 ID 仍抛 UNKNOWN_MODEL", missingCode === "UNKNOWN_MODEL", missingCode);
+
+      prefs = { poolEnabled: false, poolMergeModels: false };
+      const listOff = await adapter.listModels("dsh-pool");
+      let offCode;
+      try {
+        await adapter.resolveModel("dsh-pool", MODEL);
+      } catch (err) {
+        offCode = err?.code;
+      }
+      ok("池关闭时 listModels 为空且 resolveModel 抛 UNKNOWN_MODEL",
+        Array.isArray(listOff) && listOff.length === 0 && offCode === "UNKNOWN_MODEL",
+        { listOffLen: listOff?.length, offCode });
+    }
+  } finally {
+    relCross();
+  }
 }
 
 if (failed > 0) {
