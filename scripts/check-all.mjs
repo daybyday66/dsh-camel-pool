@@ -90,7 +90,7 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "burnExpiringFirst", "latch �
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "poolKindOf", "codearts 错误体归一为池词汇");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "codearts 区分 IAM 失效");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v62"', "内核版本标记已升 ux-v62");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v63"', "内核版本标记已升 ux-v63");
 // ux-v42：latch 让位条件必须是两级排序（当日桶 + 更早到期），不能退回只看 expiring 的窄条件。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "function ranksBefore", "两级排序比较器在位（ranksBefore）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "!burnsToday && !balanceAnchors.has(head.routeKey) && !ranksBefore(head, ordered[at])", "latch 让位同时看当日桶、均衡锚点与更早到期");
@@ -247,6 +247,10 @@ mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v60 没给排期
 mustContain(path.join(ROOT, "lib/shared/pool.js"), '["mmodel_latest", "minimax-m4"]', "ux-v62 qoder M4 指针别名在位");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), '["minimax-m4", 4]', "ux-v62 MiniMax-M4 白名单在位");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v62 WorkBuddy minimax-m4 与 Qoder mmodel_latest 并入同一选择器模型", "ux-v62 M4 跨渠道合并断言在位");
+// ux-v63：豆包工作模式活体表 2026-12-07 实测 18 项，多出 person-minimax-m4（0.38×）；
+// 补进 DOUBAO_MODELS，让 MiniMax-M4 多一条豆包候选（与 WorkBuddy / Qoder 同组）。
+mustContain(path.join(ROOT, "lib/providers/doubao/index.js"), 'key: "person-minimax-m4"', "ux-v63 豆包工作模式 MiniMax-M4 条目在位");
+mustContain(path.join(ROOT, "scripts/check-doubao.mjs"), "18 个工作模式模型", "ux-v63 豆包模型表计数断言同步 18");
 
 // ux-v58：家目录解析收敛到一处 —— 静态扫描禁「自己拼 ~/.dsh」，并要求 fail-fast 文案在位。
 // 这一条挡的是最阴的一类回归：某天有人在某个小模块里顺手加一行 join(homedir(), ".dsh")，

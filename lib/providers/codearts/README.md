@@ -31,7 +31,7 @@ CodeArts 用 APIG `SDK-HMAC-SHA256` 对**请求体原文**签名。本实现让�
 
 | 文件 | 职责 |
 | --- | --- |
-| `vendor/` | 四个经实测的市场包构建产物（OAuth2 PKCE+DPoP、SDK-HMAC-SHA256 签名/SSE、模型发现、本机用量账本），逐字节复制、只读 |
+| `vendor/` | 四个市场包构建产物（OAuth2 PKCE+DPoP、SDK-HMAC-SHA256 签名/SSE、模型发现、本机用量账本）；auth 映射含本地 STS 双字段补丁，升级 vendor 时必须保留 |
 | `engine.js` | 把 vendor 的 rolldown 短名导出重导出成可读名；全包唯一 import 入口 |
 | `credits.js` | 积分统计解析、签到、排队探测、本机请求数/token 用量账本 |
 | `transport.js` | 自建出口：SDK-HMAC-SHA256 签名 + `node:https` POST + 「累计快照 SSE → OpenAI 增量」转换，绕开被接管的全局 `fetch` |

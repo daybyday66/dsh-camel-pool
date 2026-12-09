@@ -3,6 +3,27 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 内核 ux-v63：豆包工作模式接入 MiniMax-M4 候选（2026-12-07）
+
+### 现象
+
+2026-12-07 刷新各渠道目录后比对豆包首页 `_ROUTER_DATA` 的 18 个工作模式条目，
+发现 `person-minimax-m4`（MiniMax M4，0.38×）已在豆包上游可用，但 `DOUBAO_MODELS`
+仍是 12 月初的 17 条内置清单，豆包渠道没有这条候选；选择器里的 MiniMax-M4 只能走
+WorkBuddy（0.35×）与 Qoder（0.16×）。
+
+### 改动
+
+- `DOUBAO_MODELS` 新增 `{ id: "minimax-m4", key: "person-minimax-m4", rate: 0.38 }`，内置清单 17 → 18 条。
+- 同名归并后，MiniMax-M4 的候选路由新增 `doubao`，与 WorkBuddy / Qoder 共用同一个选择器模型。
+- `check-doubao` 计数断言 17 → 18，并加 `person-minimax-m4` 键与 0.38 倍率断言；`check-all` 加静态契约。
+- 包版本 1.0.23 → 1.0.24，状态接口内核标记 ux-v62 → ux-v63。
+
+### 验证
+
+- `npm run check` 全绿。
+- 热重载后 status：豆包 modelCount 18，`minimax-m4` 组 routes 含 `doubao`。
+
 ## 内核 ux-v62：MiniMax-M4 进入模型选择器，Qoder 的 mmodel_latest 同组合并（2026-12-06）
 
 ### 现象
