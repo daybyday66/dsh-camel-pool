@@ -21,6 +21,7 @@ import {
   routeModelDiagnostics,
   creditBalanceReport,
   noteRouteFailure,
+  noteRouteSuccess,
   breakerSnapshot,
   expiringToday,
   inflightReleasePlan,
@@ -34,6 +35,8 @@ import { HIDE_ALL_SENTINEL } from "../lib/shared/hidden.js";
 import { writeRegistryEntry, rollRegistryExpiry, registryExpiry, registryStatus } from "../lib/shared/expiry-registry.js";
 import { configureDshHome, dshHomeDir, dshHomePath, dshHomeStatus, tryDshHomeDir } from "../lib/shared/dsh-home.js";
 import { isoToLocalText, couponLocalMs } from "../lib/providers/pool/routes-builtin.js";
+import { looksLikeUpstreamRejection } from "../lib/providers/pool/classifier.js";
+import { noteCreditObservation, usageDocument } from "../lib/shared/usage.js";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -923,6 +926,81 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
     relB();
     clearBreakers();
   }
+}
+
+if (failed > 0) {
+  console.error("\ncheck-pool-core: " + failed + " 项失败");
+  process.exit(1);
+}
+
+// ── 2026-12-09 深度审计回归断言 ───────────────────────────────────────────
+{
+  // 1. 连续 capacity 失败指数退避 + noteRouteSuccess 重置
+  clearBreakers();
+  noteRouteFailure("cap-backoff-test", "capacity", 60_000);
+  const b1 = breakerSnapshot().find((x) => x.key === "cap-backoff-test");
+  noteRouteFailure("cap-backoff-test", "capacity", 60_000);
+  const b2 = breakerSnapshot().find((x) => x.key === "cap-backoff-test");
+  noteRouteFailure("cap-backoff-test", "capacity", 60_000);
+  const b3 = breakerSnapshot().find((x) => x.key === "cap-backoff-test");
+  ok("连续 capacity 失败指数退避（60s -> 180s -> 600s）",
+    b1 && b1.leftMs <= 60_000 && b1.leftMs > 50_000 &&
+    b2 && b2.leftMs <= 180_000 && b2.leftMs > 170_000 &&
+    b3 && b3.leftMs <= 600_000 && b3.leftMs > 590_000,
+    { b1: b1?.leftMs, b2: b2?.leftMs, b3: b3?.leftMs });
+  noteRouteSuccess("cap-backoff-test");
+  noteRouteFailure("cap-backoff-test", "capacity", 60_000);
+  const bReset = breakerSnapshot().find((x) => x.key === "cap-backoff-test");
+  ok("noteRouteSuccess 重置连续 capacity 退避计数",
+    bReset && bReset.leftMs <= 60_000 && bReset.leftMs > 50_000,
+    bReset?.leftMs);
+  clearBreakers();
+
+  // 2. expiringToday 不把已过期包当当日桶
+  const tNow = Date.parse("2026-12-09T10:00:00+08:00");
+  ok("expiringToday 已过期时间返回 false",
+    expiringToday({ expiring: 100, expiringAtMs: tNow - 1000 }, tNow) === false &&
+    expiringToday({ expiring: 100, expiringAtMs: tNow + 3600_000 }, tNow) === true);
+
+  // 3. 空 503 归类为 transport（looksLikeUpstreamRejection 返回 false）
+  ok("空正文 HTTP 503 不进 upstream（按 transport 60s 处理）",
+    looksLikeUpstreamRejection(503, "") === false &&
+    looksLikeUpstreamRejection(503, "No capacity available") === true);
+
+  // 4. mergedByPoolId 合并后重算元数据
+  const relM1 = registerPoolRoute({
+    key: "merge-meta-a", kind: "workbuddy", providerId: "merge-meta-a", channelId: "merge-meta-a",
+    displayName: "MetaA", priority: 1,
+    chatUrl: () => "http://127.0.0.1/", token: async () => "t",
+    models: () => [{ id: "mmodel_latest", name: "MiniMax-M4", contextWindow: 128000, maxTokens: 8192, input: ["text"], reasoning: false }],
+    hidden: () => [], status: async () => ({ status: "signed-in" }),
+  });
+  const relM2 = registerPoolRoute({
+    key: "merge-meta-b", kind: "workbuddy", providerId: "merge-meta-b", channelId: "merge-meta-b",
+    displayName: "MetaB", priority: 2,
+    chatUrl: () => "http://127.0.0.1/", token: async () => "t",
+    models: () => [{ id: "minimax-m4", name: "MiniMax-M4", contextWindow: 256000, maxTokens: 16384, input: ["text", "image"], reasoning: true }],
+    hidden: () => [], status: async () => ({ status: "signed-in" }),
+  });
+  try {
+    const m4 = mergedModelGroups({ merge: true }).find((g) => g.poolId === "minimax-m4");
+    ok("mergedByPoolId 合并后重算 routes/contextWindow/reasoning",
+      m4 && m4.routes.includes("merge-meta-a") && m4.routes.includes("merge-meta-b") && m4.contextWindow === 256000 && m4.reasoning === true,
+      { routes: m4?.routes, contextWindow: m4?.contextWindow, reasoning: m4?.reasoning });
+  } finally {
+    relM1();
+    relM2();
+  }
+
+  // 5. noteCreditObservation 大跌后推进基线不永久卡死
+  const wedgeKey = "wedge-test-route";
+  noteCreditObservation(wedgeKey, 20000, "2026-12-09T01:00:00.000Z");
+  noteCreditObservation(wedgeKey, 500, "2026-12-09T01:01:00.000Z"); // delta=19500 > 10000
+  noteCreditObservation(wedgeKey, 490, "2026-12-09T01:02:00.000Z"); // delta=10 应正常记账
+  const pWedge = usageDocument().windows.all.platforms.find((p) => p.key === wedgeKey);
+  ok("noteCreditObservation 超阈值跳变后基线推进、后续正常记账",
+    pWedge && pWedge.credits === 10,
+    pWedge);
 }
 
 if (failed > 0) {
