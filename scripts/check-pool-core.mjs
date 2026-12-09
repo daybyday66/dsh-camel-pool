@@ -782,7 +782,9 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
   try {
     delete process.env.DSH_HOME;
     process.env.DSH_POOL_EXPIRY_REGISTRY = "";
-    configureDshHome(undefined);
+    // 本机仓库经 Node 向上解析能看到真实宿主包；显式模拟“宿主包不可用”，
+    // 否则这组 fail-fast 门禁会随运行机器的安装布局而失效。
+    configureDshHome(undefined, { hostRequire: () => { throw new Error("宿主包不可用（自检模拟）"); } });
     let thrown = "";
     try { dshHomeDir(); } catch (error) { thrown = error instanceof Error ? error.message : String(error); }
     ok("ux-v58 解析不到家目录必须抛错（不静默回退 ~/.dsh）", thrown !== "", { thrown });
@@ -812,6 +814,89 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
     if (savedRegistry === undefined) delete process.env.DSH_POOL_EXPIRY_REGISTRY; else process.env.DSH_POOL_EXPIRY_REGISTRY = savedRegistry;
     process.env.DSH_POOL_EXPIRY_REGISTRY_DISABLE = "1";
     try { rmSync(sentinelRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+
+// ── poolMergeModels=false：按路由 × 模型拆条 + 跨模式回退 ─────────────────
+{
+  const relA = registerPoolRoute({
+    ...fakeRoute("merge-off-wb", 1, { status: "signed-in", credits: { remaining: 500, total: 1000, endTime: PLAN_END } }),
+    displayName: "WorkBuddy 测试",
+    models: () => [
+      { id: MODEL, name: "DeepSeek-V4.1-Flash", contextWindow: 1000, maxTokens: 100, input: ["text"] },
+      { id: "minimax-m4", name: "MiniMax-M4", contextWindow: 1000, maxTokens: 100, input: ["text"] },
+    ],
+  });
+  const relB = registerPoolRoute({
+    ...fakeRoute("merge-off-qoder", 2, { status: "signed-in", credits: { remaining: 600, total: 1000, endTime: PLAN_END } }),
+    displayName: "Qoder 测试",
+    models: () => [
+      { id: "dfmodel", name: "Drifted-Flash-Name", contextWindow: 1000, maxTokens: 100, input: ["text"] },
+      { id: "mmodel_latest", name: "Drifted-M4-Name", contextWindow: 1000, maxTokens: 100, input: ["text"] },
+      // 同一路由内同一白名单模型（别名 + 正名）仍应去重成单条
+      { id: MODEL, name: "DeepSeek-V4.1-Flash", contextWindow: 1000, maxTokens: 100, input: ["text"] },
+    ],
+  });
+  try {
+    await refreshPoolCredits({ force: true, only: ["merge-off-wb", "merge-off-qoder"] });
+    const merged = mergedModelGroups({ merge: true });
+    const mergedDefault = mergedModelGroups({});
+    const mergedFlash = merged.find((g) => g.poolId === MODEL);
+    const defaultFlash = mergedDefault.find((g) => g.poolId === MODEL);
+    ok("poolMergeModels=true 同名模型仍合并为一条且含两个路由候选",
+      mergedFlash !== undefined && mergedFlash.unmerged === false &&
+      mergedFlash.candidates.has("merge-off-wb") && mergedFlash.candidates.has("merge-off-qoder") &&
+      defaultFlash !== undefined && defaultFlash.candidates.has("merge-off-wb") && defaultFlash.candidates.has("merge-off-qoder"),
+      mergedFlash);
+
+    const unmerged = mergedModelGroups({ merge: false });
+    const unmergedIds = unmerged.map((g) => g.poolId);
+    ok("poolMergeModels=false 输出 poolId 无重复",
+      unmergedIds.length === new Set(unmergedIds).size, unmergedIds);
+
+    const wbFlash = unmerged.find((g) => g.poolId === "merge-off-wb/" + MODEL);
+    const qoderFlash = unmerged.find((g) => g.poolId === "merge-off-qoder/" + MODEL);
+    const qoderM4 = unmerged.find((g) => g.poolId === "merge-off-qoder/minimax-m4");
+    const qoderM4CandIds = [...(qoderM4?.candidates?.get("merge-off-qoder") ?? [])].map((c) => c.id);
+    const qoderFlashCandIds = [...(qoderFlash?.candidates?.get("merge-off-qoder") ?? [])].map((c) => c.id);
+
+    ok("poolMergeModels=false 按路由拆分条目并各自只含单路由候选",
+      wbFlash?.unmerged === true && wbFlash?.candidates?.size === 1 &&
+      qoderFlash?.unmerged === true && qoderFlash?.candidates?.size === 1 &&
+      !unmergedIds.includes(MODEL),
+      unmergedIds);
+
+    ok("poolMergeModels=false 别名模型（dfmodel / mmodel_latest）名称漂移仍过白名单且保留原 candidate.id",
+      qoderM4?.unmerged === true &&
+      qoderM4CandIds.includes("mmodel_latest") &&
+      qoderFlashCandIds.includes("dfmodel"),
+      { qoderM4CandIds, qoderFlashCandIds });
+
+    const wbOnlyOrder = orderedRoutesFor("merge-off-wb/" + MODEL, { merge: false }).map((r) => r.routeKey);
+    const qoderOnlyOrder = orderedRoutesFor("merge-off-qoder/" + MODEL, { merge: false }).map((r) => r.routeKey);
+    ok("poolMergeModels=false 选单路由模型时只走该路由（不跨渠道故障转移）",
+      wbOnlyOrder.length === 1 && wbOnlyOrder[0] === "merge-off-wb" &&
+      qoderOnlyOrder.length === 1 && qoderOnlyOrder[0] === "merge-off-qoder",
+      { wbOnlyOrder, qoderOnlyOrder });
+
+    const crossToMerged = orderedRoutesFor(MODEL, { merge: false }).map((r) => r.routeKey);
+    const crossToUnmerged = orderedRoutesFor("merge-off-qoder/" + MODEL, { merge: true }).map((r) => r.routeKey);
+    ok("poolMergeModels 双向跨模式回退（旧会话/默认模型不断流）",
+      crossToMerged.includes("merge-off-wb") && crossToMerged.includes("merge-off-qoder") &&
+      crossToUnmerged.length === 1 && crossToUnmerged[0] === "merge-off-qoder",
+      { crossToMerged, crossToUnmerged });
+
+    const unmergedDoc = await poolStatusDocument({ refresh: false, merge: false, showRoutes: false });
+    const docWbFlash = (unmergedDoc.models ?? []).find((m) => m.id === "merge-off-wb/" + MODEL);
+    const docQoderFlash = (unmergedDoc.models ?? []).find((m) => m.id === "merge-off-qoder/" + MODEL);
+    ok("poolStatusDocument merge=false 标记 unmerged 且 routeName 带渠道名",
+      docWbFlash?.unmerged === true && String(docWbFlash?.routeName || "").includes("WorkBuddy 测试") &&
+      docQoderFlash?.unmerged === true && String(docQoderFlash?.routeName || "").includes("Qoder 测试"),
+      { docWbFlash, docQoderFlash });
+  } finally {
+    relA();
+    relB();
+    clearBreakers();
   }
 }
 

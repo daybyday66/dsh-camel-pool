@@ -2,7 +2,7 @@
   "name": "dsh-camel-pool",
   "displayName": "驼峰积分池 (Camel Pool)",
   "description": "独立的驼峰积分池插件：从渠道中心整包独立出来，自带积分池剩余额度显示面板、自动签到、按额度智能路由（402/429 自动切换），并可持续注册更多渠道以扩充模型选择。",
-  "version": "1.0.23",
+  "version": "1.0.24",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/daybyday66/dsh-camel-pool.git"
@@ -28,12 +28,15 @@
     "node": "^22.19.0 || >=24.0.0"
   },
   "main": "lib/index.js",
+  "icon": "./icon.svg",
   "scripts": {
-    "check": "node scripts/check-all.mjs && node scripts/check-imports.mjs && node scripts/check-pool-core.mjs && node scripts/check-hardening.mjs && node scripts/check-qoder-vault.mjs && node scripts/check-checkin-device.mjs && node scripts/check-checkin-claim.mjs && node scripts/check-index-fresh.mjs",
+    "build:client": "node scripts/build-client.mjs",
+    "check": "node scripts/check-all.mjs && node scripts/check-imports.mjs && node scripts/check-pool-core.mjs && node scripts/check-hardening.mjs && node scripts/check-qoder-vault.mjs && node scripts/check-checkin-device.mjs && node scripts/check-checkin-claim.mjs && node scripts/check-doubao.mjs && node scripts/check-index-fresh.mjs && node scripts/check-codearts-refresh.mjs && node scripts/check-plugin-structure.mjs",
     "check:syntax": "node scripts/check-all.mjs",
     "check:imports": "node scripts/check-imports.mjs && node scripts/check-imports.mjs --selftest",
     "check:core": "node scripts/check-pool-core.mjs",
     "check:vault": "node scripts/check-qoder-vault.mjs",
+    "check:structure": "node scripts/check-plugin-structure.mjs",
     "verify": "node scripts/verify-uxv10.mjs",
     "verify:e2e": "node scripts/verify-uxv11-e2e.mjs",
     "verify:gate": "node scripts/verify-uxv19-gate.mjs",
@@ -47,6 +50,7 @@
       "default": "./lib/index.js"
     },
     "./client": "./lib/client.js",
+    "./icon": "./icon.svg",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
@@ -58,10 +62,18 @@
     "!scripts/probe-*.mjs",
     "!scripts/verify-gemini-*.mjs",
     "!scripts/gemini-oauth-login.mjs",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "license": "MIT",
   "dsh": {
+    "manifestVersion": 1,
+    "compatibility": {
+      "dsh": ">=0.1.7 <0.3.0"
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
@@ -78,15 +90,29 @@
       "platform": "web"
     }
   },
+  "dshhub": {
+    "schemaVersion": 1,
+    "displayName": "驼峰积分池 (Camel Pool)",
+    "summary": "跨渠道积分池路由与额度管理面板：聚合 WorkBuddy / Trae / Qoder / CodeArts / 豆包工作 / 自定义 OpenAI 路由，支持最早过期优先、当日积分优先烧、自动签到、熔断冷却管理与用量统计。",
+    "categories": [
+      "模型路由",
+      "积分池",
+      "Web UI"
+    ],
+    "surfaces": [
+      "host",
+      "web"
+    ]
+  },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.2",
-    "@deepseek-ai/dsh-atomic-write": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2",
-    "@deepseek-ai/dsh-attachment": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2",
-    "@deepseek-ai/dsh-home-paths": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2",
-    "@deepseek-ai/dsh-host-webserver": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2",
-    "@deepseek-ai/dsh-llm": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2",
-    "@deepseek-ai/dsh-llm-pi-ai": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2",
-    "@deepseek-ai/dsh-settings": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2",
+    "@deepseek-ai/cordis": "^4.0.2 || ^4.1.0",
+    "@deepseek-ai/dsh-atomic-write": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2 || >=0.2.0-rc.1 <0.3.0-0",
+    "@deepseek-ai/dsh-attachment": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2 || >=0.2.0-rc.1 <0.3.0-0",
+    "@deepseek-ai/dsh-home-paths": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2 || >=0.2.0-rc.1 <0.3.0-0",
+    "@deepseek-ai/dsh-host-webserver": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2 || >=0.2.0-rc.1 <0.3.0-0",
+    "@deepseek-ai/dsh-llm": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2 || >=0.2.0-rc.1 <0.3.0-0",
+    "@deepseek-ai/dsh-llm-pi-ai": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2 || >=0.2.0-rc.1 <0.3.0-0",
+    "@deepseek-ai/dsh-settings": "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2 || >=0.2.0-rc.1 <0.3.0-0",
     "@deepseek-ai/schemastery": "^3.18.2",
     "@earendil-works/pi-ai": "^0.85.1",
     "react": "^18.2.0"

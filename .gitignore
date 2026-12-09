@@ -12,3 +12,6 @@ scripts/sync-to-profile.mjs
 .polish-preview/
 polish-preview.png
 _pool-live-backup.js
+.backup-*/
+.codearts-stability-backup/
+lib/providers/pool/*.bak-*
