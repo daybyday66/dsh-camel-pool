@@ -491,9 +491,24 @@
 		if (!Number.isFinite(ms) || ms <= 0) return '';
 		try { return new Date(ms).toLocaleString('zh-CN', { hour12: false }); } catch { return ''; }
 		}
+		function toEpochMs(v) {
+		if (v === undefined || v === null || v === '') return NaN;
+		if (typeof v === 'number') {
+		if (!Number.isFinite(v) || v <= 0) return NaN;
+		return v < 1e12 ? v * 1000 : v;
+		}
+		const s = String(v).trim();
+		if (s === '') return NaN;
+		if (/^\d+(?:\.\d+)?$/.test(s)) {
+		const n = Number(s);
+		if (!Number.isFinite(n) || n <= 0) return NaN;
+		return n < 1e12 ? n * 1000 : n;
+		}
+		return Date.parse(s);
+		}
 		function shortClock(v) {
 		if (v === undefined || v === null || v === '') return '';
-		const ms = typeof v === 'number' ? v : Date.parse(String(v));
+		const ms = toEpochMs(v);
 		if (!Number.isFinite(ms) || ms <= 0) return String(v);
 		const d = new Date(ms);
 		const nowY = new Date().getFullYear();
@@ -869,12 +884,16 @@
 		function expiryFullText(a) {
 		const raw = expiryRaw(a);
 		if (raw === '') return '';
-		const ms = typeof raw === 'number' ? raw : Date.parse(String(raw));
+		const ms = toEpochMs(raw);
 		return clock(ms) || String(raw);
+		}
+		function accountPkgName(a) {
+		if (!a || typeof a !== 'object') return '';
+		return String(a.packageName || a.name || a.planName || a.label || '').trim();
 		}
 		function cleanAccountLabel(a, idx) {
 		const r = String((a && a.route) || '').trim();
-		const p = String((a && a.packageName) || '').trim();
+		const p = accountPkgName(a);
 		const shortRoute = r.includes(':') ? r.split(':').pop() : r;
 		return { badge: shortRoute, name: p || shortRoute || ('account ' + (idx + 1)), full: [r, p].filter(Boolean).join(' · ') };
 		}
@@ -1407,23 +1426,27 @@
 		const q = String(query || '').trim().toLowerCase();
 		const positiveCount = accounts.filter((a) => Number(a && a.remain) > 0).length;
 		const baseAccounts = hideZero ? accounts.filter((a) => Number(a && a.remain) > 0) : accounts;
-		const filtered = q === '' ? baseAccounts : baseAccounts.filter((a) => (String((a && (a.route || '')) || '') + ' ' + String((a && (a.packageName || '')) || '')).toLowerCase().includes(q));
+		const filtered = q === '' ? baseAccounts : baseAccounts.filter((a) => (String((a && (a.route || '')) || '') + ' ' + accountPkgName(a)).toLowerCase().includes(q));
 		// ux-v33：同渠道同名套餐聚合——截图里 8 行一模一样的「CodeBuddy个人版国内运营裂变包」
-		// 只差到期日，逐行列出纯属噪音。按 (route, packageName) 合并：余额/总额求和、计数 ×N、
-		// 到期取最早的一条。搜索先过滤再聚合，所以搜到的仍是原套餐。
+		// 只差到期日，逐行列出纯属噪音。按 (route, accountPkgName) 合并：余额/总额求和、计数 ×N、
+		// 到期优先取仍有余额包的最早一条，避免 0 余额旧包拉歪到期时间。搜索先过滤再聚合，所以搜到的仍是原套餐。
 		const groupedAccounts = (() => {
 		const byKey = new Map();
 		const out = [];
 		for (const a of filtered) {
-		const key = String((a && a.route) || '') + '|' + String((a && a.packageName) || '');
+		const key = String((a && a.route) || '') + '|' + accountPkgName(a);
 		let g = byKey.get(key);
-		if (g === undefined) { g = { sample: a, count: 0, remain: 0, size: 0, hasSize: false, earliestMs: undefined }; byKey.set(key, g); out.push(g); }
+		if (g === undefined) { g = { sample: a, count: 0, remain: 0, size: 0, hasSize: false, earliestLiveMs: undefined, earliestAnyMs: undefined, earliestMs: undefined }; byKey.set(key, g); out.push(g); }
 		g.count += 1;
 		const rem = Number(a && a.remain); if (Number.isFinite(rem)) g.remain += rem;
 		const sz = Number(a && a.size); if (Number.isFinite(sz)) { g.size += sz; g.hasSize = true; }
-		const raw = expiryRaw(a); const ms = typeof raw === 'number' ? raw : Date.parse(String(raw || ''));
-		if (Number.isFinite(ms) && (g.earliestMs === undefined || ms < g.earliestMs)) g.earliestMs = ms;
+		const raw = expiryRaw(a); const ms = toEpochMs(raw);
+		if (Number.isFinite(ms)) {
+		if (g.earliestAnyMs === undefined || ms < g.earliestAnyMs) g.earliestAnyMs = ms;
+		if (!(Number.isFinite(rem) && rem <= 0) && (g.earliestLiveMs === undefined || ms < g.earliestLiveMs)) g.earliestLiveMs = ms;
 		}
+		}
+		for (const g of out) g.earliestMs = g.earliestLiveMs !== undefined ? g.earliestLiveMs : g.earliestAnyMs;
 		return out;
 		})();
 		const shown = expanded || q !== '' ? groupedAccounts : groupedAccounts.slice(0, COLLAPSED_COUNT);
@@ -1685,8 +1708,8 @@
 		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', onClick: () => { setToast(null); if (st.prefError) patch({ prefError: '' }); }, 'aria-label': t('dismiss') }, '×'),
 		);
 
-		// —— 近期到期速览条（仅在概览展示，默认单行展示最近 2 项，点击可展开全部） ——
-		const expRoutes = (Array.isArray(routes) ? routes : []).filter((r) => r && r.expiry);
+		// —— 近期到期速览条（仅在概览展示，默认单行展示最近 2 项，点击可展开全部；过滤无限量免费路由以免长期占坑） ——
+		const expRoutes = (Array.isArray(routes) ? routes : []).filter((r) => r && r.expiry && r.syntheticBalance !== true);
 		const expSorted = expRoutes.slice().sort((x, y) => {
 		const ax = Date.parse(String(x.expiry)); const ay = Date.parse(String(y.expiry));
 		return (Number.isFinite(ax) ? ax : Infinity) - (Number.isFinite(ay) ? ay : Infinity);
@@ -1696,8 +1719,9 @@
 		const expChips = expVisible.map((r) => {
 		const est = r && r.expiryEstimated === true;
 		const policyText = r && r.expiryPolicy ? String(r.expiryPolicy) : '';
+		const noteText = r && r.expiryNote ? String(r.expiryNote) : '';
 		const urls = r && Array.isArray(r.expiryUrls) ? r.expiryUrls.filter(Boolean).join(String.fromCharCode(10)) : '';
-		const title = [clockIso(r.expiry), policyText, urls].filter(Boolean).join(String.fromCharCode(10));
+		const title = [clockIso(r.expiry), noteText, policyText, urls].filter(Boolean).join(String.fromCharCode(10));
 		return react.createElement('span', { className: 'dcp-expbar__chip' + (est ? ' dcp-expbar__chip--est' : ''), key: String(r.key), title },
 		react.createElement('span', { className: 'dcp-expbar__name' }, String((r && (r.displayName || r.key)) || '?')),
 		react.createElement('span', { className: 'dcp-expbar__time' }, (est ? qt('expiryEstimated') + ' ' : '') + shortClock(r.expiry)));
@@ -1805,7 +1829,8 @@
 		const dotClass = err || brk ? 'dcp-row__dot dcp-row__dot--err' : (low || (r && r.stale === true) ? 'dcp-row__dot dcp-row__dot--warn' : 'dcp-row__dot');
 		const est = r && r.expiryEstimated === true;
 		const policyText = r && r.expiryPolicy ? String(r.expiryPolicy) : '';
-		const expTitle = [r && r.expiry ? clockIso(r.expiry) : '', policyText].filter(Boolean).join(String.fromCharCode(10));
+		const noteText = r && r.expiryNote ? String(r.expiryNote) : '';
+		const expTitle = [r && r.expiry ? clockIso(r.expiry) : '', noteText, policyText].filter(Boolean).join(String.fromCharCode(10));
 		const remainStr = hasNum ? fmt(remain) + (Number.isFinite(totalN) && totalN > 0 ? ' / ' + fmt(totalN) : '') : (r && r.syntheticBalance === true ? t('unlimitedQuota') : '—');
 		return react.createElement('div', { className: 'dcp-row', key: rKey },
 		react.createElement('div', { className: 'dcp-row__main' },
@@ -2086,7 +2111,7 @@
 		const info = cleanAccountLabel(a, i);
 		const isZero = Number.isFinite(g.remain) && g.remain <= 0;
 		const expS = g.earliestMs === undefined ? '' : shortClock(g.earliestMs);
-		return react.createElement('div', { className: isZero ? 'dcp-row dcp-row--zero' : 'dcp-row', key: String((a && a.route) || '') + ':' + String((a && a.packageName) || '') + ':' + i, title: info.full + (g.count > 1 ? ' · ×' + g.count : '') },
+		return react.createElement('div', { className: isZero ? 'dcp-row dcp-row--zero' : 'dcp-row', key: String((a && a.route) || '') + ':' + accountPkgName(a) + ':' + i, title: info.full + (g.count > 1 ? ' · ×' + g.count : '') },
 		info.badge ? react.createElement('span', { className: 'dcp-tag' }, info.badge) : null,
 		react.createElement('span', { className: 'dcp-row__name' }, info.name),
 		g.count > 1 ? react.createElement('span', { className: 'dcp-tag' }, '×' + g.count) : null,

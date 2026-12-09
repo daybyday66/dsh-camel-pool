@@ -33,6 +33,7 @@ import {
 import { HIDE_ALL_SENTINEL } from "../lib/shared/hidden.js";
 import { writeRegistryEntry, rollRegistryExpiry, registryExpiry, registryStatus } from "../lib/shared/expiry-registry.js";
 import { configureDshHome, dshHomeDir, dshHomePath, dshHomeStatus, tryDshHomeDir } from "../lib/shared/dsh-home.js";
+import { isoToLocalText, couponLocalMs } from "../lib/providers/pool/routes-builtin.js";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -672,12 +673,23 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
   });
   const relReg = registerPoolRoute(mk("trae-reg-test"));
   const relNo = registerPoolRoute(mk("trae-noreg-test"));
+  const upstreamMs = Date.parse("2026-12-31T01:40:21.000Z");
+  const relUpstream = registerPoolRoute({
+    ...mk("trae-upstream-test"),
+    credits: async () => ({
+      status: "signed-in",
+      credits: { remaining: 1000, total: 2000, accounts: [{ remain: 50, endTimeMs: upstreamMs }] },
+    }),
+  });
   const expAt = "2027-01-09T13:44:00.000Z";
   writeRegistryEntry("trae-reg-test", { expiryAt: expAt, note: "特依安，大学生认证奖励", source: "screenshot" });
+  writeRegistryEntry("trae-upstream-test", { expiryAt: expAt, note: "旧手工登记不应覆盖真实上游", source: "screenshot" });
   await refreshPoolCredits({ force: true });
   const cReg = poolRouteCredits("trae-reg-test");
   ok("ux-v55 登记值覆盖政策估算", cReg && cReg.expiryMs === Date.parse(expAt), cReg);
   ok("ux-v55 登记路由标非估算", cReg && cReg.expiryEstimated === false && cReg.expirySource === "operator-registry", cReg);
+  const cUp = poolRouteCredits("trae-upstream-test");
+  ok("真实上游逐包到期优先于操作员登记", cUp && cUp.expiryMs === upstreamMs && cUp.expirySource !== "operator-registry", cUp);
   const cNo = poolRouteCredits("trae-noreg-test");
   ok("ux-v55 未登记路由仍走政策估算", cNo && cNo.expiryEstimated === true && cNo.expirySource === "official-policy", cNo);
   const rolled = rollRegistryExpiry("trae-reg-test", 1);
@@ -686,9 +698,22 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
   const cAfter = poolRouteCredits("trae-reg-test");
   ok("ux-v55 滚动后池读到新到期", cAfter && cAfter.expiryMs === Date.parse(expAt) + 86400000, cAfter);
   ok("ux-v55 registryExpiry 读回与盘一致", registryExpiry("trae-reg-test")?.expiryMs === Date.parse(expAt) + 86400000);
+  relReg();
+  relNo();
+  relUpstream();
   process.env.DSH_POOL_EXPIRY_REGISTRY = "";
   process.env.DSH_POOL_EXPIRY_REGISTRY_DISABLE = "1";
   try { rmSync(tmp, { recursive: true, force: true }); } catch {}
+}
+
+// ── 百炼代金券 UTC→北京时间 (+08:00) 转换 ─────────────────────────────────
+{
+  ok("isoToLocalText 将 UTC Z 转成北京时间 YYYY-MM-DD HH:mm",
+    isoToLocalText("2027-10-18T06:00:00Z") === "2027-10-18 14:00",
+    isoToLocalText("2027-10-18T06:00:00Z"));
+  ok("couponLocalMs 将北京时间还原为同一 UTC 毫秒",
+    couponLocalMs("2027-10-18 14:00") === Date.parse("2027-10-18T06:00:00Z"),
+    couponLocalMs("2027-10-18 14:00"));
 }
 
 // ── ux-v56：闸门槽位归还判据（abort ≠ 被打断）──────────────────────────
