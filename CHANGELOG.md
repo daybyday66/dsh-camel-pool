@@ -3,6 +3,34 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v64：WorkBuddy CN 上游域名切到 www.codebuddy.cn（2026-12-10）
+
+### 现象
+
+2026-12-10 晚 WorkBuddy 渠道全部模型 502（`pool_exhausted` / `AggregateError`），
+`~/.dsh/.pool-route.log` 连续出现 `workbuddy:workbuddy1 transport AggregateError`；
+同期 CodeArts / 豆包 / Trae 正常，说明不是账号或凭据问题。
+
+### 根因
+
+WorkBuddy 的 CN 网关常量 `CN_CHAT_BASE` 指向 `https://copilot.tencent.com`。
+本机对该域的两个 A 记录 `43.137.229.34` / `43.141.132.124` 全部 TCP 超时（ping 100% 丢包），
+而同一官方网关的 `https://www.codebuddy.cn` 可达（`211.91.8.69` 等），且用
+`CLI/2.63.2 CodeBuddy/2.63.2` UA 请求 `/v3/config` 与 `/v2/chat/completions` 均正常返回。
+
+### 改动
+
+- `lib/providers/workbuddy/variants-CnrmSn0Q.js`：`CN_CHAT_BASE` 由
+  `https://copilot.tencent.com` 改为 `https://www.codebuddy.cn`（同一网关，host 可换）。
+- 包版本 1.0.24 → 1.0.25，状态接口内核标记 ux-v63 → ux-v64。
+
+### 验证
+
+- 热重载（`unlag_refresh`）后经 pool shim 实测：`hy4std` / `hy4flash-free` / `minimax-m4`
+  全部 HTTP 200 且正常出流；`pool.broken` 中 workbuddy 的 transport 熔断消失，
+  workbuddy1/2 各 15 个模型 `stale=false`。
+- `npm run check` 全绿。
+
 ## 内核 ux-v63：豆包工作模式接入 MiniMax-M4 候选（2026-12-07）
 
 ### 现象
