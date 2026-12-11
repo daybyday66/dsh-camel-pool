@@ -3,6 +3,47 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v65：Qoder 会话票（`drt-`）自续，过期不再只能等桌面 App（2026-12-11）
+
+### 现象
+
+2026-12-11 面板上 qoder2 那行是「暂不可用」（`signed-out`），
+`~/.dsh/connect-auth/qoder2-session.json` 的 `expiresAt` 停在 `2026-12-10T00:46:14Z`。
+同一台机器上的 qoder1 正常 —— 它占着桌面 App 那个号。
+
+### 根因
+
+会话过期后有两条救法，此前**只实现了第二条**：
+
+1. 会话文件里的 `refreshToken`（`drt-` 前缀，约 1 年有效）打
+   `POST /api/v1/deviceToken/refresh` 换新 `dt-` —— **没实现**；
+2. 从 Qoder CN 桌面 App 的 `auth.v1.dat` 重新导入 —— 实现了，但
+   `desktopClaimedBy` 规定「同一个 uid 只归一个槽位」，桌面 App 只登一个号，
+   于是第二个 qoder 槽位永远等不到补票。
+
+### 改动
+
+- `lib/providers/qoder/index.js`：新增 `PATH_DEVICE_REFRESH` / `refreshDeviceToken()` /
+  `persistRefresh()` / `refreshExpired()`；`createSessionStore().current()` 从三级来源
+  变四级：本地文件 → **drt- 自续**→ 桌面 App 导入 → `undefined`（上层回落 PAT）。
+- 续期只需要 `Content-Type`/`Accept`/`User-Agent` 三个头，**不带 Authorization、不带
+  COSY 签名、不带 `Encode=1`**；body 必须是 snake_case 的 `{"refresh_token": "drt-…"}`，
+  写成驼峰会 400 `DeviceRefreshTokenRequired`。
+- `refreshToken` 是**一次性**的（每刷一次换一枚、旧的立即作废），所以响应一回来就
+  同步原子落盘（临时名 + rename）。落盘失败会 warn 明说「新 refreshToken 已丢失」。
+- 新增 `refreshState()`（只读诊断）：区分「过期但还救得回来」与「必须重新登录」。
+- 失败冷却 10 分钟、单飞，避免状态路由每次打开都撞上游；401/403 判为终态记 warn。
+- 包版本 1.0.25 → 1.0.26，状态接口内核标记 ux-v64 → ux-v65。
+- 新增离线自检 `scripts/check-qoder-refresh.mjs`（11 项，本地假上游），并入 `npm run check`。
+
+### 验证
+
+- 端到端（真实 qoder2 会话）：把 `expiresAt` 人为改成 2020 后再调 `current()` →
+  411ms 拿到新 `dt-`，文件里 `refreshToken` 已轮换、`refreshTokenExpiresAt=2027-12-06`、
+  `expiresAt=2027-01-10`；第二次 `current()` 不再打上游。
+- `npm run check` 全绿（新增 11 项）。
+- qoder2 状态接口回到 `signed-in`（`nick0333693233`，额度 1100/1100）。
+
 ## 补丁 ux-v64：WorkBuddy CN 上游域名切到 www.codebuddy.cn（2026-12-10）
 
 ### 现象
