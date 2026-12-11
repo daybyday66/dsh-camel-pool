@@ -1592,8 +1592,6 @@
 		const caCreditAccounts = (caCredits && Array.isArray(caCredits.accounts)) ? caCredits.accounts : [];
 		const caAuthAccounts = (caAuth && Array.isArray(caAuth.accounts)) ? caAuth.accounts : [];
 		const caLoggedIn = !!(ca && (ca.loggedIn === true || Number(ca.accountCount) > 0 || caCreditAccounts.length > 0 || caAuthAccounts.length > 0));
-		const caRemain = caCredits ? Number(caCredits.remain) : NaN;
-		const caTotalNum = caCredits ? Number(caCredits.total) : NaN;
 		let caErr = '';
 		let caErrKind = '';
 		const isModelPermission = (text) => /无权调用|企业管理员开通|model.{0,40}(permission|forbidden|not authorized)|access denied.{0,30}model/iu.test(String(text || ''));
@@ -1625,9 +1623,6 @@
 		const caReason = caErr !== ''
 			? (caErrKind === 'auth' ? qt('caTokenExpired') : (caErrKind === 'network' ? qt('caNetwork') : qt('caReadFailed')))
 			: (caStale ? qt('caStale') : (caLoggedIn ? qt('caNoCredits') : qt('caSignedOut')));
-		const caValueText = (caLoggedIn && caCredits && caCreditAccounts.length > 0)
-			? ((Number.isFinite(caRemain) ? fmt(caRemain) : '—') + (Number.isFinite(caTotalNum) && caTotalNum > 0 ? ' / ' + fmt(caTotalNum) : ''))
-			: '';
 		function caLogin() {
 			setCaBusy(true);
 			const ctrl = new AbortController();
@@ -1763,7 +1758,6 @@
 		broken.length > 0
 		? react.createElement('span', { className: 'dcp-tag dcp-tag--warn' }, t('broken', { count: broken.length }))
 		: react.createElement('span', { className: 'dcp-tag' }, t('brokenNone')),
-		caHealthy && caValueText ? react.createElement('span', { className: 'dcp-tag dcp-tag--ok', title: qt('caTitle') }, qt('caShort') + ' ' + caValueText) : null,
 		),
 		),
 		react.createElement('div', { className: 'dcp-total__main' },
