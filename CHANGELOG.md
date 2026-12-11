@@ -3,6 +3,32 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v66：前端全面重构、统一视觉系统与多项 Bug 修复（2026-12-11）
+
+### 改动
+
+- **统一视觉设计系统（`src/client/styles/polish.js`）**：引入语义化 `--cp-*` CSS 变量，
+  全部映射到 DSH 宿主原生 `--dsw-alias-*` Token，修复了此前大量无效变量名导致样式回退的问题；
+  补齐暗色主题与 `html[data-dsh-glass]` 毛玻璃联动；严格分离 `:hover` 与 `:focus-visible`，
+  去除鼠标悬停时误触的蓝色焦点框。
+- **驼峰积分池浮层重构（`src/client/contributions/pool-credits.js`）**：
+  - 升级为 4 页签结构：**概览 / 模型 / 用量 / 设置**，模型库独立成页、不再埋在设置底部；
+  - 概览顶部卡片内置快捷操作栏（一键签到 / 添加路由 / 复制摘要），渠道路由升级为层次清晰的卡片行，
+    正在燃烧的路由带脉冲状态点，熔断冷却支持每秒实时倒计时；
+  - 「添加路由」抽屉升级为平台标签页切换，减少纵向堆叠；
+  - 修复登录轮询竞态（`loginRunIdRef`）、Toast/Claim 定时器覆盖竞态、`caLogin`/`caRetry`
+    缺超时与静默吞错、`AutoEffortWatcher` 冷启动未拉取偏好、`useUsage` 重载状态不更新等 Bug。
+- **渠道中心与 CodeArts 设置页重构（`src/client/contributions/panel.js`、`codearts.js`）**：
+  - 修复 `panel.js` `useHubStatus` 返回 `reload: () => load(true)` 导致的 `ReferenceError` 致命 Bug；
+  - 为 `panel.js` 所有 `fetch` 补齐 `AbortController` 超时，替换静默吞错的 `ContributionBoundary`
+    为带重试按钮的共享错误边界，修复暗色模式下「更新模型」气泡白底问题、豆包按钮禁用与忙碌态、
+    两步删除自动超时重置；升级为卡片行、状态汇总胶囊、切换开关与模型搜索过滤；
+  - `codearts.js` 增加顶部 4 格 KPI 概览卡、逐号额度/进度条/到期日与 `refreshError` 展示、
+    人类可读的排队状态替代裸 `JSON.stringify(d.queue)`、以及「登出全部」两步确认防误触。
+- **其它修复**：`qoder.js` 修复 `useEffect` 缺少 `statusPath` 依赖导致切换实例不刷新的问题；
+  `lib/index.js` 的 `refreshChannel` 改为现读 `readRegistry().channels`，新建自定义路由后无需重启即可更新模型。
+- 包版本 1.0.26 → 1.0.27，状态接口内核标记 ux-v65 → ux-v66。
+
 ## 补丁 ux-v65：Qoder 会话票（`drt-`）自续，过期不再只能等桌面 App（2026-12-11）
 
 ### 现象

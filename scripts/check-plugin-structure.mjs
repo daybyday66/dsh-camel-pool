@@ -159,6 +159,19 @@ try {
   ok("client registered settings.plugins.tab (dsh-camel-pool-codearts)", registeredSlots.some((s) => s.meta?.name === "settings.plugins.tab" && s.meta?.id === "dsh-camel-pool-codearts"), slotIds);
   ok("client registered conversation.input.right (dsh-camel-pool-auto-effort)", slotIds.includes("dsh-camel-pool-auto-effort"), slotIds);
   ok("client registered locales", registeredLocales.length >= 4, registeredLocales.map((l) => l.ns));
+
+  // Render smoke test on registered slot components
+  for (const s of registeredSlots) {
+    if (typeof s.comp === "function") {
+      try {
+        const tree = s.comp({ wide: true, t: (k) => k });
+        ok(`slot render smoke (${s.meta?.id || s.meta?.key})`, tree !== undefined);
+      } catch (renderErr) {
+        ok(`slot render smoke (${s.meta?.id || s.meta?.key})`, false, String(renderErr));
+      }
+    }
+  }
+  ok("no :hover rule sets outline:2px", !/:hover[^{]*\{[^}]*outline\s*:\s*2px/.test(clientJs));
 } catch (error) {
   ok("client VM sandbox execution", false, error instanceof Error ? error.stack || error.message : String(error));
 }

@@ -105,7 +105,12 @@ mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "co
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
 // ux-v65：Qoder 会话票（`drt-`）自续。缺任一条，会话一过期就只剩「等桌面 App」
 // 那条路 —— 而 `desktopClaimedBy` 规定同号只归一个槽位，第二个槽位永远等不到。
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v65"', "内核版本标记已升 ux-v65");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v66"', "内核版本标记已升 ux-v66");
+// ux-v66：前端重构与 Bug 回归闸
+mustNotContain(path.join(ROOT, "src/client/contributions/panel.js"), "reload: () => load(true)", "panel.js useHubStatus 不再引用作用域外 load");
+mustContain(path.join(ROOT, "src/client/contributions/qoder.js"), "}, [active, statusPath]);", "qoder.js useEffect 依赖含 statusPath");
+mustContain(path.join(ROOT, "lib/index.js"), "readRegistry().channels.find((item) => item.id === channelId)", "lib/index.js refreshChannel 现读注册表");
+mustNotContain(path.join(ROOT, "src/client/contributions/codearts.js"), "JSON.stringify(d.queue)", "codearts.js 不再裸输出 JSON.stringify(d.queue)");
 mustContain(path.join(ROOT, "lib/providers/qoder/index.js"), 'const PATH_DEVICE_REFRESH = "/api/v1/deviceToken/refresh";', "会话票续期端点在位");
 mustContain(path.join(ROOT, "lib/providers/qoder/index.js"), "async function refreshDeviceToken(doc, path)", "会话票续期实现（drt- → dt-）在位");
 mustContain(path.join(ROOT, "lib/providers/qoder/index.js"), "body: JSON.stringify({ refresh_token: refreshToken })", "续期 body 用 snake_case 的 refresh_token（驼峰会 400）");
