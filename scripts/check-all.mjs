@@ -105,9 +105,15 @@ mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "co
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
 // ux-v65：Qoder 会话票（`drt-`）自续。缺任一条，会话一过期就只剩「等桌面 App」
 // 那条路 —— 而 `desktopClaimedBy` 规定同号只归一个槽位，第二个槽位永远等不到。
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v67"', "内核版本标记已升 ux-v67");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v68"', "内核版本标记已升 ux-v68");
 // ux-v67：CodeArts 优先级仅限当天 100 签到积分
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "export function dailyExpiringOfRow", "CodeArts 仅识别当日签到 100 积分");
+// ux-v68：流式空闲超时、TextDecoder、退出刷盘、单路由刷新超时与真实消耗排序
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "POOL_STREAM_IDLE_TIMEOUT_MS", "流式空闲超时已接入读取循环");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'new TextDecoder("utf-8")', "流式解码使用 TextDecoder");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "flushUsage()", "热重载清理时主动落盘用量账本");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "const ROUTE_CREDITS_TIMEOUT_MS = 10_000;", "单路由积分刷新超时保护在位");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function routeConsumptionOrder", "真实消耗排序函数在位");
 // ux-v66：前端重构与 Bug 回归闸
 mustNotContain(path.join(ROOT, "src/client/contributions/panel.js"), "reload: () => load(true)", "panel.js useHubStatus 不再引用作用域外 load");
 mustContain(path.join(ROOT, "src/client/contributions/qoder.js"), "}, [active, statusPath]);", "qoder.js useEffect 依赖含 statusPath");

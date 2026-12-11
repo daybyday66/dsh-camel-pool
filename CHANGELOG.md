@@ -3,6 +3,26 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v68：全方位流式稳定性、状态接口与面板体验升级（2026-12-12）
+
+### 改动
+
+- **流式转发与生命周期加固（`lib/providers/pool/index.js`）**：
+  - 停用/热重载清理栈 `disposeAll()` 调用 `flushUsage()`，确保内存中的用量增量在重载或退出时不丢失；
+  - 探测窗与流式泵改用 `TextDecoder("utf-8", { stream: true })`，避免多字节中文在分块边界被截断成乱码；
+  - 修复短响应在探测窗内已含 `[DONE]` / `finish_reason` 时未及时标记 `streamEnded = true` 导致的幽灵占槽延迟；
+  - 将 `POOL_STREAM_IDLE_TIMEOUT_MS`（600s）真正接入流式读取循环，防止半开死连接永久挂起并泄漏并发槽位。
+- **积分刷新防卡死与真实消耗排序（`lib/shared/pool.js`）**：
+  - `refreshOneRoute` 增加单路由 `ROUTE_CREDITS_TIMEOUT_MS`（10s）硬超时，单渠道挂起时立刻回落到 `stale` 缓存，不再拖垮整份 `/plugins/dsh-pool/status`；
+  - 新增并导出 `routeConsumptionOrder()`，并在 `poolStatusDocument()` 中按真实消耗顺序返回 `pool.routes`（附带 `consumeRank`、`burnFirst`、`expiringToday` 与 `pool.burnFirst`）。
+- **用量账本瘦身与缓存界限（`lib/shared/usage.js`）**：
+  - `usageDocument()` 返回的 `ledger.cursor` 收敛为 `{ routeLogLastAt }`，去掉数百条历史数组冗余载荷；`dayAggCache` 增加 64 条上限防长期运行内存增长。
+- **积分池前端体验升级（`src/client/contributions/pool-credits.js`）**：
+  - 概览 Hero 卡新增多色**额度占比分布条**（hover 显示各渠道额度与占比）；
+  - 路由列表按真实消耗顺序展示 `#1 / #2 / #3` 排名徽章与「优先烧」标签，点击路由卡片可展开 inline 诊断详情（模型数、过滤数、优先级、`routeKey`、到期政策）；
+  - 模型库展开详情支持一键复制模型 ID；用量页卡片新增缓存命中率与请求成功率副指标；面板支持按 `R` 键快速刷新。
+- 包版本 1.0.28 → 1.0.29，状态接口内核标记 ux-v67 → ux-v68。
+
 ## 补丁 ux-v67：CodeArts 优先级仅限当天 100 签到积分（2026-12-12）
 
 ### 根因

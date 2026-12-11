@@ -18,6 +18,7 @@ import {
   setLatch,
   clearBreakers,
   poolStatusDocument,
+  routeConsumptionOrder,
   mergedModelGroups,
   routeModelDiagnostics,
   creditBalanceReport,
@@ -1150,6 +1151,68 @@ if (failed > 0) {
   } finally {
     relCa();
     relWb();
+    clearBreakers();
+  }
+}
+
+// ux-v68：routeConsumptionOrder / poolStatusDocument 按真实消耗序排列 + 单路由刷新超时不拖垮整池。
+{
+  const now68 = Date.now();
+  const expEarly = now68 + 2 * 86400_000;
+  const expLate = now68 + 20 * 86400_000;
+  const relLate = registerPoolRoute({
+    key: "uxv68-late",
+    kind: "trae",
+    providerId: "trae",
+    displayName: "Trae Late",
+    priority: 1,
+    chatUrl: () => "http://127.0.0.1:1/v1/chat/completions",
+    token: () => "tok",
+    models: () => [{ id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash" }],
+    credits: async () => ({ status: "signed-in", credits: { remain: 500, total: 500, endTime: expLate } }),
+  });
+  const relEarly = registerPoolRoute({
+    key: "uxv68-early",
+    kind: "workbuddy",
+    providerId: "workbuddy1",
+    displayName: "WorkBuddy Early",
+    priority: 0,
+    chatUrl: () => "http://127.0.0.1:1/v1/chat/completions",
+    token: () => "tok",
+    models: () => [{ id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash" }],
+    credits: async () => ({ status: "signed-in", credits: { remain: 300, total: 300, endTime: expEarly } }),
+  });
+  const relHang = registerPoolRoute({
+    key: "uxv68-hang",
+    kind: "qoder",
+    providerId: "qoder1",
+    displayName: "Hanging Route",
+    priority: 2,
+    chatUrl: () => "http://127.0.0.1:1/v1/chat/completions",
+    token: () => "tok",
+    models: () => [{ id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash" }],
+    credits: () => new Promise(() => {}),
+  });
+  try {
+    await refreshPoolCredits({ force: true, timeoutMs: 60, only: ["uxv68-late", "uxv68-early", "uxv68-hang"] });
+    const hangCred = poolRouteCredits("uxv68-hang");
+    ok("ux-v68 挂起路由触发单路由超时保护而不是永久卡死",
+      typeof hangCred?.error === "string" && hangCred.error.includes("timeout"),
+      hangCred);
+    const orderedKeys = routeConsumptionOrder({ voucherFirst: false }).map((x) => x.routeKey);
+    ok("ux-v68 routeConsumptionOrder 把更早到期的路由排在前面",
+      orderedKeys.indexOf("uxv68-early") < orderedKeys.indexOf("uxv68-late"),
+      orderedKeys);
+    const status68 = await poolStatusDocument({ refresh: false });
+    const sEarly = status68.pool.routes.find((r) => r.key === "uxv68-early");
+    const sLate = status68.pool.routes.find((r) => r.key === "uxv68-late");
+    ok("ux-v68 poolStatusDocument routes 带 consumeRank 且早到期排前",
+      Number.isFinite(sEarly?.consumeRank) && Number.isFinite(sLate?.consumeRank) && sEarly.consumeRank < sLate.consumeRank,
+      { sEarly: sEarly?.consumeRank, sLate: sLate?.consumeRank });
+  } finally {
+    relLate();
+    relEarly();
+    relHang();
     clearBreakers();
   }
 }
