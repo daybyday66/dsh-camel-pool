@@ -1,10 +1,8 @@
 		// ══ 驼峰积分池 · 剩余额度专用面板（独立于渠道中心之外的第 5 份贡献）══
-		// 数据源：GET /plugins/dsh-pool/status[?refresh=1]、/plugins/dsh-connect/settings
-		// 交互要点：侧栏与弹窗共用一份状态（不再双请求）；自动签到可视化开关；
-		// 路由额度条 + 熔断/探测失败标记；套餐搜索 + 0余额过滤 + 折叠；焦点管理与无障碍语义；
-		// 页面隐藏暂停轮询、可见时补刷；错误/过期/关闭态明确提示；一键复制摘要。
-		// 自动签到不在这里触发：panelClient 的 useHubStatus 一律带 ?auto=1，由宿主按
-		// autoCheckin 偏好幂等领取；这里的按钮是手动兜底 + 开关设置。
+		// 数据源：GET /plugins/dsh-pool/status[?refresh=1]、/plugins/dsh-connect/settings、/plugins/dsh-connect/usage
+		// 交互要点：侧栏与弹窗共用一份状态（不再双请求）；4 页签清晰分区（概览 / 模型 / 用量 / 设置）；
+		// 实时熔断倒计时；标签式添加路由抽屉（防竞态轮询）；自动签到可视化开关；
+		// 焦点管理与无障碍语义；页面隐藏暂停轮询、可见时补刷；错误/过期/关闭态明确提示；一键复制摘要。
 		const poolCreditsClient = (() => {
 		var module = { exports: {} };
 		var exports = module.exports;
@@ -15,7 +13,7 @@
 
 		const POOL_STATUS_PATH = '/plugins/dsh-pool/status';
 		const POOL_BREAKERS_PATH = '/plugins/dsh-pool/breakers';
-		const POOL_CHECKIN_PATH = "/plugins/dsh-connect/checkin";
+		const POOL_CHECKIN_PATH = '/plugins/dsh-connect/checkin';
 		const POOL_SETTINGS_PATH = '/plugins/dsh-connect/settings';
 		const POOL_USAGE_PATH = '/plugins/dsh-connect/usage';
 		const POOL_PANEL_ID = 'dsh-camel-pool-credits-panel';
@@ -46,6 +44,8 @@
 		caRelogin: '重新登录',
 		caLoggingIn: '准备中…',
 		caRefresh: '刷新余额',
+		caLoginFailed: 'CodeArts 登录启动失败：{error}',
+		caRetryFailed: 'CodeArts 重试失败：{error}',
 		expiryTitle: '近期到期',
 		expiryNone: '暂无到期数据',
 		expiryMissing: '{count} 条未提供到期',
@@ -54,7 +54,7 @@
 		routeStale: '离线 · {time}',
 		routeStaleHint: '上游暂时连不上，显示的是上一次成功读取的余额',
 		triggerHint: '查看积分池剩余额度、渠道路由与套餐明细',
-		remaining: '剩余额度',
+		remaining: '积分池可用余额',
 		loading: '读取中…',
 		unavailable: '额度暂不可用',
 		stale: '数据可能已过期，建议刷新',
@@ -73,7 +73,7 @@
 		autoCheckinOff: '已关闭',
 		autoCheckinHint: '打开界面时自动领取可领签到',
 		autoCheckinShort: '打开界面自动领签到',
-		active: '已启用',
+		active: '运行中',
 		inactive: '已关闭',
 		disabledHint: '积分池已关闭，下拉恢复各平台原生分组',
 		effortAuto: '自动最高思考档',
@@ -82,7 +82,7 @@
 		orderVoucher: '代金券优先',
 		models: '{count} 模型',
 		routes: '{count} 路由',
-		routesTitle: '渠道路由（按优先级）',
+		routesTitle: '渠道路由',
 		noRoutes: '暂无路由',
 		accountsTitle: '套餐明细',
 		searchPlaceholder: '搜索渠道或套餐…',
@@ -94,7 +94,7 @@
 		broken: '熔断 {count}',
 		brokenNone: '无熔断',
 		voucher: '代金券',
-		remainingShort: '余 {value}',
+		remainingShort: '{value}',
 		unlimitedQuota: '不限额',
 		packages: '{count} 套餐',
 		patch: '内核 {patch}',
@@ -150,10 +150,11 @@
 		burnExpiringShort: '优先消耗当日作废签到额度',
 		libOptsTitle: '路由与显示偏好',
 		usageTitle: '用量统计',
-		detailTitle: '明细与设置',
+		detailTitle: '设置与套餐',
 		tabOverview: '概览',
+		tabModels: '模型',
 		tabUsage: '用量',
-		tabDetail: '明细',
+		tabDetail: '设置',
 		usageDay: '今日',
 		usageWeek: '本周',
 		usageMonth: '本月',
@@ -165,7 +166,7 @@
 		usageOutput: '输出',
 		usageCache: '缓存命中',
 		usageRequests: '请求 / 失败',
-		usageByPlatform: '按平台',
+		usageByPlatform: '按平台分布',
 		usageEmpty: '暂无用量记录',
 		usageTopModels: '常用',
 		usageTrend: '近 14 天趋势',
@@ -177,9 +178,9 @@
 		usageShare: '占请求 {value}%',
 		showIdle: '显示空闲平台 ({count})',
 		hideIdle: '隐藏空闲平台',
-		addRoute: '＋ 添加路由',
+		addRoute: '添加路由',
 		addRouteHide: '收起',
-		addIntro: '点「登录」就在浏览器里打开官方登录页；登录完成后这里自动刷新，凭据立刻进池。',
+		addIntro: '选择平台后点「登录」在浏览器完成授权，凭据自动入池。',
 		addLoading: '读取渠道…',
 		addWorkbuddy: 'WorkBuddy',
 		addTrae: 'Trae',
@@ -247,6 +248,7 @@
 		copyFailed: '剪贴板不可用',
 		trendPeak: '峰值 {value} req',
 		dismiss: '关闭提示',
+		reqTimeout: '请求超时（{sec}s）',
 		};
 		const en = {
 		nav: 'Camel Pool',
@@ -265,6 +267,8 @@
 		caRelogin: 'Sign in again',
 		caLoggingIn: 'Preparing…',
 		caRefresh: 'Refresh',
+		caLoginFailed: 'Failed to start CodeArts login: {error}',
+		caRetryFailed: 'CodeArts retry failed: {error}',
 		expiryTitle: 'Expiring soon',
 		expiryNone: 'No expiry data',
 		expiryMissing: '{count} without expiry',
@@ -273,7 +277,7 @@
 		routeStale: 'offline · {time}',
 		routeStaleHint: 'upstream unreachable; showing the last good reading',
 		triggerHint: 'Show pooled credits, routes and package details',
-		remaining: 'Remaining',
+		remaining: 'Available Pool Credits',
 		loading: 'Loading…',
 		unavailable: 'Credits unavailable',
 		stale: 'Data may be stale, refresh recommended',
@@ -301,7 +305,7 @@
 		orderVoucher: 'Voucher first',
 		models: '{count} models',
 		routes: '{count} routes',
-		routesTitle: 'Channel routes (by priority)',
+		routesTitle: 'Channel routes',
 		noRoutes: 'No routes',
 		accountsTitle: 'Package details',
 		searchPlaceholder: 'Search channel or package…',
@@ -311,9 +315,9 @@
 		showLess: 'Collapse',
 		noMatch: 'No matching package',
 		broken: 'broken {count}',
-		brokenNone: 'No breakers',
+		brokenNone: 'Healthy',
 		voucher: 'voucher',
-		remainingShort: 'left {value}',
+		remainingShort: '{value}',
 		unlimitedQuota: 'Unlimited',
 		packages: '{count} pkgs',
 		patch: 'kernel {patch}',
@@ -369,10 +373,11 @@
 		burnExpiringShort: 'Prioritize same-day expiring credits',
 		libOptsTitle: 'Routing & display preferences',
 		usageTitle: 'Usage',
-		detailTitle: 'Details & settings',
+		detailTitle: 'Settings & packages',
 		tabOverview: 'Overview',
+		tabModels: 'Models',
 		tabUsage: 'Usage',
-		tabDetail: 'Details',
+		tabDetail: 'Settings',
 		usageDay: 'Today',
 		usageWeek: 'This week',
 		usageMonth: 'This month',
@@ -396,9 +401,9 @@
 		usageShare: '{value}% of requests',
 		showIdle: 'Show idle platforms ({count})',
 		hideIdle: 'Hide idle platforms',
-		addRoute: '+ Add route',
+		addRoute: 'Add route',
 		addRouteHide: 'Collapse',
-		addIntro: 'Click Log in to open the provider login page in your browser; when it finishes this panel refreshes and the route joins the pool.',
+		addIntro: 'Pick a platform and click Log in to sign in via browser; credentials join the pool automatically.',
 		addLoading: 'Reading channels…',
 		addWorkbuddy: 'WorkBuddy',
 		addTrae: 'Trae',
@@ -440,6 +445,8 @@
 		addRebind: 'Switch account',
 		addRebindHint: 'Log in with a different account and rebind this slot to it (current account not enforced)',
 		addKeepAccount: 'This login only accepts the current account {id}; use "Switch account" next to it to change accounts',
+		deviceCollision: 'device clash',
+		deviceCollisionHint: 'This slot shares the desktop app device id ({id}) but not its account. Either side renewing would get the other marked 20403, so renewal is stopped here — click "Switch account" to log in with a device id of this slot\'s own and it heals itself.',
 		breakerTitle: 'Active breakers',
 		breakerClearAll: 'Reset all',
 		breakerClearOne: 'Reset',
@@ -464,8 +471,7 @@
 		copyFailed: 'Clipboard unavailable',
 		trendPeak: 'Peak {value} req',
 		dismiss: 'Dismiss',
-		deviceCollision: 'device clash',
-		deviceCollisionHint: 'This slot shares the desktop app device id ({id}) but not its account. Either side renewing would get the other marked 20403, so renewal is stopped here — click "Switch account" to log in with a device id of this slot\'s own and it heals itself.',
+		reqTimeout: 'Request timed out ({sec}s)',
 		};
 
 		function safeT(fn) {
@@ -479,6 +485,11 @@
 		return zh[key] ?? en[key] ?? key;
 		}
 		};
+		}
+
+		function errMsg(e, t, timeoutMs) {
+		if (e && e.name === 'AbortError') return t ? t('reqTimeout', { sec: Math.round((timeoutMs || REQUEST_TIMEOUT_MS) / 1000) }) : 'Request timed out';
+		return String((e && e.message) || e || 'Error');
 		}
 
 		function fmt(value) {
@@ -535,225 +546,241 @@
 		}
 
 		const PCSS = [
-		'.dcp-side{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:inherit;font-size:13px;cursor:pointer;text-align:left;transition:background .15s ease}',
-		'.dcp-side:hover,.dcp-side:focus-visible{background:var(--dsw-alias-bg-hover,rgba(127,127,127,.1));outline:2px solid var(--dsw-alias-state-brand-primary,#4c7cf3);outline-offset:-2px}',
-		'.dcp-side__ico{display:inline-flex;flex:none;width:16px;height:16px;color:var(--dsw-alias-state-ok-primary,#2e9e6b)}',
-		'.dcp-side__ico--warn{color:var(--dsw-alias-state-warn-primary,#e0a020)}',
+		'.dcp-side{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;padding:7px 10px;border:0;border-radius:8px;background:transparent;color:inherit;font-size:13px;cursor:pointer;text-align:left;transition:background .15s ease,color .15s ease}',
+		'.dcp-side:hover{background:var(--cp-hover,rgba(127,127,127,.10))}',
+		'.dcp-side:focus-visible{background:var(--cp-hover,rgba(127,127,127,.10));outline:2px solid var(--cp-brand,#4c7cf3);outline-offset:-2px}',
+		'.dcp-side__ico{display:inline-flex;flex:none;width:16px;height:16px;color:var(--cp-ok,#2e9e6b)}',
+		'.dcp-side__ico--warn{color:var(--cp-warn,#d99316)}',
 		'.dcp-side__label{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
-		'.dcp-side__value{flex:none;font-variant-numeric:tabular-nums;font-weight:600;color:var(--dsw-alias-state-ok-primary,#2e9e6b)}',
-		'.dcp-side__value--warn{color:var(--dsw-alias-state-warn-primary,#e0a020)}',
-		'.dcp-side__value--off{color:var(--dsw-alias-label-tertiary,#888)}',
-		'.dcp-side__dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-ok-primary,#2e9e6b)}',
-		'.dcp-side__dot--warn{background:var(--dsw-alias-state-warn-primary,#e0a020)}',
-		'.dcp-side__dot--off{background:var(--dsw-alias-label-tertiary,#888)}',
+		'.dcp-side__value{flex:none;font-variant-numeric:tabular-nums;font-weight:600;font-size:12px;color:var(--cp-ok,#2e9e6b)}',
+		'.dcp-side__value--warn{color:var(--cp-warn,#d99316)}',
+		'.dcp-side__value--off{color:var(--cp-text-3,#888)}',
+		'.dcp-side__dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--cp-ok,#2e9e6b)}',
+		'.dcp-side__dot--warn{background:var(--cp-warn,#d99316)}',
+		'.dcp-side__dot--off{background:var(--cp-text-3,#888)}',
 		'.dcp-side--rail{justify-content:center;padding:7px 0;position:relative}',
 		'.dcp-side--rail .dcp-side__label,.dcp-side--rail .dcp-side__value{display:none}',
 		'.dcp-side--rail .dcp-side__dot{position:absolute;top:5px;right:5px;width:5px;height:5px}',
-		'.dcp-pop{position:fixed;z-index:9999;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;border-radius:14px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.24));background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:var(--dsw-shadow-lv2,0 10px 32px rgba(0,0,0,.22));color:var(--dsw-alias-label-primary,#222);font-size:13px;backdrop-filter:blur(10px)}',
+		'.dcp-pop{position:fixed;z-index:9999;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;border-radius:14px;border:1px solid var(--cp-border-1,rgba(127,127,127,.22));background:var(--cp-bg-1,#fff);box-shadow:var(--dsw-shadow-lv2,0 12px 36px rgba(0,0,0,.22));color:var(--cp-text-1,#222);font-family:var(--cp-font);font-size:13px;backdrop-filter:blur(12px)}',
 		'.dcp-pop:focus{outline:none}',
-		'.dcp-head{display:flex;align-items:center;gap:8px;flex:none;padding:10px 14px;border-bottom:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.14));background:linear-gradient(135deg,color-mix(in srgb,var(--dsw-alias-state-brand-primary,#4c7cf3) 10%,transparent),transparent 72%)}',
+		'.dcp-head{display:flex;align-items:center;gap:8px;flex:none;padding:11px 14px 9px;border-bottom:1px solid var(--cp-border-2,rgba(127,127,127,.14));background:linear-gradient(135deg,color-mix(in srgb,var(--cp-brand,#4c7cf3) 9%,transparent),transparent 70%)}',
+		'.dcp-head__badge{flex:none;width:24px;height:24px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;background:var(--cp-brand-soft);color:var(--cp-brand,#4c7cf3);border:1px solid var(--cp-brand-border)}',
 		'.dcp-head__title{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;font-size:14px;font-weight:600;letter-spacing:.01em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
-		'.dcp-head__state{flex:none;font-size:11px;font-weight:400;color:var(--dsw-alias-label-tertiary,#888);font-variant-numeric:tabular-nums}',
-		'.dcp-btn{flex:none;padding:4px 10px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.22));border-radius:7px;background:transparent;color:inherit;font-size:12px;cursor:pointer;transition:background .15s ease,border-color .15s ease,opacity .15s ease}',
-		'.dcp-btn:hover:not(:disabled),.dcp-btn:focus-visible{background:var(--dsw-alias-bg-hover,rgba(127,127,127,.1));outline:2px solid var(--dsw-alias-state-brand-primary,#4c7cf3);outline-offset:1px}',
-		'.dcp-btn:disabled{opacity:.55;cursor:default}',
-		'.dcp-btn--primary{border-color:var(--dsw-alias-state-brand-primary,#4c7cf3);color:var(--dsw-alias-state-brand-primary,#4c7cf3);background:color-mix(in srgb,var(--dsw-alias-state-brand-primary,#4c7cf3) 12%,transparent)}',
-		'.dcp-btn--sm{padding:2px 8px;font-size:11px;border-radius:6px}',
+		'.dcp-head__state{flex:none;font-size:11px;font-weight:400;color:var(--cp-text-3,#888);font-variant-numeric:tabular-nums}',
+		'.dcp-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:4px 10px;border:1px solid var(--cp-border-1,rgba(127,127,127,.22));border-radius:7px;background:transparent;color:inherit;font-size:12px;font-weight:500;cursor:pointer;transition:background .15s ease,border-color .15s ease,opacity .15s ease}',
+		'.dcp-btn:hover:not(:disabled){background:var(--cp-hover,rgba(127,127,127,.1))}',
+		'.dcp-btn:focus-visible{background:var(--cp-hover,rgba(127,127,127,.1));outline:2px solid var(--cp-brand,#4c7cf3);outline-offset:1px}',
+		'.dcp-btn:disabled{opacity:.5;cursor:default}',
+		'.dcp-btn--primary{border-color:var(--cp-brand-border);color:var(--cp-brand,#4c7cf3);background:var(--cp-brand-soft)}',
+		'.dcp-btn--primary:hover:not(:disabled){background:color-mix(in srgb,var(--cp-brand,#4c7cf3) 18%,transparent)}',
+		'.dcp-btn--solid{border-color:transparent;background:var(--cp-brand,#4c7cf3);color:#fff}',
+		'.dcp-btn--solid:hover:not(:disabled){background:color-mix(in srgb,var(--cp-brand,#4c7cf3) 88%,#000)}',
+		'.dcp-btn--sm{padding:2.5px 8px;font-size:11px;border-radius:6px}',
 		'.dcp-btn--xs{padding:1px 6px;font-size:10px;border-radius:5px}',
-		'.dcp-btn--icon{padding:2px 7px;font-size:15px;line-height:1.2}',
-		'.dcp-live{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px;font-size:11px;color:var(--dsw-alias-state-warn-primary,#e0a020);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#e0a020) 10%,transparent);border-bottom:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.12))}',
-		'.dcp-live--err{color:var(--dsw-alias-state-error-primary,#d9534f);background:rgba(217,83,79,.08)}',
+		'.dcp-btn--icon{width:26px;height:26px;padding:0;font-size:15px;line-height:1}',
+		'.dcp-live{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px;font-size:11px;color:var(--cp-warn,#d99316);background:var(--cp-warn-soft);border-bottom:1px solid var(--cp-border-2)}',
+		'.dcp-live--err{color:var(--cp-err,#dc4c46);background:var(--cp-err-soft)}',
 		'.dcp-live--sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}',
-		'.dcp-toast{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px;font-size:11px;border-bottom:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.12));background:color-mix(in srgb,var(--dsw-alias-state-ok-primary,#2e9e6b) 10%,transparent);color:var(--dsw-alias-state-ok-primary,#2e9e6b)}',
-		'.dcp-toast--err{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d9534f) 10%,transparent);color:var(--dsw-alias-state-error-primary,#d9534f)}',
+		'.dcp-toast{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 14px;font-size:11px;border-bottom:1px solid var(--cp-border-2);background:var(--cp-ok-soft);color:var(--cp-ok,#2e9e6b)}',
+		'.dcp-toast--err{background:var(--cp-err-soft);color:var(--cp-err,#dc4c46)}',
 		'.dcp-toast__text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-		'.dcp-cabar{flex:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 14px;font-size:11px;border-bottom:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.12));color:var(--dsw-alias-label-secondary,#555)}',
-		'.dcp-cabar--ok{background:color-mix(in srgb,var(--dsw-alias-state-ok-primary,#2e9e6b) 8%,transparent)}',
-		'.dcp-cabar--warn{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#e0a020) 12%,transparent);color:var(--dsw-alias-state-warn-primary,#e0a020)}',
+		'.dcp-cabar{flex:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 14px;font-size:11px;border-bottom:1px solid var(--cp-border-2);color:var(--cp-text-2)}',
+		'.dcp-cabar--warn{background:var(--cp-warn-soft);color:var(--cp-warn,#d99316)}',
 		'.dcp-cabar__label{font-weight:600;flex:none}',
-		'.dcp-cabar__value{flex:1;min-width:0;font-variant-numeric:tabular-nums;font-size:11px;font-weight:600}',
-		'.dcp-cabar__tag{font-size:10px;font-weight:400;opacity:.95}',
-		'.dcp-cabar .dcp-btn{font-size:11px;padding:2px 8px}',
-		'.dcp-brkbar{padding:7px 9px;margin-bottom:9px;border-radius:9px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-warn-primary,#e0a020) 32%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#e0a020) 9%,transparent);font-size:11px}',
-		'.dcp-brkbar__head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}',
-		'.dcp-brkbar__title{font-weight:600;color:var(--dsw-alias-state-warn-primary,#e0a020)}',
+		'.dcp-cabar__value{flex:1;min-width:0;font-variant-numeric:tabular-nums;font-size:11px;font-weight:500}',
+		'.dcp-cabar__tag{font-size:11px;opacity:.95}',
+		'.dcp-brkbar{padding:8px 10px;margin-bottom:9px;border-radius:10px;border:1px solid color-mix(in srgb,var(--cp-warn) 34%,transparent);background:var(--cp-warn-soft);font-size:11px}',
+		'.dcp-brkbar__head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}',
+		'.dcp-brkbar__title{font-weight:600;color:var(--cp-warn,#d99316)}',
 		'.dcp-brkbar__list{display:flex;flex-wrap:wrap;gap:5px}',
-		'.dcp-brkbar__chip{display:inline-flex;align-items:center;gap:5px;padding:2px 6px;border-radius:6px;background:var(--dsw-alias-bg-layer-1,rgba(127,127,127,.08));border:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.16));font-size:10.5px;font-variant-numeric:tabular-nums}',
-		'.dcp-expbar{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;padding:5px 9px;margin-bottom:9px;border-radius:8px;font-size:10px;border:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.14));background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.04));color:var(--dsw-alias-label-tertiary,#888);overflow:hidden}',
+		'.dcp-brkbar__chip{display:inline-flex;align-items:center;gap:5px;padding:2px 7px;border-radius:6px;background:var(--cp-bg-1);border:1px solid var(--cp-border-2);font-size:10.5px;font-variant-numeric:tabular-nums}',
+		'.dcp-expbar{display:flex;align-items:center;gap:4px;flex-wrap:nowrap;padding:5px 9px;margin-bottom:9px;border-radius:8px;font-size:10.5px;border:1px solid var(--cp-border-2);background:var(--cp-bg-2);color:var(--cp-text-3);overflow:hidden}',
 		'.dcp-expbar--open{flex-wrap:wrap}',
-		'.dcp-expbar__label{font-weight:600;flex:none;color:var(--dsw-alias-label-secondary,#555);margin-right:2px}',
-		'.dcp-expbar__chip{display:inline-flex;align-items:center;gap:3px;min-width:0;padding:1px 5px;border:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.16));border-radius:5px;background:rgba(127,127,127,.05)}',
-		'.dcp-expbar__name{max-width:74px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
-		'.dcp-expbar__time{flex:none;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary,#555)}',
-		'.dcp-expbar__none{opacity:.8}',
-		'.dcp-expbar__chip--est{border-style:dashed;opacity:.9}',
-		'.dcp-expbar__toggle{flex:none;margin-left:auto;padding:1px 5px;border:0;border-radius:4px;background:transparent;color:var(--dsw-alias-state-brand-primary,#4c7cf3);font-size:10px;font-weight:500;cursor:pointer}',
-		'.dcp-expbar__toggle:hover{background:var(--dsw-alias-bg-hover,rgba(127,127,127,.1))}',
+		'.dcp-expbar__label{font-weight:600;flex:none;color:var(--cp-text-2);margin-right:2px}',
+		'.dcp-expbar__chip{display:inline-flex;align-items:center;gap:3px;min-width:0;padding:1px 6px;border:1px solid var(--cp-border-2);border-radius:5px;background:var(--cp-bg-1)}',
+		'.dcp-expbar__name{max-width:80px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--cp-text-2)}',
+		'.dcp-expbar__time{flex:none;font-variant-numeric:tabular-nums;color:var(--cp-text-3)}',
+		'.dcp-expbar__chip--est{border-style:dashed;opacity:.92}',
+		'.dcp-expbar__toggle{flex:none;margin-left:auto;padding:1px 6px;border:0;border-radius:4px;background:transparent;color:var(--cp-brand,#4c7cf3);font-size:10.5px;font-weight:500;cursor:pointer}',
+		'.dcp-expbar__toggle:hover{background:var(--cp-hover)}',
 		'.dcp-body{flex:1 1 auto;overflow:auto;padding:10px 14px 14px;scrollbar-width:thin;scroll-behavior:smooth}',
-		'.dcp-total{padding:11px 12px;border-radius:11px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-ok-primary,#2e9e6b) 24%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-ok-primary,#2e9e6b) 10%,transparent);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 3px 12px rgba(46,158,107,.08);margin-bottom:9px}',
-		'.dcp-total--off{border-color:var(--dsw-alias-border-l3,rgba(127,127,127,.18));background:rgba(127,127,127,.10);box-shadow:none}',
+		'.dcp-total{padding:12px 13px;border-radius:12px;border:1px solid color-mix(in srgb,var(--cp-ok,#2e9e6b) 26%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--cp-ok,#2e9e6b) 12%,transparent),color-mix(in srgb,var(--cp-brand,#4c7cf3) 5%,transparent));box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 4px 16px color-mix(in srgb,var(--cp-ok,#2e9e6b) 8%,transparent);margin-bottom:9px}',
+		'.dcp-total--off{border-color:var(--cp-border-1);background:var(--cp-bg-2);box-shadow:none}',
 		'.dcp-total__top{display:flex;align-items:center;justify-content:space-between;gap:8px}',
-		'.dcp-total__label{font-size:11px;font-weight:500;color:var(--dsw-alias-label-secondary,#555)}',
+		'.dcp-total__label{font-size:11px;font-weight:600;color:var(--cp-text-2);letter-spacing:.02em}',
 		'.dcp-total__badges{display:flex;align-items:center;gap:4px;flex-wrap:wrap}',
-		'.dcp-total__main{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:3px;flex-wrap:wrap}',
-		'.dcp-total__value{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2;letter-spacing:-.02em;color:var(--dsw-alias-state-ok-primary,#2e9e6b)}',
-		'.dcp-total__value--off{color:var(--dsw-alias-label-tertiary,#888)}',
-		'.dcp-total__sub{margin-top:3px;font-size:11px;color:var(--dsw-alias-label-tertiary,#888)}',
-		'.dcp-meta{display:flex;flex-wrap:wrap;gap:4px 6px;font-size:11px;color:var(--dsw-alias-label-tertiary,#888);font-variant-numeric:tabular-nums}',
+		'.dcp-total__main{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:4px;flex-wrap:wrap}',
+		'.dcp-total__value{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15;letter-spacing:-.025em;color:var(--cp-ok,#2e9e6b)}',
+		'.dcp-total__value--off{color:var(--cp-text-3)}',
+		'.dcp-total__sub{margin-top:4px;font-size:11px;color:var(--cp-text-3)}',
+		'.dcp-hero-actions{display:flex;align-items:center;gap:6px;margin-top:10px;padding-top:9px;border-top:1px solid color-mix(in srgb,var(--cp-border-2) 80%,transparent);flex-wrap:wrap}',
+		'.dcp-meta{display:flex;flex-wrap:wrap;gap:4px 6px;font-size:11px;color:var(--cp-text-3);font-variant-numeric:tabular-nums}',
 		'.dcp-meta__item{display:inline-flex;align-items:center;gap:3px}',
 		'.dcp-sec{margin-top:11px}',
 		'.dcp-sec:first-child{margin-top:0}',
-		'.dcp-sec__head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;flex-wrap:wrap}',
-		'.dcp-sec__title{flex:1;min-width:0;display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;letter-spacing:.03em;color:var(--dsw-alias-label-secondary,#555);text-transform:uppercase}',
-		'.dcp-sec__title::before{content:" ";width:3px;height:11px;border-radius:2px;background:var(--dsw-alias-state-brand-primary,#4c7cf3);opacity:.85}',
-		'.dcp-row{display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.10));border-radius:6px;transition:background .15s ease}',
-		'.dcp-row:hover{background:var(--dsw-alias-bg-hover,rgba(127,127,127,.05))}',
+		'.dcp-sec__head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:7px;flex-wrap:wrap}',
+		'.dcp-sec__title{flex:1;min-width:0;display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;letter-spacing:.03em;color:var(--cp-text-2);text-transform:uppercase}',
+		'.dcp-sec__title::before{content:" ";width:3px;height:11px;border-radius:2px;background:var(--cp-brand,#4c7cf3);opacity:.9}',
+		'.dcp-routes-list{display:flex;flex-direction:column;gap:6px}',
+		'.dcp-route-card{padding:8px 10px;border-radius:10px;border:1px solid var(--cp-border-2);background:var(--cp-bg-2);transition:border-color .15s ease,background .15s ease}',
+		'.dcp-route-card:hover{border-color:var(--cp-border-1);background:color-mix(in srgb,var(--cp-bg-2) 70%,var(--cp-bg-1))}',
+		'.dcp-route-card--burn{border-color:var(--cp-brand-border);background:color-mix(in srgb,var(--cp-brand) 6%,var(--cp-bg-2))}',
+		'.dcp-route-card--err{border-color:color-mix(in srgb,var(--cp-err) 35%,transparent)}',
+		'.dcp-route-card__top{display:flex;align-items:center;gap:7px;min-width:0}',
+		'.dcp-route-card__tags{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:5px}',
+		'.dcp-row{display:flex;align-items:center;gap:8px;padding:6px 6px;border-bottom:1px solid var(--cp-border-2);border-radius:7px;transition:background .15s ease}',
+		'.dcp-row:hover{background:var(--cp-hover)}',
 		'.dcp-row:last-child{border-bottom:0}',
-		'.dcp-row--zero{opacity:.54}',
+		'.dcp-row--zero{opacity:.52}',
 		'.dcp-row__main{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}',
-		'.dcp-row__line{display:flex;align-items:center;gap:5px;min-width:0;flex-wrap:wrap}',
-		'.dcp-row__sub{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;font-size:10.5px;color:var(--dsw-alias-label-tertiary,#888)}',
-		'.dcp-row__dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--dsw-alias-state-ok-primary,#2e9e6b)}',
-		'.dcp-row__dot--warn{background:var(--dsw-alias-state-warn-primary,#e0a020)}',
-		'.dcp-row__dot--err{background:var(--dsw-alias-state-error-primary,#d9534f)}',
-		'.dcp-row__name{flex:1 1 auto;min-width:80px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;font-weight:500;color:var(--dsw-alias-label-primary,#222)}',
-		'.dcp-row__num{flex:none;font-variant-numeric:tabular-nums;font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary,#222)}',
-		'.dcp-row__bar{height:3.5px;border-radius:999px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.16));overflow:hidden}',
-		'.dcp-row__barfill{height:100%;border-radius:999px;background:var(--dsw-alias-state-ok-primary,#2e9e6b)}',
-		'.dcp-row__barfill--low{background:var(--dsw-alias-state-warn-primary,#e0a020)}',
-		'.dcp-row__barfill--err{background:var(--dsw-alias-state-error-primary,#d9534f)}',
-		'.dcp-tag{flex:none;padding:1px 6px;border-radius:999px;font-size:10px;line-height:14px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.12));color:var(--dsw-alias-label-tertiary,#888)}',
-		'.dcp-tag--ok{background:rgba(46,158,107,.15);color:var(--dsw-alias-state-ok-primary,#2e9e6b)}',
-		'.dcp-tag--warn{background:rgba(224,160,32,.16);color:var(--dsw-alias-state-warn-primary,#e0a020)}',
-		'.dcp-tag--err{background:rgba(217,83,79,.15);color:var(--dsw-alias-state-error-primary,#d9534f)}',
-		'.dcp-tag--voucher{background:rgba(76,124,243,.15);color:var(--dsw-alias-state-brand-primary,#4c7cf3)}',
-		'.dcp-tag--burn{background:color-mix(in srgb,var(--dsw-alias-state-brand-primary,#4c7cf3) 14%,transparent);color:var(--dsw-alias-state-brand-primary,#4c7cf3);font-weight:600}',
-		'.dcp-switch{display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;padding:5.5px 8px;border:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.14));border-radius:8px;background:transparent;color:inherit;font-size:11px;cursor:pointer;text-align:left}',
-		'.dcp-switch:hover:not(:disabled),.dcp-switch:focus-visible{background:var(--dsw-alias-bg-hover,rgba(127,127,127,.1));outline:2px solid var(--dsw-alias-state-brand-primary,#4c7cf3);outline-offset:-2px}',
-		'.dcp-switch:disabled{opacity:.6;cursor:default}',
-		'.dcp-switch__text{flex:1;min-width:0;font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
-		'.dcp-switch__hint{display:block;margin-top:1px;font-size:9.5px;font-weight:400;color:var(--dsw-alias-label-tertiary,#888);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
-		'.dcp-switch__track{flex:none;width:26px;height:15px;border-radius:999px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.28));position:relative;transition:background .15s ease}',
-		'.dcp-switch__track--on{background:var(--dsw-alias-state-brand-primary,#4c7cf3)}',
-		'.dcp-switch__knob{position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:#fff;transition:transform .15s ease}',
-		'.dcp-switch__track--on .dcp-switch__knob{transform:translateX(11px)}',
-		'.dcp-filterbar{display:flex;align-items:center;gap:5px;margin-bottom:5px;flex-wrap:wrap}',
-		'.dcp-input{flex:1;min-width:120px;box-sizing:border-box;padding:4.5px 8px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.22));border-radius:7px;background:transparent;color:inherit;font-size:11px}',
-		'.dcp-input:focus-visible{outline:2px solid var(--dsw-alias-state-brand-primary,#4c7cf3);outline-offset:1px}',
-		'.dcp-more{margin-top:5px;width:100%;padding:4.5px;border:1px dashed var(--dsw-alias-border-l2,rgba(127,127,127,.22));border-radius:7px;background:transparent;color:inherit;font-size:11px;cursor:pointer}',
-		'.dcp-more:hover,.dcp-more:focus-visible{background:var(--dsw-alias-bg-hover,rgba(127,127,127,.1));outline:2px solid var(--dsw-alias-state-brand-primary,#4c7cf3);outline-offset:1px}',
-		'.dcp-note{margin-top:8px;display:flex;align-items:center;gap:8px;font-size:10.5px;color:var(--dsw-alias-label-tertiary,#888);word-break:break-all}',
-		'.dcp-note__text{flex:1;min-width:0;opacity:.85;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
-		'.dcp-warn{color:var(--dsw-alias-state-warn-primary,#e0a020)}',
-		'.dcp-err{color:var(--dsw-alias-state-error-primary,#d9534f)}',
-		'.dcp-empty{padding:8px 0;font-size:11px;color:var(--dsw-alias-label-tertiary,#888);text-align:center}',
-		'.dcp-skel{display:inline-block;width:38px;height:12px;border-radius:4px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.16))}',
-		'.dcp-card{margin-top:8px;padding:7px 10px;border-radius:9px;border:1px solid rgba(76,124,243,.28);background:rgba(76,124,243,.07)}',
+		'.dcp-row__line{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}',
+		'.dcp-row__sub{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;margin-top:5px;font-size:10.5px;color:var(--cp-text-3)}',
+		'.dcp-row__dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--cp-ok,#2e9e6b)}',
+		'.dcp-row__dot--warn{background:var(--cp-warn,#d99316)}',
+		'.dcp-row__dot--err{background:var(--cp-err,#dc4c46)}',
+		'.dcp-row__name{flex:1 1 auto;min-width:80px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;font-weight:600;color:var(--cp-text-1)}',
+		'.dcp-row__num{flex:none;font-variant-numeric:tabular-nums;font-size:12px;font-weight:700;color:var(--cp-text-1)}',
+		'.dcp-row__bar{height:4px;border-radius:999px;background:color-mix(in srgb,var(--cp-text-3) 20%,transparent);overflow:hidden;margin-top:5px}',
+		'.dcp-row__barfill{height:100%;border-radius:999px;background:var(--cp-ok,#2e9e6b)}',
+		'.dcp-row__barfill--low{background:var(--cp-warn,#d99316)}',
+		'.dcp-row__barfill--err{background:var(--cp-err,#dc4c46)}',
+		'.dcp-tag{flex:none;padding:1.5px 7px;border-radius:999px;font-size:10px;line-height:14px;font-weight:500;background:var(--cp-bg-3);color:var(--cp-text-2)}',
+		'.dcp-tag--ok{background:var(--cp-ok-soft);color:var(--cp-ok)}',
+		'.dcp-tag--warn{background:var(--cp-warn-soft);color:var(--cp-warn)}',
+		'.dcp-tag--err{background:var(--cp-err-soft);color:var(--cp-err)}',
+		'.dcp-tag--voucher{background:var(--cp-brand-soft);color:var(--cp-brand)}',
+		'.dcp-tag--burn{background:var(--cp-brand-soft);color:var(--cp-brand);font-weight:600}',
+		'.dcp-switch{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid var(--cp-border-2);border-radius:9px;background:var(--cp-bg-2);color:inherit;font-size:11.5px;cursor:pointer;text-align:left;transition:background .15s ease,border-color .15s ease}',
+		'.dcp-switch:hover:not(:disabled){background:var(--cp-hover);border-color:var(--cp-border-1)}',
+		'.dcp-switch:focus-visible{outline:2px solid var(--cp-brand,#4c7cf3);outline-offset:-2px}',
+		'.dcp-switch:disabled{opacity:.55;cursor:default}',
+		'.dcp-switch__text{flex:1;min-width:0;font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
+		'.dcp-switch__hint{display:block;margin-top:1.5px;font-size:10px;font-weight:400;color:var(--cp-text-3);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
+		'.dcp-switch__track{flex:none;width:28px;height:16px;border-radius:999px;background:color-mix(in srgb,var(--cp-text-3) 34%,transparent);position:relative;transition:background .15s ease}',
+		'.dcp-switch__track--on{background:var(--cp-brand,#4c7cf3)}',
+		'.dcp-switch__knob{position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.22);transition:transform .15s ease}',
+		'.dcp-switch__track--on .dcp-switch__knob{transform:translateX(12px)}',
+		'.dcp-filterbar{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}',
+		'.dcp-input{flex:1;min-width:120px;box-sizing:border-box;padding:5.5px 9px;border:1px solid var(--cp-border-1);border-radius:8px;background:var(--cp-bg-1);color:inherit;font-size:11.5px;transition:border-color .15s ease}',
+		'.dcp-input:focus-visible{outline:2px solid var(--cp-brand,#4c7cf3);outline-offset:1px;border-color:var(--cp-brand)}',
+		'.dcp-more{margin-top:6px;width:100%;padding:5px;border:1px dashed var(--cp-border-1);border-radius:8px;background:transparent;color:var(--cp-text-2);font-size:11px;font-weight:500;cursor:pointer;transition:background .15s ease}',
+		'.dcp-more:hover{background:var(--cp-hover)}',
+		'.dcp-more:focus-visible{background:var(--cp-hover);outline:2px solid var(--cp-brand,#4c7cf3);outline-offset:1px}',
+		'.dcp-note{margin-top:10px;padding-top:8px;border-top:1px solid var(--cp-border-2);display:flex;align-items:center;gap:8px;font-size:10.5px;color:var(--cp-text-3);word-break:break-all}',
+		'.dcp-note__text{flex:1;min-width:0;opacity:.9;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
+		'.dcp-warn{color:var(--cp-warn)}',
+		'.dcp-err{color:var(--cp-err)}',
+		'.dcp-empty{padding:14px 0;font-size:11.5px;color:var(--cp-text-3);text-align:center}',
+		'.dcp-card{margin-top:9px;padding:8px 10px;border-radius:10px;border:1px solid var(--cp-brand-border);background:var(--cp-brand-soft)}',
 		'.dcp-card__head{display:flex;align-items:center;justify-content:space-between;gap:8px}',
-		'.dcp-card__title{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary,#555)}',
-		'.dcp-card__value{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--dsw-alias-state-brand-primary,#4c7cf3)}',
-		'.dcp-card__sub{margin-top:2px;font-size:10px;color:var(--dsw-alias-label-tertiary,#888)}',
-		'.dcp-card__bar{margin-top:5px;height:3px;border-radius:999px;background:rgba(76,124,243,.16);overflow:hidden}',
-		'.dcp-card__barfill{height:100%;border-radius:999px;background:var(--dsw-alias-state-brand-primary,#4c7cf3);transition:width .35s ease}',
-		'.dcp-card__row{display:flex;align-items:center;gap:8px;padding:3px 0;border-top:1px dashed var(--dsw-alias-border-l3,rgba(127,127,127,.12));margin-top:4px;font-size:11px}',
+		'.dcp-card__title{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--cp-text-2)}',
+		'.dcp-card__value{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--cp-brand)}',
+		'.dcp-card__sub{margin-top:2px;font-size:10.5px;color:var(--cp-text-3)}',
+		'.dcp-card__bar{margin-top:5px;height:3.5px;border-radius:999px;background:color-mix(in srgb,var(--cp-brand) 18%,transparent);overflow:hidden}',
+		'.dcp-card__barfill{height:100%;border-radius:999px;background:var(--cp-brand);transition:width .35s ease}',
+		'.dcp-card__row{display:flex;align-items:center;gap:8px;padding:3px 0;border-top:1px dashed var(--cp-border-2);margin-top:4px;font-size:11px}',
 		'.dcp-card__rowname{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
-		'.dcp-offers{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:5px 8px;margin-top:8px;border-radius:8px;border:1px solid rgba(46,158,107,.24);background:rgba(46,158,107,.06);font-size:10px}',
-		'.dcp-offers__label{font-weight:600;color:var(--dsw-alias-state-ok-primary,#2e9e6b);margin-right:2px}',
-		'.dcp-offers__chip{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:5px;background:rgba(46,158,107,.12);color:var(--dsw-alias-label-primary,#222)}',
-		'.dcp-offers__sub{color:var(--dsw-alias-state-ok-primary,#2e9e6b);font-variant-numeric:tabular-nums}',
-		'.dcp-tag--free{background:rgba(46,158,107,.16);color:var(--dsw-alias-state-ok-primary,#2e9e6b)}',
-		'.dcp-expiry{flex:none;font-size:10px;color:var(--dsw-alias-label-tertiary,#888);font-variant-numeric:tabular-nums}',
-		'.dcp-switch--aux{padding:5.5px 8px}',
+		'.dcp-offers{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:6px 9px;margin-bottom:8px;border-radius:9px;border:1px solid color-mix(in srgb,var(--cp-ok) 28%,transparent);background:var(--cp-ok-soft);font-size:10.5px}',
+		'.dcp-offers__label{font-weight:600;color:var(--cp-ok);margin-right:2px}',
+		'.dcp-offers__chip{display:inline-flex;align-items:center;gap:4px;padding:1.5px 6px;border-radius:5px;background:var(--cp-bg-1);border:1px solid color-mix(in srgb,var(--cp-ok) 22%,transparent);color:var(--cp-text-1)}',
+		'.dcp-offers__sub{color:var(--cp-ok);font-variant-numeric:tabular-nums;font-weight:600}',
+		'.dcp-expiry{flex:none;font-size:10.5px;color:var(--cp-text-3);font-variant-numeric:tabular-nums}',
 		'.dcp-switch--span{grid-column:1 / -1}',
-		'.dcp-lib{margin-top:10px}',
-		'.dcp-lib__head{display:flex;align-items:center;gap:6px;margin-bottom:5px;flex-wrap:wrap}',
-		'.dcp-lib__count{flex:none;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:600;background:color-mix(in srgb,var(--dsw-alias-state-brand-primary,#4c7cf3) 16%,transparent);color:var(--dsw-alias-state-brand-primary,#4c7cf3)}',
-		'.dcp-lib__opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:4px 0 6px;padding:6px;border:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.14));border-radius:9px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.04))}',
+		'.dcp-lib{margin-top:2px}',
+		'.dcp-lib__head{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}',
+		'.dcp-lib__count{flex:none;padding:1.5px 7px;border-radius:999px;font-size:10px;font-weight:600;background:var(--cp-brand-soft);color:var(--cp-brand)}',
+		'.dcp-lib__opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:4px 0 8px}',
 		'.dcp-lib__pills{display:inline-flex;gap:3px;flex:none}',
-		'.dcp-lib__pill{padding:2.5px 7px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.22));border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,#555);font-size:10.5px;cursor:pointer}',
-		'.dcp-lib__pill--on{border-color:var(--dsw-alias-state-brand-primary,#4c7cf3);background:color-mix(in srgb,var(--dsw-alias-state-brand-primary,#4c7cf3) 14%,transparent);color:var(--dsw-alias-state-brand-primary,#4c7cf3);font-weight:600}',
-		'.dcp-lib__list{display:flex;flex-direction:column;gap:2px;max-height:200px;overflow:auto;scrollbar-width:thin;padding-right:2px}',
-		'.dcp-lib__item{display:flex;flex-direction:column;border-radius:7px;transition:background .15s ease}',
-		'.dcp-lib__row{display:flex;align-items:center;gap:7px;width:100%;box-sizing:border-box;padding:4px 6px;border:1px solid transparent;border-radius:7px;background:transparent;color:inherit;text-align:left;cursor:pointer;transition:background .15s ease,border-color .15s ease}',
-		'.dcp-lib__row:hover{background:var(--dsw-alias-bg-hover,rgba(127,127,127,.08));border-color:var(--dsw-alias-border-l3,rgba(127,127,127,.12))}',
-		'.dcp-lib__row:focus-visible{outline:2px solid var(--dsw-alias-state-brand-primary,#4c7cf3);outline-offset:1px}',
-		'.dcp-lib__sub{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:3px 8px 6px 31px;font-size:10px;color:var(--dsw-alias-label-tertiary,#888)}',
-		'.dcp-lib__rank{flex:none;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;border-radius:5px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.14));font-size:10px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-tertiary,#888)}',
-		'.dcp-lib__rank--top{background:color-mix(in srgb,var(--dsw-alias-state-ok-primary,#2e9e6b) 18%,transparent);color:var(--dsw-alias-state-ok-primary,#2e9e6b)}',
+		'.dcp-lib__pill{padding:3px 8px;border:1px solid var(--cp-border-1);border-radius:999px;background:transparent;color:var(--cp-text-2);font-size:11px;cursor:pointer;transition:background .15s ease,color .15s ease}',
+		'.dcp-lib__pill:hover{background:var(--cp-hover)}',
+		'.dcp-lib__pill--on{border-color:var(--cp-brand);background:var(--cp-brand-soft);color:var(--cp-brand);font-weight:600}',
+		'.dcp-lib__list{display:flex;flex-direction:column;gap:3px}',
+		'.dcp-lib__item{display:flex;flex-direction:column;border-radius:8px;border:1px solid transparent;transition:background .15s ease,border-color .15s ease}',
+		'.dcp-lib__item:hover{background:var(--cp-bg-2);border-color:var(--cp-border-2)}',
+		'.dcp-lib__row{display:flex;align-items:center;gap:7px;width:100%;box-sizing:border-box;padding:5px 7px;border:0;border-radius:8px;background:transparent;color:inherit;text-align:left;cursor:pointer}',
+		'.dcp-lib__row:focus-visible{outline:2px solid var(--cp-brand);outline-offset:-2px}',
+		'.dcp-lib__sub{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:3px 8px 7px 32px;font-size:10.5px;color:var(--cp-text-3)}',
+		'.dcp-lib__rank{flex:none;width:19px;height:19px;display:inline-flex;align-items:center;justify-content:center;border-radius:6px;background:var(--cp-bg-3);font-size:10px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--cp-text-3)}',
+		'.dcp-lib__rank--top{background:var(--cp-ok-soft);color:var(--cp-ok)}',
 		'.dcp-lib__main{flex:1;min-width:0;display:flex;align-items:center;gap:6px}',
-		'.dcp-lib__name{font-size:11.5px;font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
+		'.dcp-lib__name{font-size:12px;font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}',
 		'.dcp-lib__src{display:inline-flex;flex-wrap:wrap;align-items:center;gap:3px}',
-		'.dcp-lib__chip{padding:0 5px;border-radius:999px;font-size:9px;line-height:14px;background:color-mix(in srgb,var(--dsw-alias-state-brand-primary,#4c7cf3) 12%,transparent);color:var(--dsw-alias-state-brand-primary,#4c7cf3)}',
-		'.dcp-lib__chip--latch{background:color-mix(in srgb,var(--dsw-alias-state-ok-primary,#2e9e6b) 16%,transparent);color:var(--dsw-alias-state-ok-primary,#2e9e6b);font-weight:600}',
-		'.dcp-lib__chip--lead{display:none}',
+		'.dcp-lib__chip{padding:0 5px;border-radius:999px;font-size:9.5px;line-height:15px;background:var(--cp-brand-soft);color:var(--cp-brand)}',
+		'.dcp-lib__chip--latch{background:var(--cp-ok-soft);color:var(--cp-ok);font-weight:600}',
 		'.dcp-lib__tags{flex:none;display:flex;align-items:center;gap:4px}',
-		'.dcp-lib__free{padding:1px 6px;border-radius:999px;font-size:9px;font-weight:600;background:rgba(46,158,107,.16);color:var(--dsw-alias-state-ok-primary,#2e9e6b)}',
-		'.dcp-lib__rate{padding:1px 6px;border-radius:999px;font-size:9px;font-variant-numeric:tabular-nums;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.12));color:var(--dsw-alias-label-tertiary,#888)}',
-		'.dcp-lib__effort{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;font-size:9px;font-weight:600;background:color-mix(in srgb,var(--dsw-alias-state-brand-primary,#4c7cf3) 12%,transparent);color:var(--dsw-alias-state-brand-primary,#4c7cf3)}',
-		'.dcp-tabs{display:flex;gap:3px;flex:none;margin:7px 14px 0;padding:3px;border-radius:9px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.10));border:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.12))}',
-		'.dcp-tab{position:relative;flex:1;display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:5px 8px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--dsw-alias-label-secondary,#555);font-size:12px;cursor:pointer;transition:background .15s ease,color .15s ease,box-shadow .15s ease}',
-		'.dcp-tab:hover{color:var(--dsw-alias-label-primary,#222)}',
-		'.dcp-tab:focus-visible{outline:2px solid var(--dsw-alias-state-brand-primary,#4c7cf3);outline-offset:1px}',
-		'.dcp-tab--on{background:var(--dsw-alias-bg-layer-1,#fff);border-color:var(--dsw-alias-border-l3,rgba(127,127,127,.16));box-shadow:0 1px 3px rgba(0,0,0,.10);color:var(--dsw-alias-state-brand-primary,#4c7cf3);font-weight:600}',
-		'.dcp-tab__dot{width:5px;height:5px;border-radius:50%;background:var(--dsw-alias-state-warn-primary,#e0a020)}',
-		'.dcp-usage{display:flex;flex-direction:column;gap:7px}',
+		'.dcp-lib__free{padding:1px 6px;border-radius:999px;font-size:9.5px;font-weight:600;background:var(--cp-ok-soft);color:var(--cp-ok)}',
+		'.dcp-lib__rate{padding:1px 6px;border-radius:999px;font-size:9.5px;font-variant-numeric:tabular-nums;background:var(--cp-bg-3);color:var(--cp-text-3)}',
+		'.dcp-lib__effort{display:inline-flex;align-items:center;gap:4px;padding:1.5px 7px;border-radius:999px;font-size:9.5px;font-weight:600;background:var(--cp-brand-soft);color:var(--cp-brand)}',
+		'.dcp-tabs{display:flex;gap:3px;flex:none;margin:8px 14px 0;padding:3px;border-radius:10px;background:var(--cp-bg-2);border:1px solid var(--cp-border-2)}',
+		'.dcp-tab{position:relative;flex:1;display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:5px 6px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--cp-text-2);font-size:12px;font-weight:500;cursor:pointer;transition:background .15s ease,color .15s ease,box-shadow .15s ease}',
+		'.dcp-tab:hover{color:var(--cp-text-1)}',
+		'.dcp-tab:focus-visible{outline:2px solid var(--cp-brand);outline-offset:1px}',
+		'.dcp-tab--on{background:var(--cp-bg-1);border-color:var(--cp-border-2);box-shadow:0 1px 3px rgba(0,0,0,.09);color:var(--cp-brand);font-weight:600}',
+		'.dcp-tab__dot{width:5px;height:5px;border-radius:50%;background:var(--cp-warn)}',
+		'.dcp-usage{display:flex;flex-direction:column;gap:8px}',
 		'.dcp-usage__tabs{display:flex;align-items:center;gap:4px;flex-wrap:wrap}',
-		'.dcp-usage__tab{padding:3px 9px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.22));border-radius:6px;background:transparent;color:inherit;font-size:11px;cursor:pointer}',
-		'.dcp-usage__tab--on{border-color:var(--dsw-alias-state-brand-primary,#4c7cf3);background:color-mix(in srgb,var(--dsw-alias-state-brand-primary,#4c7cf3) 12%,transparent);color:var(--dsw-alias-state-brand-primary,#4c7cf3);font-weight:600}',
-		'.dcp-usage__range{margin-left:auto;font-size:10px;color:var(--dsw-alias-label-tertiary,#888);font-variant-numeric:tabular-nums}',
-		'.dcp-usage__grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}',
-		'.dcp-usage__stat{padding:6px 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.12));background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.06))}',
-		'.dcp-usage__stat-label{font-size:10px;color:var(--dsw-alias-label-tertiary,#888)}',
-		'.dcp-usage__stat-value{margin-top:2px;font-size:13.5px;font-weight:600;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+		'.dcp-usage__tab{padding:3.5px 9px;border:1px solid var(--cp-border-1);border-radius:7px;background:transparent;color:var(--cp-text-2);font-size:11px;font-weight:500;cursor:pointer}',
+		'.dcp-usage__tab:hover{background:var(--cp-hover)}',
+		'.dcp-usage__tab--on{border-color:var(--cp-brand);background:var(--cp-brand-soft);color:var(--cp-brand);font-weight:600}',
+		'.dcp-usage__range{margin-left:auto;font-size:10.5px;color:var(--cp-text-3);font-variant-numeric:tabular-nums}',
+		'.dcp-usage__grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}',
+		'.dcp-usage__stat{padding:7px 9px;border-radius:9px;border:1px solid var(--cp-border-2);background:var(--cp-bg-2)}',
+		'.dcp-usage__stat-label{font-size:10px;color:var(--cp-text-3)}',
+		'.dcp-usage__stat-value{margin-top:2px;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
 		'.dcp-usage__h3{margin-top:4px;display:flex;align-items:center;justify-content:space-between;gap:8px}',
-		'.dcp-usage__plat{padding:5px 0;border-bottom:1px solid var(--dsw-alias-border-l3,rgba(127,127,127,.10))}',
+		'.dcp-usage__plat{padding:6px 8px;margin-bottom:5px;border-radius:8px;border:1px solid var(--cp-border-2);background:var(--cp-bg-2)}',
 		'.dcp-usage__plat-head{display:flex;align-items:center;gap:8px}',
-		'.dcp-usage__plat-name{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11.5px;font-weight:500}',
-		'.dcp-usage__muted{margin-top:3px;display:flex;align-items:center;flex-wrap:wrap;gap:3px;font-size:10px;color:var(--dsw-alias-label-tertiary,#888)}',
-		'.dcp-rate-pill{padding:0 5px;border-radius:999px;font-size:9.5px;font-weight:600;font-variant-numeric:tabular-nums}',
-		'.dcp-rate-pill--ok{background:rgba(46,158,107,.15);color:var(--dsw-alias-state-ok-primary,#2e9e6b)}',
-		'.dcp-rate-pill--warn{background:rgba(224,160,32,.16);color:var(--dsw-alias-state-warn-primary,#e0a020)}',
-		'.dcp-rate-pill--err{background:rgba(217,83,79,.15);color:var(--dsw-alias-state-error-primary,#d9534f)}',
-		'.dcp-usage__trend{display:flex;align-items:flex-end;gap:3px;height:56px;padding:4px 0}',
+		'.dcp-usage__plat-name{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;font-weight:600}',
+		'.dcp-usage__muted{margin-top:4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:10.5px;color:var(--cp-text-3)}',
+		'.dcp-rate-pill{padding:0 6px;border-radius:999px;font-size:9.5px;font-weight:600;font-variant-numeric:tabular-nums}',
+		'.dcp-rate-pill--ok{background:var(--cp-ok-soft);color:var(--cp-ok)}',
+		'.dcp-rate-pill--warn{background:var(--cp-warn-soft);color:var(--cp-warn)}',
+		'.dcp-rate-pill--err{background:var(--cp-err-soft);color:var(--cp-err)}',
+		'.dcp-usage__trend{display:flex;align-items:flex-end;gap:3px;height:62px;padding:6px 6px 4px;border-radius:9px;border:1px solid var(--cp-border-2);background:var(--cp-bg-2)}',
 		'.dcp-usage__trend-col{flex:1;height:100%;display:flex;align-items:flex-end;background:transparent;border:0;padding:0;cursor:pointer}',
-		'.dcp-usage__trend-col:focus-visible{outline:2px solid var(--dsw-alias-state-brand-primary,#4c7cf3);outline-offset:1px;border-radius:3px}',
-		'.dcp-usage__trend-bar{width:100%;border-radius:3px 3px 0 0;background:var(--dsw-alias-state-brand-primary,#4c7cf3)}',
-		'.dcp-usage__trend-col:hover .dcp-usage__trend-bar,.dcp-usage__trend-col--active .dcp-usage__trend-bar{background:var(--dsw-alias-state-ok-primary,#2e9e6b);opacity:1!important}',
-		'.dcp-usage__trend-readout{font-size:10px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-state-brand-primary,#4c7cf3)}',
-		'.dcp-usage__fail{color:var(--dsw-alias-state-error-primary,#d9534f);font-weight:600}',
-		'.dcp-usage__trend-labels{display:flex;justify-content:space-between;font-size:10px;color:var(--dsw-alias-label-tertiary,#888)}',
-		'.dcp-usage__foot{font-size:10px;color:var(--dsw-alias-label-tertiary,#888);line-height:1.4}',
-		'.dcp-usage__warn{padding:7px 9px;border-radius:7px;background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#e6a700) 14%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-state-warn-primary,#e6a700) 40%,transparent);color:var(--dsw-alias-state-warn-primary,#b97d00);font-size:10.5px;line-height:1.45}',
-		'.dcp-add{margin:6px 0 8px;padding:8px 9px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.22));border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#000) 3%,transparent)}',
-		'.dcp-add__hint{margin:2px 0;font-size:10.5px;line-height:1.5;color:var(--dsw-alias-label-tertiary,#888)}',
-		'.dcp-add__card{padding:7px 0 0;margin-top:7px;border-top:1px dashed var(--dsw-alias-border-l2,rgba(127,127,127,.22))}',
-		'.dcp-add__head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:2px}',
-		'.dcp-add__title{font-size:11.5px;font-weight:600}',
-		'/* flex-wrap：Trae 行有三个按钮（登录/换号），440px 浮层里挤不开就得换行 */',
-		'.dcp-add__slot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px;max-width:100%}',
-		'.dcp-add__name{font-size:11px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-		'.dcp-add__acc{flex:1;min-width:0;font-size:10.5px;color:var(--dsw-alias-label-tertiary,#888);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-		'.dcp-add__form{display:flex;flex-direction:column;gap:4px;margin-top:5px}',
+		'.dcp-usage__trend-col:focus-visible{outline:2px solid var(--cp-brand);outline-offset:1px;border-radius:3px}',
+		'.dcp-usage__trend-bar{width:100%;border-radius:3px 3px 0 0;background:var(--cp-brand)}',
+		'.dcp-usage__trend-col:hover .dcp-usage__trend-bar,.dcp-usage__trend-col--active .dcp-usage__trend-bar{background:var(--cp-ok);opacity:1!important}',
+		'.dcp-usage__trend-readout{font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--cp-brand)}',
+		'.dcp-usage__fail{color:var(--cp-err);font-weight:600}',
+		'.dcp-usage__trend-labels{display:flex;justify-content:space-between;font-size:10px;color:var(--cp-text-3)}',
+		'.dcp-usage__foot{font-size:10px;color:var(--cp-text-3);line-height:1.45}',
+		'.dcp-usage__warn{padding:7px 9px;border-radius:8px;background:var(--cp-warn-soft);border:1px solid color-mix(in srgb,var(--cp-warn) 38%,transparent);color:var(--cp-warn);font-size:10.5px;line-height:1.45}',
+		'.dcp-add{margin:6px 0 9px;padding:10px;border:1px solid var(--cp-border-1);border-radius:10px;background:var(--cp-bg-2)}',
+		'.dcp-add__tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}',
+		'.dcp-add__tab{padding:3px 8px;border:1px solid var(--cp-border-2);border-radius:7px;background:var(--cp-bg-1);color:var(--cp-text-2);font-size:11px;font-weight:500;cursor:pointer;transition:background .15s ease,border-color .15s ease}',
+		'.dcp-add__tab:hover{background:var(--cp-hover)}',
+		'.dcp-add__tab--on{border-color:var(--cp-brand);background:var(--cp-brand-soft);color:var(--cp-brand);font-weight:600}',
+		'.dcp-add__hint{margin:2px 0 6px;font-size:10.5px;line-height:1.5;color:var(--cp-text-3)}',
+		'.dcp-add__card{padding:4px 0 0}',
+		'.dcp-add__slot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:5px 7px;margin-bottom:4px;border-radius:7px;background:var(--cp-bg-1);border:1px solid var(--cp-border-2)}',
+		'.dcp-add__name{font-size:11.5px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+		'.dcp-add__acc{flex:1;min-width:0;font-size:10.5px;color:var(--cp-text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+		'.dcp-add__form{display:flex;flex-direction:column;gap:5px;margin-top:4px}',
 		'.dcp-add__form .dcp-input{flex:0 0 auto;width:100%;font-size:11px}',
-		'.dcp-add__row{display:flex;gap:5px;align-items:center}',
+		'.dcp-add__row{display:flex;gap:5px;align-items:center;margin-top:4px}',
 		'.dcp-add__row .dcp-input{flex:1 1 auto;min-width:0;font-size:11px}',
-		'.dcp-add__msg{margin-top:7px;font-size:10.5px;line-height:1.45}',
-		'.dcp-add__msg--ok{color:var(--dsw-alias-state-success-primary,#2f9e63)}',
-		'.dcp-add__msg--err{color:var(--dsw-alias-state-error-primary,#d9534f)}',
+		'.dcp-add__msg{margin-top:7px;padding:5px 8px;border-radius:6px;font-size:10.5px;line-height:1.45}',
+		'.dcp-add__msg--ok{background:var(--cp-ok-soft);color:var(--cp-ok)}',
+		'.dcp-add__msg--err{background:var(--cp-err-soft);color:var(--cp-err)}',
 		'@media (prefers-reduced-motion: reduce){.dcp-side,.dcp-btn,.dcp-switch__track,.dcp-switch__knob,.dcp-lib__row,.dcp-body,.dcp-tab,.dcp-row{transition:none;scroll-behavior:auto}}',
 		].join('');
 		function ensureStyle() {
 		try { ensurePolishStyle(); } catch (error) {}
 		if (typeof document === 'undefined' || document.head === undefined) return;
-		if (document.getElementById(STYLE_ID) !== null) return;
+		const existing = document.getElementById(STYLE_ID);
+		if (existing !== null) {
+		if (existing.textContent !== PCSS) existing.textContent = PCSS;
+		return;
+		}
 		const node = document.createElement('style');
 		node.id = STYLE_ID;
 		node.textContent = PCSS;
 		document.head.appendChild(node);
 		}
 		const POOL_ICON = react.createElement('svg', {
-		width: '16', height: '16', viewBox: '0 0 16 16', fill: 'none',
-		stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+		width: '15', height: '15', viewBox: '0 0 16 16', fill: 'none',
+		stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
 		},
 		react.createElement('path', { d: 'M2 11.5h12M3 11.5V8m3.3 3.5V5.5m3.4 6V7m3.3 4.5V3.5' }),
 		react.createElement('path', { d: 'M2.5 3.2c2-1.6 4-1.6 5.5 0 1.5-1.6 3.5-1.6 5.5 0' }),
@@ -804,7 +831,7 @@
 		if (!isPoolDoc(v)) throw new Error('unexpected payload');
 		patch({ doc: v, at: Date.now(), error: '' });
 		})
-		.catch((e) => { patch({ error: String((e && e.message) || e) }); })
+		.catch((e) => { patch({ error: errMsg(e, null, REQUEST_TIMEOUT_MS) }); })
 		.finally(() => {
 		clearTimeout(to);
 		inFlight = null;
@@ -840,7 +867,7 @@
 		if (reloadAfter) storeLater(() => { void loadPool(false); }, 350);
 		})
 		.catch((e) => {
-		patch({ prefError: String((e && e.message) || e) });
+		patch({ prefError: errMsg(e, null, REQUEST_TIMEOUT_MS) });
 		storeLater(() => { if (shared.prefError) patch({ prefError: '' }); }, 4000);
 		})
 		.finally(() => { clearTimeout(to); patch({ prefsBusy: false }); });
@@ -875,17 +902,6 @@
 		const raw = a.endTimeMs ?? a.endTime ?? a.expireAt ?? a.expiresAt ?? a.expiry ?? a.expireTime;
 		if (raw === undefined || raw === null || raw === '') return '';
 		return raw;
-		}
-		function expiryText(a) {
-		const raw = expiryRaw(a);
-		if (raw === '') return '';
-		return shortClock(raw);
-		}
-		function expiryFullText(a) {
-		const raw = expiryRaw(a);
-		if (raw === '') return '';
-		const ms = toEpochMs(raw);
-		return clock(ms) || String(raw);
 		}
 		function accountPkgName(a) {
 		if (!a || typeof a !== 'object') return '';
@@ -926,7 +942,7 @@
 		t('order') + ': ' + ((s.pool && s.pool.voucherFirst) === true ? t('orderVoucher') : t('orderCredits')),
 		];
 		for (const r of routes) {
-		lines.push('  - ' + String((r && (r.displayName || r.key)) || '?') + '  ' + t('remainingShort', { value: fmt(r && r.remaining) }));
+		lines.push('  - ' + String((r && (r.displayName || r.key)) || '?') + '  ' + fmt(r && r.remaining));
 		if (r && r.voucher === true && (Array.isArray(r.coupons) || Number.isFinite(Number(r.maxBudget)))) {
 		lines.push('      ' + t('voucherBalance') + ' · ' + t('voucherBudget', { value: fmt(r.maxBudget) }) + ' · ' + t('voucherSpend', { value: fmt(r.spend) }) + (Array.isArray(r.coupons) ? ' · ' + t('coupons', { count: r.coupons.length }) : ''));
 		}
@@ -1000,6 +1016,7 @@
 		function useUsage(live) {
 		const [doc, setDoc] = react.useState(undefined);
 		const [failed, setFailed] = react.useState(false);
+		const [busy, setBusy] = react.useState(false);
 		const loadRef = react.useRef(undefined);
 		react.useEffect(() => {
 		if (live !== true) return undefined;
@@ -1009,6 +1026,7 @@
 		const load = async () => {
 		if (inFlight) return;
 		inFlight = true;
+		if (alive) { setBusy(true); setFailed(false); }
 		const ctrl = new AbortController();
 		activeCtrl = ctrl;
 		const to = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
@@ -1017,8 +1035,9 @@
 		if (!response.ok) throw new Error(String(response.status));
 		const value = await response.json();
 		if (alive && value && value.ok === true && value.windows) { setDoc(value); setFailed(false); }
+		else if (alive) { setFailed(true); }
 		} catch { if (alive) setFailed(true); }
-		finally { clearTimeout(to); if (activeCtrl === ctrl) activeCtrl = null; inFlight = false; }
+		finally { clearTimeout(to); if (activeCtrl === ctrl) activeCtrl = null; inFlight = false; if (alive) setBusy(false); }
 		};
 		const safeLoad = () => { if (document.visibilityState !== 'hidden') void load(); };
 		const onVis = () => { if (document.visibilityState === 'visible') void load(); };
@@ -1029,19 +1048,20 @@
 		return () => { alive = false; if (activeCtrl) { try { activeCtrl.abort(); } catch {} } window.clearInterval(timer); document.removeEventListener('visibilitychange', onVis); loadRef.current = undefined; };
 		}, [live]);
 		const reload = react.useCallback(() => { const fn = loadRef.current; if (fn !== undefined) void fn(); }, []);
-		return { doc, failed, reload };
+		return { doc, failed, busy, reload };
 		}
 
 		function UsageSection(props) {
 		const t = props.t;
 		const doc = props.doc;
 		const [win, setWin] = react.useState('day');
-		const [showIdle, setShowIdle] = react.useState(false); // ux-v33: 零活动平台默认折叠（Gemini Pro 等历史残留行不再占屏）
+		const [showIdle, setShowIdle] = react.useState(false); // ux-v33: 零活动平台默认折叠
 		const [hoveredDay, setHoveredDay] = react.useState(null);
 		if (doc === undefined || doc.windows === undefined) {
 		return react.createElement('div', { className: 'dcp-sec' },
 		react.createElement('div', { className: 'dcp-empty' }, props.failed ? t('usageFailed') : t('loading')),
-		props.failed ? react.createElement('button', { type: 'button', className: 'dcp-btn', onClick: props.reload }, t('refresh')) : null);
+		props.failed ? react.createElement('div', { style: { display: 'flex', justifyContent: 'center' } },
+		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: props.busy, onClick: props.reload }, props.busy ? t('refreshing') : t('retry'))) : null);
 		}
 		const keys = ['day', 'week', 'month', 'all'];
 		const labels = { day: 'usageDay', week: 'usageWeek', month: 'usageMonth', all: 'usageAll' };
@@ -1058,7 +1078,6 @@
 		react.createElement('div', { className: 'dcp-usage__stat-label' }, label),
 		react.createElement('div', { className: 'dcp-usage__stat-value' }, value));
 		const rangeShort = String(w.from || '').slice(5) + ' ~ ' + String(w.to || '').slice(5);
-		// ux-v34: 余额差记账曾把套餐重置/赠包过期累加成巨额假消耗，累计值远超当前额度时给出提示。
 		const allCredits = Number(doc.windows && doc.windows.all && doc.windows.all.credits) || 0;
 		const curCredits = Number(props.currentCredits);
 		const creditsInflated = Number.isFinite(curCredits) && curCredits > 0 && allCredits > curCredits * 3 && (allCredits - curCredits) > 1000;
@@ -1086,8 +1105,6 @@
 		const models = Array.isArray(p.models) ? p.models.slice(0, 3) : [];
 		const width = pct(reqs, maxPlat);
 		const sharePct = (Number(w.requests) || 0) > 0 ? Math.round((reqs / (Number(w.requests) || 1)) * 100) : 0;
-		// ux-v33：旧文案把「占总请求比」直接跟在 fail 后面写成 (94%)，Trae 12 请求全失败也显示 (1%)，
-		// 读起来像失败率。改成成功率 + 明确标注的占比，fail>0 时标红。
 		const servedN = Number(p.served) || 0;
 		const failedN = Number(p.failed) || 0;
 		const okRate = (servedN + failedN) > 0 ? Math.round((servedN / (servedN + failedN)) * 100) : null;
@@ -1130,21 +1147,11 @@
 		t('usageLedger') + ': ' + String((doc.ledger && doc.ledger.days) || 0) + ' d · ' + t('usageNote')));
 		}
 
-		
 		// ——— ux-v37：池浮层里直接「添加路由」——把各家已有的浏览器登录流接到这里 ———
-		/**
-		 * 四家的登录入口本来就注册在自己 statusPath 的隔壁，前端直接打即可：
-		 *   workbuddy  /plugins/dsh-workbuddy-connect/<N>/login/{start,poll}
-		 *   trae       /plugins/dsh-trae-connect[/<n>]/login
-		 *   codearts   /plugins/dsh-pool/codearts-oauth
-		 *   qoder      **没有**浏览器登录 —— 只能粘 PAT，或去设置页从桌面 App 导入
-		 * 所以这里只做「点一下 → 开浏览器 → 轮询 → 刷新」，凭据始终由 provider 自己落盘，
-		 * 前端不碰任何凭据文件（也不该碰）。
-		 */
 		const AUTH_PATH = '/plugins/dsh-connect/auth';
 		const LOGIN_POLL_MS = 2000;
 		const LOGIN_GIVE_UP_MS = 15 * 60 * 1000;
-		
+
 		function getJson(path, timeoutMs = 15000) {
 			const ctrl = new AbortController();
 			const to = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -1168,16 +1175,6 @@
 				return v;
 			})).finally(() => { clearTimeout(to); });
 		}
-		/**
-		 * 每家一套 start/poll 适配：
-		 *   start() → { url, ticket?, since? }，url 交给 window.open
-		 *   poll(sess) → { done:false } 继续等 / { done:true, account, userId? } 成功 / { done:true, error } 失败
-		 * 返回 undefined = 这条渠道没有浏览器登录（qoder）。
-		 *
-		 * options.rebind === true 表示「换号」：故意**不**传 expectUserId，允许登录成另一个账号，
-		 * 用来把本槽改绑到桌面端的另一个号上。默认（重新登录）一律带 expectUserId，
-		 * 让后端 login.js 的账号守卫拦住「浏览器记着旧号 → 点回原号 → 静默覆盖另一个槽」。
-		 */
 		function loginSpec(channel, options) {
 			if (channel === undefined || channel === null) return undefined;
 			const rebind = options !== undefined && options !== null && options.rebind === true;
@@ -1201,8 +1198,6 @@
 			if (channel.kind === 'trae') {
 				const suffix = id === 'trae' ? '' : id.slice('trae'.length);
 				const path = '/plugins/dsh-trae-connect' + (suffix === '' ? '' : '/' + suffix) + '/login';
-				// 本槽当前绑的账号：后端 /plugins/dsh-connect/auth 的 userId。
-				// 非空时这次登录只认这个号（login.js handleCallback 的账号守卫）。
 				const wanted = String(channel.userId || '');
 				return {
 					start: () => postJson(path, (rebind || wanted === '') ? { action: 'start' } : { action: 'start', expectUserId: wanted }).then((b) => {
@@ -1212,12 +1207,6 @@
 					poll: () => getJson(path).then((b) => {
 						const login = (b && b.login) || {};
 						if (login.state === 'done') {
-							/**
-							 * 账号名取 result.credential —— login.js 成功时 finish 的载荷就是
-							 * { ok:true, credential:{ userId, account:{ username }, ... }, written }。
-							 * 以前这里读 login.deviceId 当账号名，界面上永远显示一串设备号，
-							 * 用户看到两行都是同一串数字还以为「登上了同一个号」，实际那是设备 id。
-							 */
 							const cred = (login.result && login.result.credential) || {};
 							const nm = (cred.account && cred.account.username) || '';
 							return { done: true, account: String(nm || cred.userId || ''), userId: String(cred.userId || '') };
@@ -1237,7 +1226,6 @@
 					poll: (sess) => getJson(path).then((b) => {
 						const recent = (b && b.login && Array.isArray(b.login.recent)) ? b.login.recent : [];
 						const last = recent.length > 0 ? recent[recent.length - 1] : undefined;
-						// recordLogin 成功与失败都会 push 一条并带 at —— 比 pending 计数可靠（pending 只是会话数）
 						if (last && Number(last.at) >= Number(sess.since)) {
 							if (last.status === 'done') return { done: true, account: String(last.account || '') };
 							return { done: true, error: String(last.message || last.status || 'failed') };
@@ -1254,7 +1242,6 @@
 						if (!b || b.state === 'failed' || (b.error !== undefined && b.error !== '')) {
 							throw new Error(String((b && b.error) || 'doubao-login-start-failed'));
 						}
-						// 后端已拉起独立 profile 的 Edge 窗口，无需再在主界面 window.open 重复弹页。
 						return {
 							url: String((b && b.url) || ''),
 							ticket: '',
@@ -1276,7 +1263,6 @@
 			}
 			return undefined;
 		}
-		
 
 		function PoolCreditsPanel(props) {
 		const t = safeT(props && props.t);
@@ -1290,8 +1276,8 @@
 		const [copied, setCopied] = react.useState(false);
 		const [expanded, setExpanded] = react.useState(false);
 		const [expOpen, setExpOpen] = react.useState(false);
-		const [hideZero, setHideZero] = react.useState(true); // ux-v29: 0 balance packages collapsed by default
-		const [showAllRoutes, setShowAllRoutes] = react.useState(false); // ux-v29: routes collapsed by default
+		const [hideZero, setHideZero] = react.useState(true);
+		const [showAllRoutes, setShowAllRoutes] = react.useState(false);
 		const [query, setQuery] = react.useState('');
 		const [libQuery, setLibQuery] = react.useState('');
 		const [libFilter, setLibFilter] = react.useState('all');
@@ -1299,14 +1285,31 @@
 		const [brkBusy, setBrkBusy] = react.useState('');
 		const [caBusy, setCaBusy] = react.useState(false);
 		const [, setClockTick] = react.useState(0);
+		const toastTimerRef = react.useRef(null);
+		const claimTimerRef = react.useRef(null);
+		const copiedTimerRef = react.useRef(null);
+		const loginRunIdRef = react.useRef(0);
+		const showToast = (next, ms = 4000) => {
+			if (toastTimerRef.current !== null) { clearTimeout(toastTimerRef.current); toastTimerRef.current = null; }
+			setToast(next);
+			if (next !== null && ms > 0) {
+				toastTimerRef.current = later(() => { toastTimerRef.current = null; setToast(null); }, ms);
+			}
+		};
+
+		const doc = st.doc;
+		const broken = doc === undefined ? [] : (Array.isArray(doc.pool && doc.pool.broken) ? doc.pool.broken : []);
+		const hasBroken = broken.length > 0;
 		react.useEffect(() => {
+			const ms = hasBroken ? 1000 : 30000;
 			const id = setInterval(() => {
 				if (typeof document === 'undefined' || document.visibilityState !== 'hidden') setClockTick((v) => v + 1);
-			}, 30000);
+			}, ms);
 			return () => clearInterval(id);
-		}, []);
-		// ux-v37：浮层内的「添加路由」——状态与动作都留在面板里，关闭浮层时 clearLater() 一并清掉轮询
+		}, [hasBroken]);
+
 		const [addOpen, setAddOpen] = react.useState(false);
+		const [addTab, setAddTab] = react.useState('workbuddy');
 		const [addList, setAddList] = react.useState(undefined);
 		const [addListBusy, setAddListBusy] = react.useState(false);
 		const [addBusy, setAddBusy] = react.useState('');
@@ -1315,43 +1318,40 @@
 		const [addPat, setAddPat] = react.useState({});
 		const [addCustom, setAddCustom] = react.useState({ id: '', baseUrl: '', apiPath: '/chat/completions', models: '', key: '' });
 		const addAlive = react.useRef(true);
-		react.useEffect(() => () => { addAlive.current = false; }, []);
+		react.useEffect(() => () => { addAlive.current = false; loginRunIdRef.current += 1; }, []);
 		const addSay = (ok, text) => { if (addAlive.current === true) setAddNote({ ok: ok === true, text: String(text) }); };
 		const addReload = () => {
 			setAddListBusy(true);
 			return getJson(AUTH_PATH)
 				.then((v) => { if (addAlive.current === true && v && Array.isArray(v.channels)) setAddList(v); })
-				.catch((e) => addSay(false, String((e && e.message) || e)))
+				.catch((e) => addSay(false, errMsg(e, t, 15000)))
 				.finally(() => { if (addAlive.current === true) setAddListBusy(false); });
 		};
 		const addToggle = () => {
 			const next = addOpen !== true;
 			setAddOpen(next);
 			setAddNote(undefined);
+			if (!next) loginRunIdRef.current += 1;
 			if (next === true) void addReload();
 		};
-		/**
-		 * 点「登录」：开浏览器 → 每 2 秒轮询一次 → 拿到 done 就刷新池（凭据由 provider 写盘）。
-		 *
-		 * options.rebind === true 是「换号」：不传 expectUserId，允许登成另一个账号并把本槽改绑过去。
-		 * 默认带 expectUserId，登成别的号会被后端守卫挡下 —— 这是「两个 Trae 变成同一个号」的根治点。
-		 */
 		const addLogin = (channel, options) => {
 			const spec = loginSpec(channel, options);
 			if (spec === undefined) { addSay(false, t('addNoBrowserLogin')); return; }
+			const runId = ++loginRunIdRef.current;
 			const busyKey = (options !== undefined && options !== null && options.rebind === true ? 'rebind:' : 'login:') + String(channel.id);
 			setAddBusy(busyKey);
 			addSay(true, t('addWaiting'));
 			spec.start().then((sess) => {
+				if (addAlive.current !== true || loginRunIdRef.current !== runId) return;
 				if (sess && sess.skipWindowOpen !== true && typeof sess.url === 'string' && sess.url !== '') {
-					try { window.open(sess.url, '_blank', 'noopener'); } catch (e) { /* 弹窗被拦就只留提示，用户可再点一次 */ }
+					try { window.open(sess.url, '_blank', 'noopener'); } catch (e) {}
 				}
 				const deadline = Date.now() + LOGIN_GIVE_UP_MS;
 				const tick = () => {
-					if (addAlive.current !== true) return;
+					if (addAlive.current !== true || loginRunIdRef.current !== runId) return;
 					if (Date.now() > deadline) { setAddBusy(''); addSay(false, t('addTimeout')); return; }
 					spec.poll(sess).then((r) => {
-						if (addAlive.current !== true) return;
+						if (addAlive.current !== true || loginRunIdRef.current !== runId) return;
 						if (r.done !== true) { later(tick, LOGIN_POLL_MS); return; }
 						setAddBusy('');
 						if (r.error !== undefined && r.error !== '') { addSay(false, t('addLoginFailed', { error: String(r.error) })); void addReload(); return; }
@@ -1359,20 +1359,19 @@
 						void st.reload();
 						void addReload();
 						[1500, 5000].forEach((ms) => later(() => { if (addAlive.current === true) void st.reload(); }, ms));
-					}, () => { if (addAlive.current === true) later(tick, LOGIN_POLL_MS); });
+					}, () => { if (addAlive.current === true && loginRunIdRef.current === runId) later(tick, LOGIN_POLL_MS); });
 				};
 				later(tick, LOGIN_POLL_MS);
-			}).catch((e) => { if (addAlive.current === true) { setAddBusy(''); addSay(false, String((e && e.message) || e)); } });
+			}).catch((e) => { if (addAlive.current === true && loginRunIdRef.current === runId) { setAddBusy(''); addSay(false, errMsg(e, t, 30000)); } });
 		};
-		/** 新建槽位：注册表能立刻写入，但 provider 的拓扑是进程启动时定死的，必须重启才进池。 */
 		const addCreateSlot = (kind) => {
 			const raw = addDraft[kind] === undefined ? addNextId(kind) : addDraft[kind];
 			const id = String(raw || '').trim();
 			if (id === '') { addSay(false, t('addNeedId')); return; }
 			setAddBusy('create:' + kind);
 			postJson(AUTH_PATH, { op: 'create', kind, id, displayName: id })
-				.then(() => { setAddBusy(''); addSay(true, t('addRestartHint', { id })); void addReload(); })
-				.catch((e) => { setAddBusy(''); addSay(false, String((e && e.message) || e)); });
+				.then(() => { if (!addAlive.current) return; setAddBusy(''); addSay(true, t('addRestartHint', { id })); void addReload(); })
+				.catch((e) => { if (!addAlive.current) return; setAddBusy(''); addSay(false, errMsg(e, t, 30000)); });
 		};
 		const addSavePat = (channel) => {
 			const value = String(addPat[channel.id] === undefined ? '' : addPat[channel.id]).trim();
@@ -1380,13 +1379,14 @@
 			setAddBusy('pat:' + String(channel.id));
 			postJson(AUTH_PATH, { channel: String(channel.id), secret: value })
 				.then(() => {
+					if (!addAlive.current) return;
 					setAddBusy('');
 					addSay(true, t('addPatSaved'));
 					setAddPat(Object.assign({}, addPat, { [channel.id]: '' }));
 					void st.reload();
 					void addReload();
 				})
-				.catch((e) => { setAddBusy(''); addSay(false, String((e && e.message) || e)); });
+				.catch((e) => { if (!addAlive.current) return; setAddBusy(''); addSay(false, errMsg(e, t, 30000)); });
 		};
 		const addSubmitCustom = () => {
 			const id = String(addCustom.id || '').trim();
@@ -1398,26 +1398,24 @@
 			postJson(AUTH_PATH, { op: 'create', kind: 'custom', id, displayName: id, baseUrl, apiPath: String(addCustom.apiPath || ''), models })
 				.then(() => (key === '' ? undefined : postJson(AUTH_PATH, { channel: id, secret: key })))
 				.then(() => {
+					if (!addAlive.current) return;
 					setAddBusy('');
 					addSay(true, t('addCustomDone', { id }));
 					setAddCustom({ id: '', baseUrl: '', apiPath: '/chat/completions', models: '', key: '' });
 					void addReload();
 				})
-				.catch((e) => { setAddBusy(''); addSay(false, String((e && e.message) || e)); });
+				.catch((e) => { if (!addAlive.current) return; setAddBusy(''); addSay(false, errMsg(e, t, 30000)); });
 		};
 		react.useEffect(() => () => { clearLater(); }, []);
-		const doc = st.doc;
+
 		const total = doc === undefined ? undefined : Number(doc.credits && doc.credits.total);
 		const accounts = doc === undefined ? [] : (Array.isArray(doc.credits && doc.credits.accounts) ? doc.credits.accounts : []);
 		const routes = doc === undefined ? [] : (Array.isArray(doc.pool && doc.pool.routes) ? doc.pool.routes : []);
 		const models = doc === undefined ? 0 : (Array.isArray(doc.models) ? doc.models.length : 0);
-		const broken = doc === undefined ? [] : (Array.isArray(doc.pool && doc.pool.broken) ? doc.pool.broken : []);
 		const voucherFirst = (doc && doc.pool && doc.pool.voucherFirst) === true;
 		const isOff = doc !== undefined && doc.active === false;
 		const isStale = doc !== undefined && st.at > 0 && (Date.now() - st.at) > STALE_MS;
 		const hasError = st.error !== '';
-		// ux-v32: 只剩 synthetic 路由（七牛）时 total 恒为 0、accounts 恒为空——旧条件会把
-		// 它判成「不可用 / 探测中」，和下面那行「不限额」自相矛盾。 synthetic 路由活着就不算空。
 		const hasSynthetic = routes.some((r) => r && r.syntheticBalance === true);
 		const emptyCredits = doc !== undefined && !hasSynthetic && (!Number.isFinite(total) || (total === 0 && accounts.length === 0));
 		let maxRemaining = 0;
@@ -1430,9 +1428,6 @@
 		const positiveCount = accounts.filter((a) => Number(a && a.remain) > 0).length;
 		const baseAccounts = hideZero ? accounts.filter((a) => Number(a && a.remain) > 0) : accounts;
 		const filtered = q === '' ? baseAccounts : baseAccounts.filter((a) => (String((a && (a.route || '')) || '') + ' ' + accountPkgName(a)).toLowerCase().includes(q));
-		// ux-v33：同渠道同名套餐聚合——截图里 8 行一模一样的「CodeBuddy个人版国内运营裂变包」
-		// 只差到期日，逐行列出纯属噪音。按 (route, accountPkgName) 合并：余额/总额求和、计数 ×N、
-		// 到期优先取仍有余额包的最早一条，避免 0 余额旧包拉歪到期时间。搜索先过滤再聚合，所以搜到的仍是原套餐。
 		const groupedAccounts = (() => {
 		const byKey = new Map();
 		const out = [];
@@ -1539,17 +1534,17 @@
 		try {
 		const res = await clearBreaker(routeKey || '');
 		const cnt = res && typeof res.cleared === 'number' ? res.cleared : (routeKey ? 1 : broken.length);
-		setToast({ ok: true, text: t('breakerCleared', { count: cnt }) });
+		showToast({ ok: true, text: t('breakerCleared', { count: cnt }) }, 4000);
 		} catch (e) {
-		setToast({ ok: false, text: t('breakerClearFail', { error: String((e && e.message) || e) }) });
+		showToast({ ok: false, text: t('breakerClearFail', { error: errMsg(e, t, REQUEST_TIMEOUT_MS) }) }, 5000);
 		} finally {
 		setBrkBusy('');
-		later(() => setToast(null), 4000);
 		}
 		};
 
 		const onCheckin = async () => {
 		if (claim === 'busy') return;
+		if (claimTimerRef.current !== null) { clearTimeout(claimTimerRef.current); claimTimerRef.current = null; }
 		setClaim('busy');
 		try {
 		const r = await doCheckin();
@@ -1559,23 +1554,24 @@
 		const notes = resRows.filter((x) => x && (x.note || x.message)).map((x) => String(x.displayName || x.id) + ': ' + String(x.note || x.message)).join('\n');
 		if (sum) {
 		const msg = t('checkinSummary', { claimed: Number(sum.claimed) || 0, done: Number(sum.done) || 0 }) + ((Number(sum.failed) || 0) > 0 ? t('checkinSummaryFail', { failed: Number(sum.failed) }) : '');
-		setToast({ ok: r.ok && (Number(sum.failed) || 0) === 0, text: msg, title: notes });
+		showToast({ ok: r.ok && (Number(sum.failed) || 0) === 0, text: msg, title: notes }, 6000);
 		} else {
-		setToast({ ok: r.ok, text: r.ok ? t('checkinDone') : t('checkinFailed'), title: notes });
+		showToast({ ok: r.ok, text: r.ok ? t('checkinDone') : t('checkinFailed'), title: notes }, 6000);
 		}
 		later(() => { void loadPool(true); }, 1500);
 		} catch (e) {
 		setClaim('failed');
-		setToast({ ok: false, text: t('checkinFailed') + ': ' + String((e && e.message) || e) });
+		showToast({ ok: false, text: t('checkinFailed') + ': ' + errMsg(e, t, 30000) }, 6000);
 		}
-		later(() => setClaim('idle'), 5000);
-		later(() => setToast(null), 6000);
+		claimTimerRef.current = later(() => { claimTimerRef.current = null; setClaim('idle'); }, 5000);
 		};
 		const onCopy = () => {
 		void copySummary(t).then((ok) => {
+		if (copiedTimerRef.current !== null) { clearTimeout(copiedTimerRef.current); copiedTimerRef.current = null; }
 		setCopied(ok === true);
-		if (ok !== true) setToast({ ok: false, text: t('copyFailed') });
-		later(() => setCopied(false), 2200);
+		if (ok === true) showToast({ ok: true, text: t('summaryCopied') }, 3000);
+		else showToast({ ok: false, text: t('copyFailed') }, 4000);
+		copiedTimerRef.current = later(() => { copiedTimerRef.current = null; setCopied(false); }, 2200);
 		});
 		};
 
@@ -1634,31 +1630,45 @@
 			: '';
 		function caLogin() {
 			setCaBusy(true);
+			const ctrl = new AbortController();
+			const to = setTimeout(() => ctrl.abort(), 15000);
 			fetch('/plugins/dsh-pool/codearts-oauth', {
 			method: 'POST', credentials: 'same-origin',
 			headers: { 'content-type': 'application/json', accept: 'application/json' },
 			body: JSON.stringify({ action: 'start' }),
+			signal: ctrl.signal,
 			})
-			.then((r) => r.json().catch(() => undefined))
-			.then((b) => {
-			if (b && b.ok === false) throw new Error(String(b.error || 'login failed'));
+			.then((r) => r.json().catch(() => undefined).then((b) => ({ ok: r.ok, status: r.status, b })))
+			.then(({ ok, status, b }) => {
+			if (!ok || (b && b.ok === false)) throw new Error(String((b && b.error) || ('HTTP ' + status)));
 			if (b && b.url) { try { window.open(b.url, '_blank', 'noopener'); } catch (e) {} }
 			[1200, 4000, 10000].forEach((ms) => later(() => { void st.reload(); }, ms));
 			})
-			.catch(() => {})
-			.finally(() => setCaBusy(false));
+			.catch((e) => { showToast({ ok: false, text: qt('caLoginFailed', { error: errMsg(e, qt, 15000) }) }, 5000); })
+			.finally(() => { clearTimeout(to); setCaBusy(false); });
 		}
 		async function caRetry() {
 			setCaBusy(true);
+			const ctrl = new AbortController();
+			const to = setTimeout(() => ctrl.abort(), 15000);
 			try {
-				await fetch('/plugins/dsh-pool/codearts-oauth', {
+				const r = await fetch('/plugins/dsh-pool/codearts-oauth', {
 					method: 'POST', credentials: 'same-origin',
 					headers: { 'content-type': 'application/json', accept: 'application/json' },
 					body: JSON.stringify({ action: 'refresh' }),
+					signal: ctrl.signal,
 				});
-			} catch {}
-			try { await st.reload(); } catch {}
-			setCaBusy(false);
+				if (!r.ok) {
+					const b = await r.json().catch(() => undefined);
+					throw new Error(String((b && b.error) || ('HTTP ' + r.status)));
+				}
+				await st.reload();
+			} catch (e) {
+				showToast({ ok: false, text: qt('caRetryFailed', { error: errMsg(e, qt, 15000) }) }, 5000);
+			} finally {
+				clearTimeout(to);
+				setCaBusy(false);
+			}
 		}
 		const codeartsBar = (doc === undefined || caHealthy) ? null : react.createElement('div', {
 			className: 'dcp-cabar dcp-cabar--warn', role: 'status',
@@ -1666,17 +1676,18 @@
 			react.createElement('span', { className: 'dcp-cabar__label' }, qt('caTitle')),
 			react.createElement('span', { className: 'dcp-cabar__value', title: caErr || '' },
 			react.createElement('span', { className: 'dcp-cabar__tag' }, caReason)),
-			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--primary', disabled: caBusy, onClick: caNeedsLogin || !caLoggedIn ? caLogin : caRetry }, caBusy ? (caNeedsLogin ? qt('caLoggingIn') : qt('caRetrying')) : (caNeedsLogin || !caLoggedIn ? qt('caRelogin') : qt('caRetry'))));
+			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm dcp-btn--primary', disabled: caBusy, onClick: caNeedsLogin || !caLoggedIn ? caLogin : caRetry }, caBusy ? (caNeedsLogin ? qt('caLoggingIn') : qt('caRetrying')) : (caNeedsLogin || !caLoggedIn ? qt('caRelogin') : qt('caRetry'))));
 
 		const head = react.createElement('div', { className: 'dcp-head' },
+		react.createElement('span', { className: 'dcp-head__badge', 'aria-hidden': 'true' }, POOL_ICON),
 		react.createElement('span', { className: 'dcp-head__title', id: 'dcp-title' },
 		t('panelTitle'),
 		(!st.busy && st.at > 0) ? react.createElement('span', { className: 'dcp-head__state', title: t('fetchedAt', { time: clock(st.at) }) }, ago(st.at, t)) : null,
 		),
-		react.createElement('button', { type: 'button', className: 'dcp-btn', 'data-dcp-autofocus': '1', onClick: () => { if (inUsage) usagePane.reload(); void st.reload(); }, disabled: st.busy, 'aria-busy': st.busy ? 'true' : 'false' }, st.busy ? t('refreshing') : t('refresh')),
+		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', 'data-dcp-autofocus': '1', onClick: () => { if (inUsage) usagePane.reload(); void st.reload(); }, disabled: st.busy, 'aria-busy': st.busy ? 'true' : 'false' }, st.busy ? t('refreshing') : t('refresh')),
 		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--icon', onClick: onClose, 'aria-label': t('close'), title: t('close') }, '×'),
 		);
-		const tabList = [['overview', 'tabOverview'], ['usage', 'tabUsage'], ['detail', 'tabDetail']];
+		const tabList = [['overview', 'tabOverview'], ['models', 'tabModels'], ['usage', 'tabUsage'], ['detail', 'tabDetail']];
 		const onTabKeyDown = (e, idx) => {
 		let nextIdx = -1;
 		if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabList.length;
@@ -1716,10 +1727,9 @@
 		className: activeToast.ok ? 'dcp-toast' : 'dcp-toast dcp-toast--err', role: 'status',
 		},
 		react.createElement('span', { className: 'dcp-toast__text', title: activeToast.title || activeToast.text }, activeToast.text),
-		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', onClick: () => { setToast(null); if (st.prefError) patch({ prefError: '' }); }, 'aria-label': t('dismiss') }, '×'),
+		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', onClick: () => { showToast(null); if (st.prefError) patch({ prefError: '' }); }, 'aria-label': t('dismiss') }, '×'),
 		);
 
-		// —— 近期到期速览条（仅在概览展示，默认单行展示最近 2 项，点击可展开全部；过滤无限量免费路由以免长期占坑） ——
 		const expRoutes = (Array.isArray(routes) ? routes : []).filter((r) => r && r.expiry && r.syntheticBalance !== true);
 		const expSorted = expRoutes.slice().sort((x, y) => {
 		const ax = Date.parse(String(x.expiry)); const ay = Date.parse(String(y.expiry));
@@ -1766,7 +1776,24 @@
 		),
 		(isOff || emptyCredits) ? react.createElement('div', { className: 'dcp-total__sub' }, isOff ? t('disabledHint') : t('probing')) : null,
 		voucherSummary,
+		react.createElement('div', { className: 'dcp-hero-actions' },
+		react.createElement('button', {
+		type: 'button', className: 'dcp-btn dcp-btn--solid dcp-btn--sm', title: t('checkinHint'),
+		onClick: () => void onCheckin(), disabled: claim === 'busy', 'aria-busy': claim === 'busy' ? 'true' : 'false',
+		}, claim === 'busy' ? t('checkinBusy') : claim === 'done' ? t('checkinDone') : claim === 'failed' ? t('checkinFailed') : t('checkinAll')),
+		react.createElement('button', {
+		type: 'button', className: addOpen === true ? 'dcp-btn dcp-btn--primary dcp-btn--sm' : 'dcp-btn dcp-btn--sm',
+		onClick: addToggle, 'aria-expanded': addOpen === true ? 'true' : 'false',
+		}, addOpen === true ? t('addRouteHide') : '＋ ' + t('addRoute')),
+		react.createElement('button', {
+		type: 'button', className: 'dcp-btn dcp-btn--sm', style: { marginLeft: 'auto' },
+		onClick: onCopy, disabled: doc === undefined,
+		}, copied ? t('copied') : t('copy')),
+		),
 		);
+
+		const elapsedMs = st.at > 0 ? Math.max(0, Date.now() - st.at) : 0;
+		const liveLeftSec = (b) => Math.max(0, Math.ceil(((Number(b && b.leftMs) || 0) - elapsedMs) / 1000));
 
 		const brokenByKey = new Map();
 		for (const b of broken) { if (b && b.key) brokenByKey.set(String(b.key), b); }
@@ -1785,7 +1812,7 @@
 		),
 		react.createElement('div', { className: 'dcp-brkbar__list' }, broken.map((b) => {
 		const k = String((b && b.key) || '');
-		const sec = Math.max(1, Math.ceil((Number(b && b.leftMs) || 0) / 1000));
+		const sec = liveLeftSec(b);
 		const nm = routeNameByKey.get(k) || k;
 		return react.createElement('span', { className: 'dcp-brkbar__chip', key: k, title: k + ' · ' + String((b && b.kind) || '') },
 		react.createElement('span', null, nm),
@@ -1794,21 +1821,12 @@
 		);
 		})),
 		);
-		// ux-v30: hiddenRouteCount 必须与 showAllRoutes 无关——此前展开后它变 0，
-		// 按钮直接消失，再也收不回来（只能刷新面板）。
 		const filteredRoutes = routes.filter((r) => {
 			const rem = Number(r && r.remaining);
-			return (Number.isFinite(rem) && rem > 0) || (r && r.error) || (r && r.stale === true) || brokenKeys.has(String(r && r.key)) || (r && r.syntheticBalance === true); // ux-v31: 无限量路由没有 remaining，但它活着（七牛 priority -1 最该优先烧）
+			return (Number.isFinite(rem) && rem > 0) || (r && r.error) || (r && r.stale === true) || brokenKeys.has(String(r && r.key)) || (r && r.syntheticBalance === true);
 		});
 		const visibleRoutes = showAllRoutes ? routes : filteredRoutes;
 		const hiddenRouteCount = routes.length - filteredRoutes.length;
-		/**
-		 * 同号检测：同 kind 的多条路由如果 identity.userId 相同，说明它们其实是**同一个账号**。
-		 *
-		 * 2026-11-22 的事故里 trae 与 trae2 被自动 adopt 成同一个号，面板上两行余额一模一样，
-		 * 用户却没有任何字段能确认「这俩是同一个号」—— 只有 displayName 不同，看起来像两个号。
-		 * 池内核不据此做路由决策（判重在界面），这里只把重复的 key 标出来给界面告警。
-		 */
 		const sameAccountKeys = (() => {
 			const seen = {};
 			routes.forEach((r) => {
@@ -1829,57 +1847,50 @@
 		const hasNum = Number.isFinite(remain);
 		const err = r && r.error;
 		const brk = brokenByKey.get(rKey);
-		const brkSec = brk ? Math.max(1, Math.ceil((Number(brk.leftMs) || 0) / 1000)) : 0;
+		const brkSec = brk ? liveLeftSec(brk) : 0;
 		const isBurning = burningKeys.has(rKey);
 		const hasToday = Number.isFinite(Number(r && r.expiring)) && Number(r.expiring) > 0 && r.expiringAt !== undefined;
 		const low = hasNum && remain > 0 && remain < LOW_CREDIT;
-		// ux-v33：进度条按本路由自己的总额算（余/总额），总额未知时才退回按最大路由相对算。
 		const totalN = Number(r && r.total);
 		const width = hasNum && Number.isFinite(totalN) && totalN > 0 ? Math.max(0, Math.min(100, (remain / totalN) * 100)) : pct(hasNum ? remain : 0, maxRemaining);
 		const barClass = err || brk ? 'dcp-row__barfill dcp-row__barfill--err' : (low ? 'dcp-row__barfill dcp-row__barfill--low' : 'dcp-row__barfill');
-		const dotClass = err || brk ? 'dcp-row__dot dcp-row__dot--err' : (low || (r && r.stale === true) ? 'dcp-row__dot dcp-row__dot--warn' : 'dcp-row__dot');
+		const dotClass = err || brk ? 'dcp-row__dot dcp-row__dot--err' : (low || (r && r.stale === true) ? 'dcp-row__dot dcp-row__dot--warn' : (isBurning ? 'dcp-row__dot dcp-pulse' : 'dcp-row__dot'));
 		const est = r && r.expiryEstimated === true;
 		const policyText = r && r.expiryPolicy ? String(r.expiryPolicy) : '';
 		const noteText = r && r.expiryNote ? String(r.expiryNote) : '';
 		const expTitle = [r && r.expiry ? clockIso(r.expiry) : '', noteText, policyText].filter(Boolean).join(String.fromCharCode(10));
 		const remainStr = hasNum ? fmt(remain) + (Number.isFinite(totalN) && totalN > 0 ? ' / ' + fmt(totalN) : '') : (r && r.syntheticBalance === true ? t('unlimitedQuota') : '—');
-		return react.createElement('div', { className: 'dcp-row', key: rKey },
-		react.createElement('div', { className: 'dcp-row__main' },
-		react.createElement('div', { className: 'dcp-row__line' },
+		const tags = [
+			r && r.voucher === true ? react.createElement('span', { key: 'v', className: 'dcp-tag dcp-tag--voucher' }, t('voucher')) : null,
+			r && r.syntheticBalance === true ? react.createElement('span', { key: 'syn', className: 'dcp-tag dcp-tag--ok' }, t('unlimitedQuota')) : null,
+			hasToday ? react.createElement('span', { key: 'td', className: 'dcp-tag dcp-tag--warn', title: clockIso(r.expiringAt) }, t('burnToday', { value: fmt(r.expiring) })) : null,
+			isBurning ? react.createElement('span', { key: 'bn', className: 'dcp-tag dcp-tag--burn' }, t('burningNow')) : null,
+			brk ? react.createElement('span', { key: 'bk', className: 'dcp-tag dcp-tag--err', title: String(brk.kind || '') }, t('breakerLeft', { sec: brkSec })) : null,
+			err ? react.createElement('span', { key: 'er', className: 'dcp-tag dcp-tag--err', title: String(err) }, t('routeError')) : (low ? react.createElement('span', { key: 'lw', className: 'dcp-tag dcp-tag--warn' }, t('lowCredit')) : null),
+			sameAccountKeys[rKey] !== undefined
+				? react.createElement('span', { key: 'sa', className: 'dcp-tag dcp-tag--err', title: t('sameAccountHint', { keys: sameAccountKeys[rKey].join(' / '), id: String((r && r.identity && r.identity.userId) || '') }) }, t('sameAccount'))
+				: null,
+			r && r.identity && r.identity.deviceCollision === true
+				? react.createElement('span', { key: 'dc', className: 'dcp-tag dcp-tag--err', title: t('deviceCollisionHint', { id: String((r && r.identity && r.identity.deviceId) || '') }) }, t('deviceCollision'))
+				: null,
+			r && r.stale === true ? react.createElement('span', { key: 'st', className: 'dcp-tag dcp-tag--warn', title: String((r && r.error) || '') || t('routeStaleHint') }, t('routeStale', { time: shortClock(r.lastGoodAt) || '—' })) : null,
+		].filter(Boolean);
+		const cardClass = 'dcp-route-card' + (err || brk ? ' dcp-route-card--err' : (isBurning ? ' dcp-route-card--burn' : ''));
+		return react.createElement('div', { className: cardClass, key: rKey },
+		react.createElement('div', { className: 'dcp-route-card__top' },
 		react.createElement('span', { className: dotClass, 'aria-hidden': 'true' }),
 		react.createElement('span', { className: 'dcp-row__name', title: String((r && (r.displayName || r.key)) || '?') }, String((r && (r.displayName || r.key)) || '?')),
-		r && r.voucher === true ? react.createElement('span', { className: 'dcp-tag dcp-tag--voucher' }, t('voucher')) : null,
-		r && r.syntheticBalance === true ? react.createElement('span', { className: 'dcp-tag dcp-tag--ok' }, t('unlimitedQuota')) : null,
-		hasToday ? react.createElement('span', { className: 'dcp-tag dcp-tag--warn', title: clockIso(r.expiringAt) }, t('burnToday', { value: fmt(r.expiring) })) : null,
-		isBurning ? react.createElement('span', { className: 'dcp-tag dcp-tag--burn' }, t('burningNow')) : null,
-		brk ? react.createElement('span', { className: 'dcp-tag dcp-tag--err', title: String(brk.kind || '') }, t('breakerLeft', { sec: brkSec })) : null,
-		err ? react.createElement('span', { className: 'dcp-tag dcp-tag--err', title: String(err) }, t('routeError')) : (low ? react.createElement('span', { className: 'dcp-tag dcp-tag--warn' }, t('lowCredit')) : null),
-		sameAccountKeys[rKey] !== undefined
-			? react.createElement('span', { className: 'dcp-tag dcp-tag--err', title: t('sameAccountHint', { keys: sameAccountKeys[rKey].join(' / '), id: String((r && r.identity && r.identity.userId) || '') }) }, t('sameAccount'))
-			: null,
-		/**
-		 * ux-v39：设备号撞车告警。
-		 *
-		 * 与桌面端共用 deviceId 但账号不同 —— 两边谁先续期，都会把对方判成 20403。
-		 * keepalive 已在续期前置位拦住（keyMaterial 拒签），这条标签是让用户知道该做什么：
-		 * 点这一行的「换号」重登一次，浏览器 PKCE 会生成一套全新 deviceId + 密钥对，自愈。
-		 */
-		r && r.identity && r.identity.deviceCollision === true
-			? react.createElement('span', { className: 'dcp-tag dcp-tag--err', title: t('deviceCollisionHint', { id: String((r && r.identity && r.identity.deviceId) || '') }) }, t('deviceCollision'))
-			: null,
-		r && r.stale === true ? react.createElement('span', { className: 'dcp-tag dcp-tag--warn', title: String((r && r.error) || '') || t('routeStaleHint') }, t('routeStale', { time: shortClock(r.lastGoodAt) || '—' })) : null,
 		react.createElement('span', { className: 'dcp-row__num' }, t('remainingShort', { value: remainStr })),
 		),
 		hasNum ? react.createElement('div', { className: 'dcp-row__bar' }, react.createElement('div', { className: barClass, style: { width: width + '%' } })) : null,
+		tags.length > 0 ? react.createElement('div', { className: 'dcp-route-card__tags' }, ...tags) : null,
 		(r && (r.expiry || brk)) ? react.createElement('div', { className: 'dcp-row__sub' },
 		r.expiry ? react.createElement('span', { className: 'dcp-expiry', title: expTitle }, (est ? qt('expiryEstimated') + ' ' : '') + t('expiry', { time: shortClock(r.expiry) })) : react.createElement('span', null),
 		brk ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', disabled: brkBusy !== '', onClick: () => void onResetBreaker(rKey) }, t('breakerClearOne')) : null,
 		) : null,
-		),
 		);
 		});
-		// ux-v37：「加路由」区。数据源 = /plugins/dsh-connect/auth（注册表 + 凭据状态的唯一真相），
-		// 不自己猜有哪些槽位 —— 池里的 routes 只含**已装载**的，新建的槽位在重启前不会出现。
+
 		const addChannels = (addList && Array.isArray(addList.channels)) ? addList.channels : [];
 		const addOf = (kind) => addChannels.filter((c) => c && c.kind === kind);
 		const addNextId = (kind) => {
@@ -1900,14 +1911,6 @@
 			const rebinding = addBusy === 'rebind:' + String(c.id);
 			const unavailable = c.state === 'unavailable';
 			const signedIn = c.state === 'signed-in';
-			/**
-			 * Trae 多一个「换号」按钮。
-			 *
-			 * 桌面端同一时刻只登着一个 Trae 号，插件也只会自动 adopt 桌面端那个号；两个槽要真正
-			 * 指向不同账号，只能**分别**用浏览器 PKCE 登录，并且登录时必须带 expectUserId ——
-			 * 否则浏览器记着旧号，用户点回原号就会把另一个槽覆盖成同一个号（2026-11-22 事故）。
-			 * 「换号」= 故意不带 expectUserId，允许这次登成别的账号并改绑本槽。
-			 */
 			const canRebind = c.kind === 'trae' && unavailable !== true;
 			return react.createElement('div', { className: 'dcp-add__slot', key: 'add-slot-' + String(c.id) },
 				react.createElement('span', { className: 'dcp-add__name' }, String(c.displayName || c.id)),
@@ -1966,35 +1969,38 @@
 			addField('key', t('addCustomKey'), { type: 'password', autoComplete: 'off' }),
 			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--primary dcp-btn--sm', disabled: addBusy === 'custom', onClick: addSubmitCustom }, addBusy === 'custom' ? t('addCreating') : t('addCustomSubmit')),
 		);
-		const addCard = (kind, title, extra, footer) => react.createElement('div', { className: 'dcp-add__card', key: 'add-card-' + kind },
-			react.createElement('div', { className: 'dcp-add__head' }, react.createElement('span', { className: 'dcp-add__title' }, title)),
-			extra,
-			footer,
-		);
 		const addCodeartsRows = addOf('codearts').length > 0
 			? addOf('codearts').map(addSlotRow)
 			: [addSlotRow({ id: 'codearts', kind: 'codearts', displayName: 'CodeArts', state: 'signed-out' })];
 		const addDoubaoRows = addOf('doubao').length > 0
 			? addOf('doubao').map(addSlotRow)
 			: [addSlotRow({ id: 'doubao', kind: 'doubao', displayName: '豆包工作', state: 'signed-out' })];
+		const addPlatforms = [
+			['workbuddy', t('addWorkbuddy')],
+			['trae', t('addTrae')],
+			['codearts', t('addCodearts')],
+			['doubao', t('addDoubao')],
+			['qoder', t('addQoder')],
+			['custom', t('addCustomPlatform')],
+		];
+		const addBodyByTab = () => {
+			if (addTab === 'workbuddy') return react.createElement('div', { className: 'dcp-add__card' }, addOf('workbuddy').length > 0 ? addOf('workbuddy').map(addSlotRow) : react.createElement('div', { className: 'dcp-add__hint' }, t('addEmpty')), addNewSlot('workbuddy'));
+			if (addTab === 'trae') return react.createElement('div', { className: 'dcp-add__card' }, addOf('trae').length > 0 ? addOf('trae').map(addSlotRow) : react.createElement('div', { className: 'dcp-add__hint' }, t('addEmpty')), addNewSlot('trae'));
+			if (addTab === 'codearts') return react.createElement('div', { className: 'dcp-add__card' }, addCodeartsRows);
+			if (addTab === 'doubao') return react.createElement('div', { className: 'dcp-add__card' }, addDoubaoRows);
+			if (addTab === 'qoder') return react.createElement('div', { className: 'dcp-add__card' }, addOf('qoder').length > 0 ? addOf('qoder').map(addPatForm) : react.createElement('div', { className: 'dcp-add__hint' }, t('addEmpty')), addNewSlot('qoder'));
+			return react.createElement('div', { className: 'dcp-add__card' }, react.createElement('div', { className: 'dcp-add__hint' }, t('addCustomIntro')), addCustomForm);
+		};
 		const addSec = addOpen !== true ? null : react.createElement('div', { className: 'dcp-add' },
 			react.createElement('div', { className: 'dcp-add__hint' }, t('addIntro')),
-			addListBusy === true && addList === undefined ? react.createElement('div', { className: 'dcp-add__hint' }, t('addLoading')) : null,
-			addCard('workbuddy', t('addWorkbuddy'),
-				addOf('workbuddy').length > 0 ? addOf('workbuddy').map(addSlotRow) : react.createElement('div', { className: 'dcp-add__hint' }, t('addEmpty')),
-				addNewSlot('workbuddy'),
+			react.createElement('div', { className: 'dcp-add__tabs', role: 'tablist' },
+				addPlatforms.map(([pk, pl]) => react.createElement('button', {
+					key: pk, type: 'button', role: 'tab', 'aria-selected': addTab === pk ? 'true' : 'false',
+					className: addTab === pk ? 'dcp-add__tab dcp-add__tab--on' : 'dcp-add__tab',
+					onClick: () => setAddTab(pk),
+				}, pl)),
 			),
-			addCard('trae', t('addTrae'),
-				addOf('trae').length > 0 ? addOf('trae').map(addSlotRow) : react.createElement('div', { className: 'dcp-add__hint' }, t('addEmpty')),
-				addNewSlot('trae'),
-			),
-			addCard('codearts', t('addCodearts'), addCodeartsRows, null),
-			addCard('doubao', t('addDoubao'), addDoubaoRows, null),
-			addCard('qoder', t('addQoder'),
-				addOf('qoder').length > 0 ? addOf('qoder').map(addPatForm) : react.createElement('div', { className: 'dcp-add__hint' }, t('addEmpty')),
-				addNewSlot('qoder'),
-			),
-			addCard('custom', t('addCustomPlatform'), react.createElement('div', { className: 'dcp-add__hint' }, t('addCustomIntro')), addCustomForm),
+			addListBusy === true && addList === undefined ? react.createElement('div', { className: 'dcp-add__hint' }, t('addLoading')) : addBodyByTab(),
 			addNote === undefined ? null : react.createElement('div', { className: 'dcp-add__msg' + (addNote.ok === true ? ' dcp-add__msg--ok' : ' dcp-add__msg--err') }, addNote.text),
 		);
 
@@ -2003,27 +2009,13 @@
 		react.createElement('span', { className: 'dcp-sec__title' }, t('routesTitle')),
 		react.createElement('span', { className: 'dcp-tag dcp-tag--ok' }, t('order') + ' · ' + (voucherFirst ? t('orderVoucher') : t('orderCredits'))),
 		hiddenRouteCount > 0 ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => setShowAllRoutes((v) => !v) }, showAllRoutes ? t('showLess') : t('showAll', { count: routes.length })) : null,
-		react.createElement('button', { type: 'button', className: addOpen === true ? 'dcp-btn dcp-btn--primary dcp-btn--sm' : 'dcp-btn dcp-btn--sm', onClick: addToggle, 'aria-expanded': addOpen === true ? 'true' : 'false' }, addOpen === true ? t('addRouteHide') : t('addRoute')),
 		),
 		addSec,
-		routesSecEmpty(routes.length, t), routeRows,
+		routesSecEmpty(routes.length, t),
+		routes.length > 0 ? react.createElement('div', { className: 'dcp-routes-list' }, routeRows) : null,
 		);
 
-		// —— 明细页：偏好与签到统一为高密度 2 列面板 + 限免胶囊条 + 模型库 + 套餐明细 ——
-		const prefsAndCheckinSec = react.createElement('div', { className: 'dcp-sec' },
-		react.createElement('div', { className: 'dcp-sec__head' },
-		react.createElement('span', { className: 'dcp-sec__title' }, t('libOptsTitle')),
-		react.createElement('button', {
-		type: 'button', className: 'dcp-btn dcp-btn--primary dcp-btn--sm', title: t('checkinHint'),
-		onClick: () => void onCheckin(), disabled: claim === 'busy', 'aria-busy': claim === 'busy' ? 'true' : 'false',
-		}, claim === 'busy' ? t('checkinBusy') : claim === 'done' ? t('checkinDone') : claim === 'failed' ? t('checkinFailed') : t('checkinAll')),
-		),
-		react.createElement('div', { className: 'dcp-lib__opts' },
-		auxPool, auxAutoCheckin, auxBurn, auxVoucher, auxCost, auxMerge, auxShowRoutes, auxBoost,
-		),
-		offersList,
-		);
-
+		// —— 模型库独立页签 ——
 		const libModels = (doc === undefined || !Array.isArray(doc.models)) ? [] : doc.models;
 		const libQ = String(libQuery || '').trim().toLowerCase();
 		const libFiltered = libModels.filter((m) => {
@@ -2036,6 +2028,7 @@
 		});
 		const latchesMap = (doc && doc.pool && doc.pool.latches && typeof doc.pool.latches === 'object') ? doc.pool.latches : {};
 		const librarySec = react.createElement('div', { className: 'dcp-sec dcp-lib' },
+		offersList,
 		react.createElement('div', { className: 'dcp-lib__head' },
 		react.createElement('span', { className: 'dcp-sec__title' }, t('modelLibrary')),
 		boostOn ? react.createElement('span', { className: 'dcp-lib__effort', title: t('libHint') }, t('effortAuto')) : null,
@@ -2102,10 +2095,24 @@
 		}))),
 		);
 
+		// —— 设置与套餐页签 ——
+		const prefsAndCheckinSec = react.createElement('div', { className: 'dcp-sec' },
+		react.createElement('div', { className: 'dcp-sec__head' },
+		react.createElement('span', { className: 'dcp-sec__title' }, t('libOptsTitle')),
+		react.createElement('button', {
+		type: 'button', className: 'dcp-btn dcp-btn--primary dcp-btn--sm', title: t('checkinHint'),
+		onClick: () => void onCheckin(), disabled: claim === 'busy', 'aria-busy': claim === 'busy' ? 'true' : 'false',
+		}, claim === 'busy' ? t('checkinBusy') : claim === 'done' ? t('checkinDone') : claim === 'failed' ? t('checkinFailed') : t('checkinAll')),
+		),
+		react.createElement('div', { className: 'dcp-lib__opts' },
+		auxPool, auxAutoCheckin, auxBurn, auxVoucher, auxCost, auxMerge, auxShowRoutes, auxBoost,
+		),
+		);
+
 		const accountsSec = accounts.length === 0 ? null : react.createElement('div', { className: 'dcp-sec' },
 		react.createElement('div', { className: 'dcp-sec__head' },
 		react.createElement('span', { className: 'dcp-sec__title' }, t('accountsTitle') + ' · ' + t('packages', { count: groupedAccounts.length })),
-		accounts.length > positiveCount ? react.createElement('button', { // ux-v31: 全零余额时 positiveCount===0，旧条件让按钮消失、账号区永久锁死
+		accounts.length > positiveCount ? react.createElement('button', {
 		type: 'button', className: hideZero ? 'dcp-btn dcp-btn--primary dcp-btn--sm' : 'dcp-btn dcp-btn--sm',
 		onClick: () => setHideZero((v) => !v),
 		}, hideZero ? t('showZero', { count: accounts.length }) : t('hideZero', { count: positiveCount })) : null,
@@ -2137,34 +2144,27 @@
 		);
 
 		const overview = react.createElement(react.Fragment, null, totalCard, breakerBar, expiryBar, routesSec);
-		const detail = react.createElement(react.Fragment, null, prefsAndCheckinSec, librarySec, accountsSec, note);
+		const detail = react.createElement(react.Fragment, null, prefsAndCheckinSec, accountsSec, note);
 		const body = inUsage
-		? react.createElement(UsageSection, { t, doc: usagePane.doc, failed: usagePane.failed, reload: usagePane.reload, currentCredits: total })
-		: (view === 'detail' ? detail : overview);
+		? react.createElement(UsageSection, { t, doc: usagePane.doc, failed: usagePane.failed, busy: usagePane.busy, reload: usagePane.reload, currentCredits: total })
+		: (view === 'models' ? librarySec : (view === 'detail' ? detail : overview));
 		return react.createElement('div', { className: 'dcp-pop-inner', style: { display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%' } },
 		head, tabs, codeartsBar, toastBar, inUsage ? null : live,
 		react.createElement('div', { className: 'dcp-body', id: 'dcp-tabpanel', role: 'tabpanel', 'aria-labelledby': 'dcp-tab-' + view }, body),
 		);
 		}
 		function routesSecEmpty(len, t) {
-		// ux-v32: 一条路由都没有时旧版永远显示「加载中」——doc 已到、len 就是 0，不是还在加载。
 		return len === 0 ? react.createElement('div', { className: 'dcp-empty' }, t('noRoutes')) : null;
 		}
 
-		/**
-		 * 切换模型时自动把思考强度拨到该模型支持的最高档（Q2）。
-		 * 只在「模型身份变化」时写入一次：用户手动改档后，lastKey 与当前 key 相同，不再回弹。
-		 * 写入用 directory.select({provider, model, reasoningEffort})，与 codex-effort-slider 走同一目录服务。
-		 */
 		function AutoEffortWatcher(props) {
 		  const scope = props && props.scope;
 		  const sessionId = props && props.sessionId;
-		  // 已自动写过档的「provider\0model」，用于在同模型内识别用户手动改档（不回弹）。
 		  const lastKeyRef = react.useRef(null);
-		  // 已尝试过的 key（store efforts 为空或 select 失败时不再反复重试，避免刷屏）。
 		  const attemptedRef = react.useRef(null);
 		  react.useEffect(() => {
 		    if (!scope || !scope.modelDirectories || typeof sessionId !== 'string') return undefined;
+		    if (shared.prefs === undefined) void loadPrefs();
 		    let directory = null;
 		    let unsubscribe = null;
 		    let disposed = false;
@@ -2176,7 +2176,6 @@
 		      const current = snap && snap.current;
 		      if (!current || typeof current.provider !== 'string' || typeof current.model !== 'string') return;
 		      const key = current.provider + '\0' + current.model;
-		      // 切到新模型：清掉「已尝试」标记，给新模型一次机会。
 		      if (attemptedRef.current !== null && attemptedRef.current !== key) attemptedRef.current = null;
 		      if (attemptedRef.current === key) return;
 		      const groups = Array.isArray(snap.groups) ? snap.groups : [];
@@ -2206,7 +2205,7 @@
 		        Promise.resolve(r).catch(() => {});
 		        lastKeyRef.current = key;
 		        attemptedRef.current = key;
-		      } catch { /* select 同步抛错：交给 store/下次快照处理 */ }
+		      } catch {}
 		    };
 		    const resolve = () => {
 		      try { directory = scope.modelDirectories.directoryFor(sessionId); } catch { directory = null; }
@@ -2253,8 +2252,8 @@
 		if (node === null || typeof node.getBoundingClientRect !== 'function') return;
 		const rect = node.getBoundingClientRect();
 		const vw = window.innerWidth, vh = window.innerHeight;
-		const w = Math.min(440, Math.max(300, vw - 32));
-		const h = Math.min(620, Math.max(320, vh * 0.72));
+		const w = Math.min(476, Math.max(320, vw - 32));
+		const h = Math.min(680, Math.max(360, vh * 0.78));
 		let left = rect.right + 10;
 		if (left + w + 12 > vw) left = rect.left - w - 10;
 		if (left < 8) left = Math.max(8, Math.min(vw - w - 8, rect.left));
@@ -2309,7 +2308,7 @@
 		else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 		};
 		const toggle = () => { place(); setOpen((v) => !v); };
-		const fallback = { left: 8, top: 8, width: Math.min(440, 380), height: 520 };
+		const fallback = { left: 8, top: 8, width: Math.min(476, 400), height: 560 };
 		const p = pos === undefined ? fallback : pos;
 
 		return react.createElement(react.Fragment, null,
@@ -2345,7 +2344,7 @@
 		let bound;
 		try { bound = ctx.locale.bind(namespace); } catch { bound = undefined; }
 		const t = safeT(bound);
-		try { ctx.effect(() => ctx.locale.register(namespace, { zh, en }), 'dsh-camel-pool: credits copy'); } catch { /* 文案注册失败不影响面板 */ }
+		try { ctx.effect(() => ctx.locale.register(namespace, { zh, en }), 'dsh-camel-pool: credits copy'); } catch {}
 		try {
 		ctx.slots.inject('sidebar.footer.action', () =>
 		ctx.slots.register({
@@ -2360,10 +2359,6 @@
 		} catch (error) {
 		console.error('[dsh-camel-pool] 积分池额度面板注册失败（其余贡献与宿主不受影响）：', error);
 		}
-		// Q2：切换模型时自动把思考强度拨到该模型支持的最高档。
-		// 仅注册一个不可见锚点，不渲染任何 UI；档位写入由 AutoEffortWatcher 完成。
-		// 必须声明 sessions / remote / remote.session：少声明会让 directoryFor(sessionId) 长期拿不到目录
-		// （与 codex-effort-slider 同一服务访问契约）。
 		try {
 		ctx.inject(['slots', 'sessions', 'modelDirectories', 'remote', 'remote.session'], (scope) => {
 		scope.slots.inject('conversation.input.right', () =>

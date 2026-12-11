@@ -56,6 +56,10 @@
 		};
 		const doneStyle = { color: "var(--dsw-alias-state-success-primary)" };
 		const warnStyle = { color: "var(--dsw-alias-state-warning-primary)" };
+		const EMPTY_DIRECTORY = {
+			subscribe: () => () => {},
+			getSnapshot: () => ({ current: undefined }),
+		};
 		//#endregion
 
 		//#region 工具
@@ -82,7 +86,7 @@
 		 * 打一次 Qoder 的额度接口。
 		 */
 		function QoderMetaLine(props) {
-			const directory = props.directory;
+			const directory = props.directory ?? EMPTY_DIRECTORY;
 			const t = props.t;
 
 			const subscribe = react.useCallback((listener) => directory.subscribe(listener), [directory]);
@@ -145,7 +149,7 @@
 					document.removeEventListener("visibilitychange", onVisibility);
 					loadRef.current = undefined;
 				};
-			}, [active]);
+			}, [active, statusPath]);
 
 			/** 换账号要重置「刚刚领过」的记忆。 */
 			const account = status === undefined ? undefined : status.account;
