@@ -103,7 +103,13 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "burnExpiringFirst", "latch �
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "poolKindOf", "codearts 错误体归一为池词汇");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "codearts 区分 IAM 失效");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v64"', "内核版本标记已升 ux-v64");
+// ux-v65：Qoder 会话票（`drt-`）自续。缺任一条，会话一过期就只剩「等桌面 App」
+// 那条路 —— 而 `desktopClaimedBy` 规定同号只归一个槽位，第二个槽位永远等不到。
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v65"', "内核版本标记已升 ux-v65");
+mustContain(path.join(ROOT, "lib/providers/qoder/index.js"), 'const PATH_DEVICE_REFRESH = "/api/v1/deviceToken/refresh";', "会话票续期端点在位");
+mustContain(path.join(ROOT, "lib/providers/qoder/index.js"), "async function refreshDeviceToken(doc, path)", "会话票续期实现（drt- → dt-）在位");
+mustContain(path.join(ROOT, "lib/providers/qoder/index.js"), "body: JSON.stringify({ refresh_token: refreshToken })", "续期 body 用 snake_case 的 refresh_token（驼峰会 400）");
+mustContain(path.join(ROOT, "lib/providers/qoder/index.js"), "written = persistRefresh(path, doc, outcome);", "续期结果立刻落盘（refreshToken 一次性轮换）");
 // ux-v42：latch 让位条件必须是两级排序（当日桶 + 更早到期），不能退回只看 expiring 的窄条件。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "function ranksBefore", "两级排序比较器在位（ranksBefore）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "!burnsToday && !balanceAnchors.has(head.routeKey) && !ranksBefore(head, ordered[at])", "latch 让位同时看当日桶、均衡锚点与更早到期");
