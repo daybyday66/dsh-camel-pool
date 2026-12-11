@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CodeartsAccountRefresher } from '../lib/providers/codearts/account-refresh.js'
+import { dailyExpiringOfRow } from '../lib/providers/codearts/index.js'
 import { atomicWriteText } from '../lib/providers/codearts/file-lock.mjs'
 import { classifyRefreshError, classifyUiError, credentialMaterial, hasNewSts } from '../lib/providers/codearts/refresh-policy.js'
 import * as engine from '../lib/providers/codearts/engine.js'
@@ -368,6 +369,54 @@ try {
     assert.equal(replayed.status, 'fresh')
     assert.equal(readDoc().accounts[id].refreshToken, 'rt-tx-new')
     assert.equal(fs.existsSync(recoveryPath), false)
+  })
+
+  await test('dailyExpiringOfRow 仅识别当天 100 签到积分与当天到期套餐', () => {
+    const dayEndMs = Date.UTC(2026, 11, 11, 16, 0, 0)
+    const future2027 = Date.UTC(2027, 0, 3, 15, 59, 59)
+    const future5d = dayEndMs + 5 * 86400_000
+    assert.equal(
+      dailyExpiringOfRow({
+        endTimeMs: future2027,
+        expiring: 100,
+        bonus: { size: 100, remain: 100, expiring: 100 },
+        checkin: { claimedToday: true, amount: 100 },
+      }, dayEndMs),
+      100,
+    )
+    assert.equal(
+      dailyExpiringOfRow({
+        endTimeMs: future2027,
+        expiring: 100,
+        bonus: { size: 100, remain: 37.5, expiring: 100 },
+        checkin: { claimedToday: true, amount: 100 },
+      }, dayEndMs),
+      37.5,
+    )
+    assert.equal(
+      dailyExpiringOfRow({
+        endTimeMs: future2027,
+        expiring: 100,
+        bonus: { size: 100, remain: 0, expiring: 100 },
+        checkin: { claimedToday: true, amount: 100 },
+      }, dayEndMs),
+      0,
+    )
+    assert.equal(
+      dailyExpiringOfRow({
+        endTimeMs: future5d,
+        expiring: 4774.54,
+        bonus: { size: 0, remain: 0, expiring: 0 },
+      }, dayEndMs),
+      0,
+    )
+    assert.equal(
+      dailyExpiringOfRow({
+        endTimeMs: dayEndMs,
+        expiring: 200,
+      }, dayEndMs),
+      200,
+    )
   })
 
   console.log('[codearts-refresh] ALL ' + passed + ' GROUPS PASSED (' + ROOT + ')')
