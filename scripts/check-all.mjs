@@ -105,7 +105,9 @@ mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "co
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
 // ux-v65：Qoder 会话票（`drt-`）自续。缺任一条，会话一过期就只剩「等桌面 App」
 // 那条路 —— 而 `desktopClaimedBy` 规定同号只归一个槽位，第二个槽位永远等不到。
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v66"', "内核版本标记已升 ux-v66");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v67"', "内核版本标记已升 ux-v67");
+// ux-v67：CodeArts 优先级仅限当天 100 签到积分
+mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "export function dailyExpiringOfRow", "CodeArts 仅识别当日签到 100 积分");
 // ux-v66：前端重构与 Bug 回归闸
 mustNotContain(path.join(ROOT, "src/client/contributions/panel.js"), "reload: () => load(true)", "panel.js useHubStatus 不再引用作用域外 load");
 mustContain(path.join(ROOT, "src/client/contributions/qoder.js"), "}, [active, statusPath]);", "qoder.js useEffect 依赖含 statusPath");

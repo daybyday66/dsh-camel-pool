@@ -3,6 +3,20 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v67：CodeArts 优先级仅限当天 100 签到积分（2026-12-12）
+
+### 根因
+
+1. 本机 `~/.dsh/pool-burn-first.json` 中包含 `"codearts"`，导致 CodeArts 即使在当日 100 积分耗尽后仍无条件置顶消耗，连带消耗 2027-01-03 才到期的基础包；
+2. 同时 `lib/providers/codearts/index.js` 在 `ux-v54` 起只认 `r.endTimeMs <= dayEndMs` 才产出 `dailyExpiring`，而 `r.endTimeMs` 是基础包周期末（2027-01-03），导致每日签到赠送的 100 积分（`r.bonus`）未计入 `expiring` / `expiringAt`。
+
+### 改动
+
+- `lib/providers/codearts/index.js`：新增并导出 `dailyExpiringOfRow(r, dayEndMs)`，在 `r.endTimeMs <= dayEndMs` 之外，显式识别当日签到奖励（`r.bonus.remain` / `r.bonus.expiring` + `r.checkin.claimedToday`，上限按 `checkin.amount` 或 100）；并显式输出 `expiring: dailyExpiringRounded`，当当日 100 积分耗尽时归零且不带 `expiringAt`，使 `extractCredits` 立即回落到 `endTime`（2027-01-03），不再被任务粘性（latch）留住。
+- 移除本机 `~/.dsh/pool-burn-first.json` 中的 `"codearts"`（仓库外配置）。
+- `scripts/check-codearts-refresh.mjs` 与 `scripts/check-pool-core.mjs` 新增当日 100 积分优先与耗尽回落断言；`scripts/check-all.mjs` 新增契约闸。
+- 包版本 1.0.27 → 1.0.28，状态接口内核标记 ux-v66 → ux-v67。
+
 ## 补丁 ux-v66：前端全面重构、统一视觉系统与多项 Bug 修复（2026-12-11）
 
 ### 改动

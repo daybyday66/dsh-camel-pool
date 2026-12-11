@@ -1086,6 +1086,74 @@ if (failed > 0) {
   }
 }
 
+// ux-v67：CodeArts 优先级仅限当天 100 签到积分；烧完后立即回落到 2027 正常排序（不被 latch 粘住）。
+{
+  const caNow = Date.now();
+  const shCa = new Date(caNow + 8 * 3600_000);
+  const caDayEnd = Date.UTC(shCa.getUTCFullYear(), shCa.getUTCMonth(), shCa.getUTCDate()) + 16 * 3600_000;
+  const future2027 = caDayEnd + 20 * 86400_000;
+  const sooner6d = caDayEnd + 6 * 86400_000;
+  let caDoc = {
+    remain: 108.06,
+    total: 600,
+    endTime: future2027,
+    expiring: 100,
+    expiringAt: new Date(caDayEnd).toISOString(),
+    accounts: [{ id: "ca1", remain: 108.06, expiring: 100, endTimeMs: future2027 }],
+  };
+  const relCa = registerPoolRoute({
+    key: "uxv67-codearts",
+    kind: "codearts",
+    providerId: "codearts",
+    displayName: "CodeArts",
+    priority: 3,
+    chatUrl: () => "http://127.0.0.1:1/v1/chat/completions",
+    token: () => "tok",
+    models: () => [{ id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash" }],
+    credits: async () => ({ status: "signed-in", credits: caDoc }),
+  });
+  const relWb = registerPoolRoute({
+    key: "uxv67-wb2",
+    kind: "workbuddy",
+    providerId: "workbuddy2",
+    displayName: "WorkBuddy2",
+    priority: 0,
+    chatUrl: () => "http://127.0.0.1:1/v1/chat/completions",
+    token: () => "tok",
+    models: () => [{ id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash" }],
+    credits: async () => ({
+      status: "signed-in",
+      credits: { remain: 2468, total: 2468, endTime: sooner6d, accounts: [{ id: "wb2", remain: 2468, endTimeMs: sooner6d }] },
+    }),
+  });
+  try {
+    await refreshPoolCredits({ force: true, only: ["uxv67-codearts", "uxv67-wb2"] });
+    setLatch("deepseek-v4.1-flash", "uxv67-wb2");
+    const orderWithDaily = orderedRoutesFor("deepseek-v4.1-flash", { balanceCredits: false }).map((r) => r.routeKey);
+    ok("ux-v67 有当日 100 签到积分时 CodeArts 优先于 6 天后到期的 WorkBuddy2",
+      orderWithDaily.indexOf("uxv67-codearts") < orderWithDaily.indexOf("uxv67-wb2"),
+      orderWithDaily);
+
+    caDoc = {
+      remain: 8.06,
+      total: 600,
+      endTime: future2027,
+      expiring: 0,
+      accounts: [{ id: "ca1", remain: 8.06, expiring: 100, endTimeMs: future2027 }],
+    };
+    await refreshPoolCredits({ force: true, only: ["uxv67-codearts"] });
+    setLatch("deepseek-v4.1-flash", "uxv67-codearts");
+    const orderAfterBurn = orderedRoutesFor("deepseek-v4.1-flash", { balanceCredits: false }).map((r) => r.routeKey);
+    ok("ux-v67 当日 100 积分烧完后即使有 latch 也立即回落到 WorkBuddy2 之后",
+      orderAfterBurn.indexOf("uxv67-wb2") < orderAfterBurn.indexOf("uxv67-codearts"),
+      orderAfterBurn);
+  } finally {
+    relCa();
+    relWb();
+    clearBreakers();
+  }
+}
+
 if (failed > 0) {
   console.error("\ncheck-pool-core: " + failed + " 项失败");
   process.exit(1);
