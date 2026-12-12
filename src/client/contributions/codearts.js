@@ -70,7 +70,7 @@
 
 		  const CSS = [
 		    '.dca-wrap{box-sizing:border-box;padding:12px 14px;border-radius:12px;border:1px solid var(--cp-border-1,rgba(127,127,127,.22));background:var(--cp-bg-1,#fff);color:var(--cp-text-1,#222);font-family:var(--cp-font);font-size:12.5px}',
-		    '.dca-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:10px}',
+		    '.dca-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;margin-bottom:10px}',
 		    '.dca-kpi{padding:7px 9px;border-radius:9px;border:1px solid var(--cp-border-2,rgba(127,127,127,.14));background:var(--cp-bg-2,rgba(127,127,127,.07))}',
 		    '.dca-kpi__label{font-size:10.5px;color:var(--cp-text-3,#888)}',
 		    '.dca-kpi__val{margin-top:2px;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--cp-text-1)}',
@@ -188,10 +188,14 @@
 		    const [note, setNote] = react.useState('');
 		    const aliveRef = react.useRef(true);
 		    const logoutTimerRef = react.useRef(null);
+		    const [confirmLogoutId, setConfirmLogoutId] = react.useState('');
+		    const confirmLogoutTimerRef = react.useRef(null);
 		    react.useEffect(function () {
+		      aliveRef.current = true;
 		      return function () {
 		        aliveRef.current = false;
 		        if (logoutTimerRef.current !== null) clearTimeout(logoutTimerRef.current);
+		        if (confirmLogoutTimerRef.current !== null) clearTimeout(confirmLogoutTimerRef.current);
 		      };
 		    }, []);
 		    const authAccounts = (d.auth && Array.isArray(d.auth.accounts)) ? d.auth.accounts : [];
@@ -267,23 +271,38 @@
 		        react.createElement('div', { className: 'dca-row', style: { margin: '4px 0 0' } },
 		          react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () { act('pause', { account: a.id, paused: !a.paused }); } }, a.paused ? t('resume') : t('pause')),
 		          react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () { act('pin', { account: a.id, pinned: !a.pinned }); } }, a.pinned ? t('unpin') : t('pin')),
-		          react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () { act('logout', { account: a.id }); } }, t('logout'))));
+		          confirmLogoutId === a.id
+		            ? react.createElement(react.Fragment, null,
+		                react.createElement('button', { type: 'button', className: 'dca-btn dca-btn--danger', disabled: busy !== '', onClick: function () {
+		                  if (confirmLogoutTimerRef.current !== null) clearTimeout(confirmLogoutTimerRef.current);
+		                  setConfirmLogoutId('');
+		                  act('logout', { account: a.id });
+		                } }, t('logout') + '?'),
+		                react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () {
+		                  if (confirmLogoutTimerRef.current !== null) clearTimeout(confirmLogoutTimerRef.current);
+		                  setConfirmLogoutId('');
+		                } }, t('cancel')))
+		            : react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () {
+		                setConfirmLogoutId(a.id);
+		                if (confirmLogoutTimerRef.current !== null) clearTimeout(confirmLogoutTimerRef.current);
+		                confirmLogoutTimerRef.current = setTimeout(function () { if (aliveRef.current) setConfirmLogoutId(''); }, 4000);
+		              } }, t('logout'))));
 		    });
 		    return react.createElement(react.Fragment, null,
 		      kpiBar,
 		      react.createElement('div', { className: 'dca-row', style: { marginTop: 0 } },
-		        react.createElement('button', { type: 'button', className: 'dca-btn dca-btn--primary', disabled: busy === 'start', onClick: function () { act('start', {}); } }, busy === 'start' ? t('loggingIn') : t('oauthLogin')),
-		        react.createElement('button', { type: 'button', className: 'dca-btn', onClick: function () { setShowPaste(function (v) { return !v; }); } }, t('pasteToggle'))),
+		        react.createElement('button', { type: 'button', className: 'dca-btn dca-btn--primary', disabled: busy !== '', onClick: function () { act('start', {}); } }, busy === 'start' ? t('loggingIn') : t('oauthLogin')),
+		        react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () { setShowPaste(function (v) { return !v; }); } }, t('pasteToggle'))),
 		      react.createElement('div', { className: 'dca-note' }, t('oauthHint')),
 		      showPaste ? react.createElement(react.Fragment, null,
 		        react.createElement('div', { className: 'dca-row' },
 		          react.createElement('input', { className: 'dca-input', type: 'password', autoComplete: 'off', placeholder: t('pasteLabel'), value: paste, onChange: function (e) { setPaste(e.target.value); } }),
-		          react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy === 'submit' || !paste.trim(), onClick: function () { act('submit', { token: paste }); } }, busy === 'submit' ? t('busy') : t('paste'))),
+		          react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '' || !paste.trim(), onClick: function () { act('submit', { token: paste }); } }, busy === 'submit' ? t('busy') : t('paste'))),
 		        react.createElement('div', { className: 'dca-note' }, t('pasteHint'))) : null,
 		      authAccounts.length ? accountRows : react.createElement('div', { className: 'dca-note' }, t('noAccounts')),
 		      react.createElement('div', { className: 'dca-row' },
-		        react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy === 'queue', onClick: probe }, busy === 'queue' ? t('busy') : t('probeQueue')),
-		        react.createElement('button', { type: 'button', className: 'dca-btn', disabled: st.busy, onClick: function () { void load(true); } }, st.busy ? t('busy') : t('refresh')),
+		        react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: probe }, busy === 'queue' ? t('busy') : t('probeQueue')),
+		        react.createElement('button', { type: 'button', className: 'dca-btn', disabled: st.busy || busy !== '', onClick: function () { void load(true); } }, st.busy ? t('busy') : t('refresh')),
 		        authAccounts.length ? (confirmLogoutAll
 		          ? react.createElement(react.Fragment, null,
 		              react.createElement('button', { type: 'button', className: 'dca-btn dca-btn--danger', disabled: busy !== '', onClick: function () {
@@ -291,7 +310,7 @@
 		                setConfirmLogoutAll(false);
 		                act('logout', {});
 		              } }, t('logoutAllConfirm')),
-		              react.createElement('button', { type: 'button', className: 'dca-btn', onClick: function () {
+		              react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () {
 		                if (logoutTimerRef.current !== null) clearTimeout(logoutTimerRef.current);
 		                setConfirmLogoutAll(false);
 		              } }, t('cancel')))
@@ -322,17 +341,22 @@
 		    try { ctx.effect(function () { return ctx.locale.register(NAMESPACE, { zh: zh, en: en }); }, 'dsh-camel-pool: codearts copy'); } catch (e) {}
 		    try {
 		      ctx.slots.inject('settings.plugin.item', function () {
-		        return ctx.slots.register({ name: 'settings.plugin.item', key: 'dsh-camel-pool-codearts', priority: 26, inject: function () { return {}; } }, GuardedSettingsCard);
+		        try {
+		          return ctx.slots.register({ name: 'settings.plugin.item', key: 'dsh-camel-pool-codearts', priority: 26, inject: function () { return {}; } }, GuardedSettingsCard);
+		        } catch (e) { return function () {}; }
 		      });
 		    } catch (e) {}
 		    try {
 		      ctx.slots.inject('settings.plugins.tab', function () {
-		        return ctx.slots.register({ name: 'settings.plugins.tab', id: 'dsh-camel-pool-codearts', order: 11, label: function () { return t('title'); }, locale: NAMESPACE }, GuardedSettingsCard);
+		        try {
+		          return ctx.slots.register({ name: 'settings.plugins.tab', id: 'dsh-camel-pool-codearts', order: 11, label: function () { return t('title'); }, locale: NAMESPACE }, GuardedSettingsCard);
+		        } catch (e) { return function () {}; }
 		      });
 		    } catch (e) {}
 		  }
 		  exports.apply = apply;
 		  exports.inject = inject;
 		  exports.name = name;
+		  exports.SettingsCard = GuardedSettingsCard;
 		  return module.exports;
 		})();

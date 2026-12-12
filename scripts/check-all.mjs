@@ -5,8 +5,9 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const ROOT = process.argv[2] || process.cwd();
+const ROOT = process.argv[2] || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LIB = path.join(ROOT, "lib");
 let failed = 0;
 
@@ -105,7 +106,9 @@ mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "co
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
 // ux-v65：Qoder 会话票（`drt-`）自续。缺任一条，会话一过期就只剩「等桌面 App」
 // 那条路 —— 而 `desktopClaimedBy` 规定同号只归一个槽位，第二个槽位永远等不到。
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v68"', "内核版本标记已升 ux-v68");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v69"', "内核版本标记已升 ux-v69");
+// ux-v69：DSH 0.3.0-rc.1 plugins.bundle.config 统一配置入口
+mustContain(path.join(ROOT, "lib/client.js"), 'key: "dsh-camel-pool"', "plugins.bundle.config 统一配置入口在位");
 // ux-v67：CodeArts 优先级仅限当天 100 签到积分
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "export function dailyExpiringOfRow", "CodeArts 仅识别当日签到 100 积分");
 // ux-v68：流式空闲超时、TextDecoder、退出刷盘、单路由刷新超时与真实消耗排序
@@ -157,7 +160,7 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "const CREDIT_BALANCE_GAP = 3
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "gap > CREDIT_BALANCE_GAP", "差值超阈值才换手");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "!balanceAnchors.has(head.routeKey)", "latch 不得越过均衡锚点");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "balance: creditBalanceReport()", "状态接口透出当前燃烧目标");
-mustContain(path.join(ROOT, "lib/shared/pool.js"), "balanceCurrent.set(balanceTierKeyOf(latchEntry.route, latchCredit), latch)", "latch 播种均衡记忆");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "if (!balanceCurrent.has(tierKey)) balanceCurrent.set(tierKey, latch);", "latch 播种均衡记忆");
 // ux-v48：未换手档也要出现在报告里，且粘性不得越过同档已被均衡换手的锚点（3+ 路由档）。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "tiers.set(tierKey, current)", "均衡返回 tier->首选映射");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "balancedElsewhere", "本档已换手时粘性不抬升");
@@ -221,7 +224,7 @@ mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v54 套餐期末
 
 // ux-v55：操作员登记的真实到期覆盖政策估算（trae/qoder 上游不返逐包到期）。
 mustContain(path.join(ROOT, "lib/shared/expiry-registry.js"), "export function registryExpiry(routeKey)", "登记读取函数在位");
-mustContain(path.join(ROOT, "lib/shared/expiry-registry.js"), "export function rollRegistryExpiry(routeKey, days = 1)", "签到滚动 +1 天函数在位");
+mustContain(path.join(ROOT, "lib/shared/expiry-registry.js"), "export function rollRegistryExpiry(routeKey, days = 1, options = {})", "签到滚动 +1 天函数在位");
 mustContain(path.join(ROOT, "lib/shared/expiry-registry.js"), "pool-expiry-real.json", "登记文件路径约定在位");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), 'import { registryExpiry } from "./expiry-registry.js";', "池内核接入登记表");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "const reg = registryExpiry(route?.key);", "extractCredits 按路由查登记");
@@ -232,7 +235,7 @@ mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v55 签到滚动
 // ux-v56：成功交付不再被误判成中断 —— 宿主读完 [DONE] 就关连接，
 // 旧判据让每次 served 200 都自造一次 15–30s 幽灵占槽，把 codearts（maxInflight=2）锁死。
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "let streamEnded = false;", "ux-v56 流完成标记在位");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'chunkText.includes("[DONE]")', "ux-v56 终止块识别在位");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'lineScanBuf.includes("[DONE]")', "ux-v56 终止块识别在位");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "inflightReleasePlan({", "ux-v56 归还算子已接入 finally");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function inflightReleasePlan(", "ux-v56 归还算子已导出");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v56 流已跑完（宿主读完就走）即使 abort 也立即归还", "ux-v56 成功交付断言在位");
@@ -261,7 +264,7 @@ mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v59 取号即记
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function parseRetryAfterMs(", "ux-v60 排期解析已导出");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function retryAfterFromText(", "ux-v60 正文捞排期已导出");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function noteRouteFailure(routeKey, kind, retryAfterMs = 0)", "ux-v60 熔断接受排期");
-mustContain(path.join(ROOT, "lib/shared/pool.js"), "ttlMs > 0 ? { kind: normalized, at: Date.now(), ttlMs }", "ux-v60 排期写进熔断记录");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "breakers.set(routeKey, ttlMs > 0 ? { kind: normalized, at: now, ttlMs } : { kind: normalized, at: now });", "ux-v60 排期写进熔断记录");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "const ttl = breakerTtlOf(hit);", "ux-v60 快照按排期算剩余");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "const retryAfterMs = Math.max(retryAfterHeader, retryAfterBody);", "ux-v60 池侧两源取大值");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "parseRetryAfterMs(upstream.headers.get(\"retry-after\"))", "ux-v60 池侧读响应头");
@@ -367,7 +370,7 @@ mustContain(path.join(ROOT, "lib/panel.js"), "await readBody(req)", "hub 端点�
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export function createCustomRoute", "注册表条目 → 池路由的转换器在位");
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export async function refreshCustomModels", "面板「更新模型」有实现");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "const releases = await registerCustomRoutes({", "start() 里真的调用了自定义路由装载");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "for (const release of releases) disposers.push(release);", "自定义路由随热重载回收（release 进 disposers）");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "for (const release of releases) addDisposer(release);", "自定义路由随热重载回收（release 进 addDisposer）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "const hasBypass = [...group.candidates.keys()].some", "白名单旁路：自定义/豆包模型不被静默过滤（ux-doubao 起变量改名 hasBypass）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "route.kind === \"custom\" || route.kind === \"doubao\"", "旁路集合同时收集 custom 与 doubao 路由的 key");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "customRouteKeys.add(route.key)", "旁路按 route.kind 收集 key");
@@ -378,7 +381,7 @@ mustContain(path.join(ROOT, "lib/shared/pool.js"), "synthetic: true", "旁路给
 mustContain(path.join(ROOT, "lib/providers/trae/keepalive.js"), 'code: "other-account"', "adopt 换号保护：本槽已有别的账号时拒绝自动覆盖");
 mustContain(path.join(ROOT, "lib/providers/trae/keepalive.js"), "let adoptBlocked;", "adoptBlocked 记录被挡下的换号（面板据此解释为什么没采用桌面号）");
 mustContain(path.join(ROOT, "lib/providers/trae/keepalive.js"), "localUserId: typeof doc?.userId === \"string\"", "status() 透出本槽账号，界面才能判同号");
-mustContain(path.join(ROOT, "lib/providers/trae/keepalive.js"), "desktopUserId: (() => {", "status() 透出桌面端当前账号");
+mustContain(path.join(ROOT, "lib/providers/trae/keepalive.js"), "desktopUserId: desktopUid ===", "status() 透出桌面端当前账号");
 mustContain(path.join(ROOT, "lib/providers/trae/index.js"), "identity: {", "trae 池路由上报账号归属（同号判定的唯一数据源）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "identity: credit?.identity,", "池状态文档把 identity 带到每条路由");
 mustContain(path.join(ROOT, "lib/panel.js"), "...typeof raw.userId === \"string\" && raw.userId !== \"\" ? { userId: raw.userId } : {},", "normalizeChannel 透出 userId（同号判定 + 登录守卫都要）");
@@ -396,9 +399,9 @@ mustContain(path.join(ROOT, "lib/providers/trae/keepalive.js"), "const conflicts
 mustContain(path.join(ROOT, "lib/providers/trae/keepalive.js"), "deviceCollision = {", "keyMaterial 撞车时拒签并留下证据");
 mustContain(path.join(ROOT, "lib/providers/trae/keepalive.js"), 'code: "device-collision"', "renew 遇撞车直接早退，不再拿桌面设备号签别人的链");
 mustContain(path.join(ROOT, "lib/providers/trae/keepalive.js"), "写回会让桌面端拿到不属于它设备的 refreshToken", "writeBackToDesktop 拒绝把独立设备的 refreshToken 投毒桌面端");
-mustContain(path.join(ROOT, "lib/providers/trae/keepalive.js"), "deviceCollision: (() => {", "status() 透出撞车结论，面板才能解释为什么要换号");
+mustContain(path.join(ROOT, "lib/providers/trae/keepalive.js"), "deviceCollision: conflictsWithDesktop(doc, id, desktop),", "status() 透出撞车结论，面板才能解释为什么要换号");
 mustContain(path.join(ROOT, "lib/providers/trae/index.js"), "slotIdentity(doc, { deviceId: desktop.deviceId })", "登录侧只按设备号判撞车，不再按账号复用桌面身份");
-mustContain(path.join(ROOT, "lib/providers/trae/index.js"), "deviceCollision: (() => {", "池路由 identity 带撞车结论");
+mustContain(path.join(ROOT, "lib/providers/trae/index.js"), "deviceCollision: ka.deviceCollision === true,", "池路由 identity 带撞车结论");
 mustContain(path.join(ROOT, "lib/client.js"), "r.identity.deviceCollision === true", "池浮层显示「撞设备号」告警");
 mustContain(path.join(ROOT, "lib/client.js"), "deviceCollisionHint:", "撞车提示给出可执行动作（中英各一份）");
 // ux-v40：CodeArts 反复掉线。三条真 bug 各有独立现场证据，逐条上闸，缺一条就退回「总是掉」。

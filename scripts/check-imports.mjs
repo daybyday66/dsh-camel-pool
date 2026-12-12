@@ -448,7 +448,7 @@ const invokedDirectly = process.argv[1] !== undefined
   && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (invokedDirectly) {
-  const root = process.argv.slice(2).find((a) => !a.startsWith("--")) || process.cwd();
+  const root = process.argv.slice(2).find((a) => !a.startsWith("--")) || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
   if (process.argv.includes("--selftest")) {
     // 跨模块闸的自测：把 ux-v16 那次真实事故（池内核用 str 却没定义）在内存里复原。

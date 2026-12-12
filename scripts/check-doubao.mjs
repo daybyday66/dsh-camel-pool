@@ -9,17 +9,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
+import { installHostDepsStub } from "./_hostdeps-stub.mjs";
 
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === "@deepseek-ai/dsh-home-paths") {
-      return { url: "data:text/javascript,export function getDshHomeDir(){return process.env.DSH_HOME||process.cwd();}export function resolveDshHome(){return process.env.DSH_HOME||process.cwd();}", shortCircuit: true };
-    }
-    return nextResolve(specifier, context);
-  },
-});
+installHostDepsStub();
 
 const { buildBrowserArgs } = await import("../lib/providers/doubao/bridge.js");
 const {

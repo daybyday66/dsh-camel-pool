@@ -157,6 +157,7 @@ try {
   ok("client registered sidebar.footer.action (dsh-camel-pool-credits)", slotIds.includes("dsh-camel-pool-credits"), slotIds);
   ok("client registered settings.plugins.tab (dsh-camel-pool)", registeredSlots.some((s) => s.meta?.name === "settings.plugins.tab" && s.meta?.id === "dsh-camel-pool"), slotIds);
   ok("client registered settings.plugins.tab (dsh-camel-pool-codearts)", registeredSlots.some((s) => s.meta?.name === "settings.plugins.tab" && s.meta?.id === "dsh-camel-pool-codearts"), slotIds);
+  ok("client registered plugins.bundle.config (dsh-camel-pool)", registeredSlots.some((s) => s.meta?.name === "plugins.bundle.config" && s.meta?.key === "dsh-camel-pool"), slotIds);
   ok("client registered conversation.input.right (dsh-camel-pool-auto-effort)", slotIds.includes("dsh-camel-pool-auto-effort"), slotIds);
   ok("client registered locales", registeredLocales.length >= 4, registeredLocales.map((l) => l.ns));
 
@@ -164,8 +165,12 @@ try {
   for (const s of registeredSlots) {
     if (typeof s.comp === "function") {
       try {
-        const tree = s.comp({ wide: true, t: (k) => k });
+        const tree = s.comp(s.meta?.name === "plugins.bundle.config" ? { view: "page", t: (k) => k } : { wide: true, t: (k) => k });
         ok(`slot render smoke (${s.meta?.id || s.meta?.key})`, tree !== undefined);
+        if (s.meta?.name === "plugins.bundle.config") {
+          const sumTree = s.comp({ view: "summary", t: (k) => k });
+          ok(`slot render smoke summary (${s.meta?.key})`, sumTree !== undefined);
+        }
       } catch (renderErr) {
         ok(`slot render smoke (${s.meta?.id || s.meta?.key})`, false, String(renderErr));
       }
