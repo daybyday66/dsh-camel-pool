@@ -788,7 +788,7 @@
 		].join('');
 		function ensureStyle() {
 		try { ensurePolishStyle(); } catch (error) {}
-		if (typeof document === 'undefined' || document.head === undefined) return;
+		if (typeof document === 'undefined' || !document.head) return;
 		const existing = document.getElementById(STYLE_ID);
 		if (existing !== null) {
 		if (existing.textContent !== PCSS) existing.textContent = PCSS;
@@ -815,17 +815,7 @@
 		// ---- 共享状态：侧栏与弹窗共用一份请求，避免双 fetch 与数字互相打架 ----
 		let shared = { doc: undefined, at: 0, busy: false, error: '', prefs: undefined, prefsBusy: false, prefError: '' };
 		const listeners = new Set();
-		const panelTimers = new Set();
 		const storeTimers = new Set();
-		function later(fn, ms) {
-			const id = setTimeout(() => { panelTimers.delete(id); fn(); }, ms);
-			panelTimers.add(id);
-			return id;
-		}
-		function clearLater() {
-			for (const id of Array.from(panelTimers)) clearTimeout(id);
-			panelTimers.clear();
-		}
 		function storeLater(fn, ms) {
 			const id = setTimeout(() => { storeTimers.delete(id); fn(); }, ms);
 			storeTimers.add(id);
@@ -1006,15 +996,24 @@
 		return false;
 		}
 
+		const subscribeShared = (fn) => {
+			listeners.add(fn);
+			return () => { listeners.delete(fn); };
+		};
+		const snapshotShared = () => shared;
 		function usePool(live) {
-		const [, bump] = react.useState(0);
+		const snap = typeof react.useSyncExternalStore === 'function'
+			? react.useSyncExternalStore(subscribeShared, snapshotShared, snapshotShared)
+			: (() => {
+				const [, bump] = react.useState(0);
+				react.useEffect(() => subscribeShared(() => bump((v) => v + 1)), []);
+				return shared;
+			})();
+		const lastVisAtRef = react.useRef(0);
 		react.useEffect(() => {
-		const fn = () => bump((v) => v + 1);
-		listeners.add(fn);
 		if (shared.doc === undefined && !shared.busy) void loadPool(false);
 		if (shared.prefs === undefined) void loadPrefs();
 		ensureStyle();
-		return () => { listeners.delete(fn); };
 		}, []);
 		react.useEffect(() => {
 		if (live !== true) return undefined;
@@ -1022,11 +1021,17 @@
 		void loadPool(true);
 		}
 		const timer = setInterval(() => { if (document.visibilityState !== 'hidden') void loadPool(false); }, POLL_MS);
-		const onVis = () => { if (document.visibilityState === 'visible') void loadPool(false); };
+		const onVis = () => {
+			if (document.visibilityState !== 'visible') return;
+			const now = Date.now();
+			if (now - lastVisAtRef.current < 15000) return;
+			lastVisAtRef.current = now;
+			void loadPool(false);
+		};
 		document.addEventListener('visibilitychange', onVis);
 		return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVis); };
 		}, [live]);
-		return Object.assign({}, shared, { reload: () => loadPool(true) });
+		return Object.assign({}, snap, { reload: () => loadPool(true) });
 		}
 
 		function tokenTotal(obj) {
@@ -1110,6 +1115,9 @@
 		const curCredits = Number(props.currentCredits);
 		const creditsInflated = Number.isFinite(curCredits) && curCredits > 0 && allCredits > curCredits * 3 && (allCredits - curCredits) > 1000;
 		return react.createElement('div', { className: 'dcp-usage' },
+		props.failed ? react.createElement('div', { className: 'dcp-toast dcp-toast--err', role: 'status', style: { marginBottom: '8px' } },
+			react.createElement('span', { className: 'dcp-toast__text' }, t('usageFailed')),
+			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', disabled: props.busy, onClick: props.reload }, props.busy ? t('refreshing') : t('retry'))) : null,
 		react.createElement('div', { className: 'dcp-usage__tabs' },
 		...keys.map((k) => react.createElement('button', {
 		key: k, type: 'button', className: k === win ? 'dcp-usage__tab dcp-usage__tab--on' : 'dcp-usage__tab',
@@ -1292,6 +1300,32 @@
 			return undefined;
 		}
 
+		function BreakerCountdown(props) {
+			const leftMs = Number(props.leftMs) || 0;
+			const fetchedAt = Number(props.fetchedAt) || Date.now();
+			const onZero = props.onZero;
+			const calc = () => Math.max(0, Math.ceil((leftMs - Math.max(0, Date.now() - fetchedAt)) / 1000));
+			const [sec, setSec] = react.useState(calc);
+			const zeroFiredRef = react.useRef(false);
+			react.useEffect(() => {
+				zeroFiredRef.current = false;
+				const next = calc();
+				setSec(next);
+				if (next <= 0) return undefined;
+				const id = setInterval(() => {
+					if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+					const rem = calc();
+					setSec(rem);
+					if (rem <= 0 && !zeroFiredRef.current) {
+						zeroFiredRef.current = true;
+						if (typeof onZero === 'function') onZero();
+					}
+				}, 1000);
+				return () => clearInterval(id);
+			}, [leftMs, fetchedAt]);
+			return react.createElement('span', { className: 'dcp-warn' }, String(props.kind || '') + ' ' + sec + 's');
+		}
+
 		function PoolCreditsPanel(props) {
 		const t = safeT(props && props.t);
 		const st = usePool(true);
@@ -1313,7 +1347,22 @@
 		const [libOpenId, setLibOpenId] = react.useState('');
 		const [brkBusy, setBrkBusy] = react.useState('');
 		const [caBusy, setCaBusy] = react.useState(false);
-		const [, setClockTick] = react.useState(0);
+		const panelTimersRef = react.useRef(new Set());
+		const later = (fn, ms) => {
+			const id = setTimeout(() => { panelTimersRef.current.delete(id); fn(); }, ms);
+			panelTimersRef.current.add(id);
+			return id;
+		};
+		const clearLater = () => {
+			for (const id of Array.from(panelTimersRef.current)) clearTimeout(id);
+			panelTimersRef.current.clear();
+		};
+		react.useEffect(() => () => clearLater(), []);
+		const breakerZeroTimerRef = react.useRef(null);
+		const onBreakerZero = react.useCallback(() => {
+			if (breakerZeroTimerRef.current !== null) return;
+			breakerZeroTimerRef.current = later(() => { breakerZeroTimerRef.current = null; void loadPool(false); }, 800);
+		}, []);
 		const toastTimerRef = react.useRef(null);
 		const claimTimerRef = react.useRef(null);
 		const copiedTimerRef = react.useRef(null);
@@ -1328,14 +1377,6 @@
 
 		const doc = st.doc;
 		const broken = doc === undefined ? [] : (Array.isArray(doc.pool && doc.pool.broken) ? doc.pool.broken : []);
-		const hasBroken = broken.length > 0;
-		react.useEffect(() => {
-			const ms = hasBroken ? 1000 : 30000;
-			const id = setInterval(() => {
-				if (typeof document === 'undefined' || document.visibilityState !== 'hidden') setClockTick((v) => v + 1);
-			}, ms);
-			return () => clearInterval(id);
-		}, [hasBroken]);
 
 		const [addOpen, setAddOpen] = react.useState(false);
 		const [addTab, setAddTab] = react.useState('workbuddy');
@@ -1347,7 +1388,10 @@
 		const [addPat, setAddPat] = react.useState({});
 		const [addCustom, setAddCustom] = react.useState({ id: '', baseUrl: '', apiPath: '/chat/completions', models: '', key: '' });
 		const addAlive = react.useRef(true);
-		react.useEffect(() => () => { addAlive.current = false; loginRunIdRef.current += 1; }, []);
+		react.useEffect(() => {
+			addAlive.current = true;
+			return () => { addAlive.current = false; loginRunIdRef.current += 1; };
+		}, []);
 		const addSay = (ok, text) => { if (addAlive.current === true) setAddNote({ ok: ok === true, text: String(text) }); };
 		const addReload = () => {
 			setAddListBusy(true);
@@ -1360,7 +1404,7 @@
 			const next = addOpen !== true;
 			setAddOpen(next);
 			setAddNote(undefined);
-			if (!next) loginRunIdRef.current += 1;
+			if (!next) { loginRunIdRef.current += 1; setAddBusy(''); }
 			if (next === true) void addReload();
 		};
 		const addLogin = (channel, options) => {
@@ -1411,7 +1455,7 @@
 					if (!addAlive.current) return;
 					setAddBusy('');
 					addSay(true, t('addPatSaved'));
-					setAddPat(Object.assign({}, addPat, { [channel.id]: '' }));
+					setAddPat((prev) => Object.assign({}, prev, { [channel.id]: '' }));
 					void st.reload();
 					void addReload();
 				})
@@ -1732,8 +1776,8 @@
 
 		const head = react.createElement('div', { className: 'dcp-head' },
 		react.createElement('span', { className: 'dcp-head__badge', 'aria-hidden': 'true' }, POOL_ICON),
-		react.createElement('span', { className: 'dcp-head__title', id: 'dcp-title' },
-		t('panelTitle'),
+		react.createElement('span', { className: 'dcp-head__title' },
+		react.createElement('span', { id: 'dcp-title' }, t('panelTitle')),
 		(!st.busy && st.at > 0) ? react.createElement('span', { className: 'dcp-head__state', title: t('fetchedAt', { time: clock(st.at) }) }, ago(st.at, t)) : null,
 		),
 		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', 'data-dcp-autofocus': '1', onClick: () => { if (inUsage) usagePane.reload(); void st.reload(); }, disabled: st.busy, 'aria-busy': st.busy ? 'true' : 'false' }, st.busy ? t('refreshing') : t('refresh')),
@@ -1818,8 +1862,12 @@
 					return react.createElement('div', {
 						key: String(r.key || idx),
 						className: 'dcp-dist__seg',
-						style: { width: (rem / distSum * 100) + '%', background: distColors[idx % distColors.length] },
+						role: 'button',
+						tabIndex: 0,
+						style: { width: (rem / distSum * 100) + '%', background: distColors[idx % distColors.length], cursor: 'pointer' },
 						title: String((r && (r.displayName || r.key)) || '?') + ': ' + fmt(rem) + ' (' + share + '%)',
+						onClick: () => setOpenRouteKey((prev) => (prev === String(r.key || '') ? '' : String(r.key || ''))),
+						onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenRouteKey((prev) => (prev === String(r.key || '') ? '' : String(r.key || ''))); } },
 					});
 				}))
 			: null;
@@ -1843,7 +1891,12 @@
 		),
 		),
 		distBar,
-		(isOff || emptyCredits) ? react.createElement('div', { className: 'dcp-total__sub' }, isOff ? t('disabledHint') : t('probing')) : null,
+		(isOff || emptyCredits) ? react.createElement('div', { className: 'dcp-total__sub' },
+			isOff ? t('disabledHint') : t('probing'),
+			(!isOff && routes.length === 0 && !addOpen) ? react.createElement('button', {
+				type: 'button', className: 'dcp-btn dcp-btn--xs dcp-btn--primary', style: { marginLeft: '8px' },
+				onClick: () => { setAddOpen(true); void addReload(); },
+			}, '＋ ' + t('addRoute')) : null) : null,
 		voucherSummary,
 		react.createElement('div', { className: 'dcp-hero-actions' },
 		react.createElement('button', {
@@ -1881,11 +1934,10 @@
 		),
 		react.createElement('div', { className: 'dcp-brkbar__list' }, broken.map((b) => {
 		const k = String((b && b.key) || '');
-		const sec = liveLeftSec(b);
 		const nm = routeNameByKey.get(k) || k;
 		return react.createElement('span', { className: 'dcp-brkbar__chip', key: k, title: k + ' · ' + String((b && b.kind) || '') },
 		react.createElement('span', null, nm),
-		react.createElement('span', { className: 'dcp-warn' }, String((b && b.kind) || '') + ' ' + sec + 's'),
+		react.createElement(BreakerCountdown, { leftMs: b && b.leftMs, fetchedAt: st.at, kind: b && b.kind, onZero: onBreakerZero }),
 		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', disabled: brkBusy !== '', onClick: () => void onResetBreaker(k) }, t('breakerClearOne')),
 		);
 		})),
@@ -2241,7 +2293,7 @@
 		? react.createElement(UsageSection, { t, doc: usagePane.doc, failed: usagePane.failed, busy: usagePane.busy, reload: usagePane.reload, currentCredits: total })
 		: (view === 'models' ? librarySec : (view === 'detail' ? detail : overview));
 		const onPanelKeyDown = (e) => {
-			if (!e || e.ctrlKey || e.metaKey || e.altKey) return;
+			if (!e || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
 			if (e.key !== 'r' && e.key !== 'R') return;
 			const tag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
 			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -2264,6 +2316,8 @@
 		  const lastKeyRef = react.useRef(null);
 		  const attemptedRef = react.useRef(null);
 		  react.useEffect(() => {
+		    lastKeyRef.current = null;
+		    attemptedRef.current = null;
 		    if (!scope || !scope.modelDirectories || typeof sessionId !== 'string') return undefined;
 		    if (shared.prefs === undefined) void loadPrefs();
 		    let directory = null;
@@ -2337,6 +2391,7 @@
 		const [pos, setPos] = react.useState(undefined);
 		const btn = react.useRef(null);
 		const panel = react.useRef(null);
+		const closeReasonRef = react.useRef('');
 		const doc = st.doc;
 		const total = doc === undefined ? undefined : Number(doc.credits && doc.credits.total);
 		const sideRoutes = doc === undefined ? [] : (Array.isArray(doc.pool && doc.pool.routes) ? doc.pool.routes : []);
@@ -2377,24 +2432,29 @@
 		const onDown = (e) => {
 		if (btn.current !== null && typeof btn.current.contains === 'function' && btn.current.contains(e.target)) return;
 		if (panel.current !== null && panel.current !== undefined && typeof panel.current.contains === 'function' && panel.current.contains(e.target)) return;
+		closeReasonRef.current = 'outside';
 		setOpen(false);
 		};
-		const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+		const onKey = (e) => {
+			if (!e || e.isComposing || e.keyCode === 229) return;
+			if (e.key === 'Escape') { closeReasonRef.current = 'escape'; setOpen(false); }
+		};
 		const onScroll = (e) => {
 		if (panel.current !== null && panel.current !== undefined && e && e.target instanceof Node && panel.current.contains(e.target)) return;
 		place();
 		};
-		document.addEventListener('mousedown', onDown);
+		document.addEventListener('pointerdown', onDown);
 		document.addEventListener('keydown', onKey);
 		window.addEventListener('resize', place);
 		window.addEventListener('scroll', onScroll, true);
 		return () => {
 		clearTimeout(focusId);
-		document.removeEventListener('mousedown', onDown);
+		document.removeEventListener('pointerdown', onDown);
 		document.removeEventListener('keydown', onKey);
 		window.removeEventListener('resize', place);
 		window.removeEventListener('scroll', onScroll, true);
-		if (btn.current !== null && typeof btn.current.focus === 'function') btn.current.focus();
+		if (closeReasonRef.current !== 'outside' && btn.current !== null && typeof btn.current.focus === 'function') btn.current.focus();
+		closeReasonRef.current = '';
 		};
 		}, [open, place]);
 
@@ -2408,7 +2468,7 @@
 		if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
 		else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 		};
-		const toggle = () => { place(); setOpen((v) => !v); };
+		const toggle = () => { closeReasonRef.current = 'button'; place(); setOpen((v) => !v); };
 		const fallback = { left: 8, top: 8, width: Math.min(476, 400), height: 560 };
 		const p = pos === undefined ? fallback : pos;
 
@@ -2424,16 +2484,15 @@
 		wide ? react.createElement('span', { className: hasError || isOff ? 'dcp-side__value dcp-side__value--off' : (doc === undefined ? 'dcp-side__value dcp-side__value--warn' : 'dcp-side__value') }, badge) : null,
 		react.createElement('span', { className: 'dcp-side__dot dcp-side__dot--' + (tone === 'warn' ? 'warn' : (tone === 'off' ? 'off' : 'ok')) }),
 		),
-		open ? reactDom.createPortal(react.createElement(react.Fragment, null,
-		react.createElement('div', { style: { position: 'fixed', inset: 0, zIndex: 9998, background: 'transparent' }, onClick: () => setOpen(false), 'aria-hidden': 'true' }),
+		open ? reactDom.createPortal(
 		react.createElement('div', {
-		ref: panel, id: POOL_PANEL_ID, className: 'dcp-pop dshc-glass', role: 'dialog', 'aria-modal': 'true',
+		ref: panel, id: POOL_PANEL_ID, className: 'dcp-pop dshc-glass', role: 'dialog', 'aria-modal': 'false',
 		'aria-labelledby': 'dcp-title', 'aria-label': t('dialogLabel'), tabIndex: -1, onKeyDown: onPanelKey,
 		style: { left: p.left + 'px', top: p.top + 'px', width: p.width + 'px', maxHeight: p.height + 'px' },
 		},
-		react.createElement(PoolCreditsPanel, { t, onClose: () => setOpen(false) }),
+		react.createElement(PoolCreditsPanel, { t, onClose: () => { closeReasonRef.current = 'button'; setOpen(false); } }),
 		),
-		), document.body) : null,
+		document.body) : null,
 		);
 		}
 
@@ -2447,30 +2506,34 @@
 		const t = safeT(bound);
 		try { ctx.effect(() => ctx.locale.register(namespace, { zh, en }), 'dsh-camel-pool: credits copy'); } catch {}
 		try {
-		ctx.slots.inject('sidebar.footer.action', () =>
-		ctx.slots.register({
+		ctx.slots.inject('sidebar.footer.action', () => {
+		try {
+		return ctx.slots.register({
 		name: 'sidebar.footer.action', id: 'dsh-camel-pool-credits', order: 21,
 		label: () => t('nav'), locale: namespace,
 		}, function PoolCreditsSlot(props) {
 		const slotT = typeof (props && props.t) === 'function' ? safeT(props.t) : t;
 		return react.createElement(PoolBoundary, { label: slotT('nav'), retryLabel: slotT('retry') },
 		react.createElement(PoolSidebarEntry, { wide: props === undefined ? undefined : props.wide, t: slotT }));
-		}),
-		);
+		});
+		} catch (e) { return function () {}; }
+		});
 		} catch (error) {
 		console.error('[dsh-camel-pool] 积分池额度面板注册失败（其余贡献与宿主不受影响）：', error);
 		}
 		try {
 		ctx.inject(['slots', 'sessions', 'modelDirectories', 'remote', 'remote.session'], (scope) => {
-		scope.slots.inject('conversation.input.right', () =>
-		scope.slots.register({
+		scope.slots.inject('conversation.input.right', () => {
+		try {
+		return scope.slots.register({
 		name: 'conversation.input.right', id: AUTO_EFFORT_SLOT_ID, order: 9999,
 		inject: (sessionId) => ({ sessionId }),
 		}, function AutoEffortSlot(props) {
 		return react.createElement(PoolBoundary, { label: 'AutoEffortWatcher', silent: true },
 		react.createElement(AutoEffortWatcher, { scope, sessionId: props && props.sessionId }));
-		}),
-		);
+		});
+		} catch (e) { return function () {}; }
+		});
 		});
 		} catch (error) {
 		console.error('[dsh-camel-pool] 自动最高档锚点注册失败（不影响其余功能）：', error);

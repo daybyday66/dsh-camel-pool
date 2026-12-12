@@ -16,8 +16,10 @@ import { createServer } from "node:http";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { installHostDepsStub } from "./_hostdeps-stub.mjs";
 
-import { createSessionStore } from "../lib/providers/qoder/index.js";
+installHostDepsStub();
+const { createSessionStore } = await import("../lib/providers/qoder/index.js");
 
 let passed = 0;
 function ok(label) {

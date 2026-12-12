@@ -868,6 +868,7 @@
 				if (!open || signedIn === false) return;
 				const controller = new AbortController();
 				const timer = window.setInterval(() => {
+					if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
 					refresh(controller.signal);
 				}, POLL_INTERVAL_MS);
 				return () => {
@@ -903,28 +904,26 @@
 				setBusy(true);
 				const controller = trackController();
 				try {
-					const response = await fetch(variant.probePath, {
-						method: "POST",
-						headers: {
-							"Content-Type": "application/json",
-							"X-WorkBuddy-Probe-Key": key
-						},
-						credentials: "same-origin",
-						signal: controller.signal,
-						body: JSON.stringify({ action: "refresh" })
-					});
-					if (!response.ok) throw new Error(`HTTP ${response.status}`);
-				} catch (error) {
-					if (mounted.current && controller.signal.aborted !== true) setReadFailure(error instanceof Error ? error.message : t("requestFailed"));
-					manualControllers.current.delete(controller);
-					return;
-				} finally {
-					if (mounted.current) setBusy(false);
-				}
-				try {
+					try {
+						const response = await fetch(variant.probePath, {
+							method: "POST",
+							headers: {
+								"Content-Type": "application/json",
+								"X-WorkBuddy-Probe-Key": key
+							},
+							credentials: "same-origin",
+							signal: controller.signal,
+							body: JSON.stringify({ action: "refresh" })
+						});
+						if (!response.ok) throw new Error(`HTTP ${response.status}`);
+					} catch (error) {
+						if (mounted.current && controller.signal.aborted !== true) setReadFailure(error instanceof Error ? error.message : t("requestFailed"));
+						return;
+					}
 					await refresh(controller.signal);
 				} finally {
 					manualControllers.current.delete(controller);
+					if (mounted.current) setBusy(false);
 				}
 			}, [
 				refresh,
@@ -1265,9 +1264,14 @@
 			const now = /* @__PURE__ */ new Date();
 			return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
 		}
+		const EMPTY_WORKBUDDY_DIRECTORY = {
+			subscribe: () => () => {},
+			getSnapshot: () => ({ current: void 0 })
+		};
 		function WorkBuddyMetaLine({ directory, t }) {
-			const subscribe = (0, react.useCallback)((listener) => directory.subscribe(listener), [directory]);
-			const snapshot = (0, react.useCallback)(() => directory.getSnapshot(), [directory]);
+			const safeDir = directory && typeof directory.subscribe === "function" && typeof directory.getSnapshot === "function" ? directory : EMPTY_WORKBUDDY_DIRECTORY;
+			const subscribe = (0, react.useCallback)((listener) => safeDir.subscribe(listener), [safeDir]);
+			const snapshot = (0, react.useCallback)(() => safeDir.getSnapshot(), [safeDir]);
 			const selection = (0, react.useSyncExternalStore)(subscribe, snapshot, snapshot).current;
 			const variant = selection == null ? void 0 : CARD_VARIANTS.find((card) => card.id === selection.provider);
 			const statusPath = variant === void 0 ? void 0 : variant.statusPath;
@@ -1275,6 +1279,15 @@
 			const [claim, setClaim] = (0, react.useState)("idle");
 			const [claimNote, setClaimNote] = (0, react.useState)();
 			const loadRef = (0, react.useRef)();
+			const aliveRef = (0, react.useRef)(true);
+			const checkinCtrlRef = (0, react.useRef)(null);
+			(0, react.useEffect)(() => {
+				aliveRef.current = true;
+				return () => {
+					aliveRef.current = false;
+					if (checkinCtrlRef.current !== null) checkinCtrlRef.current.abort();
+				};
+			}, []);
 			(0, react.useEffect)(() => {
 				if (statusPath === void 0) return;
 				let alive = true;
@@ -1336,15 +1349,21 @@
 			const credits = status?.credits === void 0 ? "—" : status.credits.unlimited === true ? t("unlimitedQuota") : formatNumber(status.credits.total);
 			const onCheckin = async () => {
 				if (checkinPath === void 0 || claim === "busy") return;
+				if (checkinCtrlRef.current !== null) checkinCtrlRef.current.abort();
+				const ctrl = new AbortController();
+				checkinCtrlRef.current = ctrl;
+				const to = setTimeout(() => ctrl.abort(), 25000);
 				setClaim("busy");
 				setClaimNote(void 0);
 				try {
 					const response = await fetch(checkinPath, {
 						method: "POST",
 						credentials: "same-origin",
-						headers: { accept: "application/json" }
+						headers: { accept: "application/json" },
+						signal: ctrl.signal
 					});
 					const body = await response.json().catch(() => void 0);
+					if (!aliveRef.current) return;
 					const state = body?.state;
 					if (state === "claimed" || state === "already-claimed") {
 						setClaim("done");
@@ -1357,8 +1376,12 @@
 						setClaimNote(typeof body?.message === "string" && body.message !== "" ? body.message : `HTTP ${response.status}`);
 					}
 				} catch (error) {
+					if (!aliveRef.current) return;
 					setClaim("failed");
 					setClaimNote(error instanceof Error ? error.message : String(error));
+				} finally {
+					clearTimeout(to);
+					if (checkinCtrlRef.current === ctrl) checkinCtrlRef.current = null;
 				}
 			};
 			const checkinTitle = claim === "failed" && claimNote !== void 0
@@ -1732,13 +1755,7 @@
 					}, WorkBuddyPluginCard)) ?? NOOP_DISPOSER);
 				});
 			}
-			guardClientContribution("plugins.bundle.config page", () => {
-				ctx.slots.inject("plugins.bundle.config", () => guardClientContribution("plugins.bundle.config page", () => ctx.slots.register({
-					name: "plugins.bundle.config",
-					key: "dsh-workbuddy-connect",
-					locale: namespace
-				}, WorkBuddyConfigPage)) ?? NOOP_DISPOSER);
-			});
+			/* 统一由 entry.js 在 plugins.bundle.config (key: "dsh-camel-pool") 中聚合渲染 WorkBuddyConfigPage */
 			/* [本地补丁 2026-09-23] 把「渠道 · 倍率 · 积分余量 · 签到」挂到 composer 下方的 dock 槽。 */
 			/* [dsh-connect 2026-09-24] 三合一后「渠道 · 倍率 · 积分余量 · 签到」这些信息
 			 * 已并进统一面板的按钮里，由 lib/index.js 传 options.skipDock 拦掉，
@@ -1764,6 +1781,7 @@
 		exports.apply = apply;
 		exports.inject = inject;
 		exports.name = name;
+		exports.ConfigPage = WorkBuddyConfigPage;
 		
 			return module.exports;
 		})();

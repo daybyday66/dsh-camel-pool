@@ -159,6 +159,16 @@
 					loadRef.current = undefined;
 				};
 			}, [active]);
+
+			const aliveRef = react.useRef(true);
+			const checkinCtrlRef = react.useRef(null);
+			react.useEffect(() => {
+				aliveRef.current = true;
+				return () => {
+					aliveRef.current = false;
+					if (checkinCtrlRef.current !== null) checkinCtrlRef.current.abort();
+				};
+			}, []);
 			/** 换账号或跨天要重置签到记忆。 */
 			const account = status === undefined ? undefined : status.account;
 			const dayKey = account === undefined || account === "" ? undefined : `${account}:${localDayKey()}`;
@@ -195,6 +205,10 @@
 
 			const onCheckin = async () => {
 				if (claim === "busy") return;
+				if (checkinCtrlRef.current !== null) checkinCtrlRef.current.abort();
+				const ctrl = new AbortController();
+				checkinCtrlRef.current = ctrl;
+				const to = setTimeout(() => ctrl.abort(), 25000);
 				setClaim("busy");
 				setNote(undefined);
 				try {
@@ -202,8 +216,10 @@
 						method: "POST",
 						credentials: "same-origin",
 						headers: { accept: "application/json" },
+						signal: ctrl.signal,
 					});
 					const body = await response.json().catch(() => undefined);
+					if (!aliveRef.current) return;
 					const state = body === undefined ? undefined : body.state;
 					if (state === "claimed" || state === "already-claimed") {
 						setClaim("done");
@@ -217,8 +233,12 @@
 						setNote(state === "disabled" ? t("checkinDisabled") : message);
 					}
 				} catch (error) {
+					if (!aliveRef.current) return;
 					setClaim("failed");
 					setNote(error instanceof Error ? error.message : String(error));
+				} finally {
+					clearTimeout(to);
+					if (checkinCtrlRef.current === ctrl) checkinCtrlRef.current = null;
 				}
 			};
 

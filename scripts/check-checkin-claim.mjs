@@ -14,7 +14,7 @@
 import { register } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -256,8 +256,12 @@ const baseCredential = (port, deviceId) => ({
   } finally { server.close(); }
 }
 
-if (process.exitCode) {
-  console.error('CHECKIN_CLAIM_ASSERTIONS_FAILED');
-  process.exit(1);
+try {
+  if (process.exitCode) {
+    console.error('CHECKIN_CLAIM_ASSERTIONS_FAILED');
+    process.exit(1);
+  }
+  console.log('CHECKIN_CLAIM_ASSERTIONS_PASSED (' + assertions + ' assertions)');
+} finally {
+  try { rmSync(stubDir, { recursive: true, force: true }); } catch {}
 }
-console.log('CHECKIN_CLAIM_ASSERTIONS_PASSED (' + assertions + ' assertions)');

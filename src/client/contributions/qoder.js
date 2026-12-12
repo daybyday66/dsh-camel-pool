@@ -55,7 +55,7 @@
 			padding: "0 2px",
 		};
 		const doneStyle = { color: "var(--dsw-alias-state-success-primary)" };
-		const warnStyle = { color: "var(--dsw-alias-state-warning-primary)" };
+		const warnStyle = { color: "var(--dsw-alias-state-warn-primary)" };
 		const EMPTY_DIRECTORY = {
 			subscribe: () => () => {},
 			getSnapshot: () => ({ current: undefined }),
@@ -151,6 +151,16 @@
 				};
 			}, [active, statusPath]);
 
+			const aliveRef = react.useRef(true);
+			const checkinCtrlRef = react.useRef(null);
+			react.useEffect(() => {
+				aliveRef.current = true;
+				return () => {
+					aliveRef.current = false;
+					if (checkinCtrlRef.current !== null) checkinCtrlRef.current.abort();
+				};
+			}, []);
+
 			/** 换账号要重置「刚刚领过」的记忆。 */
 			const account = status === undefined ? undefined : status.account;
 			react.useEffect(() => {
@@ -202,6 +212,10 @@
 
 			const onCheckin = async () => {
 				if (claim === "busy" || !claimable) return;
+				if (checkinCtrlRef.current !== null) checkinCtrlRef.current.abort();
+				const ctrl = new AbortController();
+				checkinCtrlRef.current = ctrl;
+				const to = setTimeout(() => ctrl.abort(), 25000);
 				setClaim("busy");
 				setNote(undefined);
 				try {
@@ -209,8 +223,10 @@
 						method: "POST",
 						credentials: "same-origin",
 						headers: { accept: "application/json" },
+						signal: ctrl.signal,
 					});
 					const body = await response.json().catch(() => undefined);
+					if (!aliveRef.current) return;
 					const state = body === undefined ? undefined : body.state;
 					if (state === "claimed") {
 						setClaim("done");
@@ -230,8 +246,12 @@
 						: `HTTP ${response.status}`;
 					setNote(message);
 				} catch (error) {
+					if (!aliveRef.current) return;
 					setClaim("failed");
 					setNote(error instanceof Error ? error.message : String(error));
+				} finally {
+					clearTimeout(to);
+					if (checkinCtrlRef.current === ctrl) checkinCtrlRef.current = null;
 				}
 			};
 

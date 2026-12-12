@@ -5,7 +5,6 @@
 			Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 
 		const react = require("react");
-		const reactDom = require("react-dom");
 
 		//#region 常量
 		const STATUS_PATH = "/plugins/dsh-connect/status";
@@ -121,7 +120,7 @@
 
 		function ensureHubStyle() {
 			try { ensurePolishStyle(); } catch (error) {}
-			if (typeof document === "undefined" || document.head === undefined) return;
+			if (typeof document === "undefined" || !document.head) return;
 			const existing = document.getElementById(STYLE_ID);
 			if (existing !== null) {
 				if (existing.textContent !== HUB_CSS) existing.textContent = HUB_CSS;
@@ -202,38 +201,48 @@
 			react.useEffect(() => {
 				let alive = true;
 				let lastAt = 0;
-				const controller = new AbortController();
+				let seq = 0;
+				let activeCtrl = null;
 				const load = async (force) => {
 					if (!force) {
 						if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
 						if (Date.now() - lastAt < MIN_GAP_MS) return;
 					}
 					lastAt = Date.now();
+					const mySeq = ++seq;
+					if (activeCtrl) activeCtrl.abort();
+					const controller = new AbortController();
+					activeCtrl = controller;
+					let timedOut = false;
 					if (alive) setBusy(true);
-					const to = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+					const to = setTimeout(() => { timedOut = true; controller.abort(); }, REQUEST_TIMEOUT_MS);
 					try {
 						const response = await fetch(`${STATUS_PATH}?auto=1`, {
 							credentials: "same-origin",
 							headers: { accept: "application/json" },
 							signal: controller.signal,
 						});
+						if (!alive || mySeq !== seq) return;
 						if (!response.ok) {
-							if (alive && !controller.signal.aborted) setLoadError(`HTTP ${response.status}`);
+							setLoadError(`HTTP ${response.status}`);
 							return;
 						}
 						const value = await response.json().catch(() => undefined);
-						if (alive && !controller.signal.aborted && isStatusDocument(value)) {
+						if (!alive || mySeq !== seq) return;
+						if (isStatusDocument(value)) {
 							setStatus(value);
 							setLoadedAt(Date.now());
 							setLoadError("");
 						}
 					} catch (error) {
-						if (alive && !controller.signal.aborted) {
-							setLoadError(error && error.name === "AbortError" ? "请求超时" : String((error && error.message) || error || "load failed"));
+						if (alive && mySeq === seq) {
+							if (timedOut) setLoadError("请求超时");
+							else if (!controller.signal.aborted) setLoadError(String((error && error.message) || error || "load failed"));
 						}
 					} finally {
 						clearTimeout(to);
-						if (alive) setBusy(false);
+						if (activeCtrl === controller) activeCtrl = null;
+						if (alive && mySeq === seq) setBusy(false);
 					}
 				};
 				loadRef.current = load;
@@ -248,7 +257,7 @@
 				if (live === true) timer = window.setInterval(() => void load(false), OPEN_REFRESH_MS);
 				return () => {
 					alive = false;
-					controller.abort();
+					if (activeCtrl) activeCtrl.abort();
 					if (timer !== undefined) window.clearInterval(timer);
 					window.removeEventListener("focus", onFocus);
 					document.removeEventListener("visibilitychange", onVisibility);
@@ -691,7 +700,7 @@
 						: null,
 					renaming === true
 						? null
-						: react.createElement("button", { type: "button", className: "dshc-btn", onClick: onRenameToggle, title: t("authRename") }, t("authRename")),
+						: react.createElement("button", { type: "button", className: "dshc-btn", disabled: busy === true, onClick: onRenameToggle, title: t("authRename") }, t("authRename")),
 					react.createElement(
 						"span",
 						{ className: disabled ? "dshc-pill" : (signedIn ? "dshc-pill dshc-pill--ok" : "dshc-pill") },
@@ -700,20 +709,20 @@
 					canWrite
 						? react.createElement(
 								"button",
-								{ type: "button", className: open ? "dshc-btn dshc-btn--primary" : "dshc-btn", onClick: () => setOpen((value) => !value) },
+								{ type: "button", className: open ? "dshc-btn dshc-btn--primary" : "dshc-btn", disabled: busy === true, onClick: () => setOpen((value) => !value) },
 								open ? t("authCollapse") : configured ? t("authPaste") : t("authAdd"),
 							)
 						: null,
 					configured
 						? react.createElement(
 								"button",
-								{ type: "button", className: "dshc-btn", onClick: () => onAction(disabled ? "enable" : "disable", row) },
+								{ type: "button", className: "dshc-btn", disabled: busy === true, onClick: () => onAction(disabled ? "enable" : "disable", row) },
 								disabled ? t("channelEnable") : t("channelDisable"),
 							)
 						: null,
 					confirming
 						? react.createElement("button", {
-								type: "button", className: "dshc-btn",
+								type: "button", className: "dshc-btn", disabled: busy === true,
 								onClick: () => { if (confirmTimer.current !== null) clearTimeout(confirmTimer.current); setConfirming(false); },
 							}, t("authCancel"))
 						: null,
@@ -722,6 +731,7 @@
 						{
 							type: "button",
 							className: confirming ? "dshc-btn dshc-btn--danger" : "dshc-btn",
+							disabled: busy === true,
 							title: t("authDeleteWarn"),
 							onClick: () => {
 								if (!confirming) {
@@ -802,6 +812,8 @@
 						setRows(body.channels);
 						setLoadError("");
 						if (typeof body.nextWorkbuddySlot === "number") setNextSlot(body.nextWorkbuddySlot);
+					} else {
+						setLoadError("Invalid response");
 					}
 				} catch (error) {
 					setLoadError(String((error && error.message) || error || "load failed"));
@@ -1083,7 +1095,14 @@
 			const [busyAll, setBusyAll] = react.useState(undefined);
 			const [view, setView] = react.useState("channels");
 			const claimResetTimer = react.useRef(null);
-			react.useEffect(() => () => { if (claimResetTimer.current !== null) clearTimeout(claimResetTimer.current); }, []);
+			const aliveRef = react.useRef(true);
+			react.useEffect(() => {
+				aliveRef.current = true;
+				return () => {
+					aliveRef.current = false;
+					if (claimResetTimer.current !== null) clearTimeout(claimResetTimer.current);
+				};
+			}, []);
 
 			const rows = status === undefined ? [] : status.channels;
 			const summary = status === undefined ? undefined : status.summary;
@@ -1100,23 +1119,28 @@
 						headers: { accept: "application/json" },
 					}, 30000);
 					const body = await response.json().catch(() => undefined);
+					if (!aliveRef.current) return;
 					if (body === undefined || !Array.isArray(body.results)) {
 						setClaim("failed");
 						setNote(`HTTP ${response.status}`);
 						return;
 					}
-					if (status !== undefined) {
-						let next = status.channels;
+					setStatus((prev) => {
+						if (prev === undefined) return prev;
+						let next = prev.channels;
 						for (const result of body.results) next = mergeClaim(next, result);
-						setStatus({ ...status, channels: next, summary: { ...status.summary } });
-					}
+						return { ...prev, channels: next, summary: { ...prev.summary } };
+					});
 					setClaim("done");
 					reload();
 				} catch (error) {
+					if (!aliveRef.current) return;
 					setClaim("failed");
 					setNote(error instanceof Error ? error.message : String(error));
 				} finally {
-					claimResetTimer.current = setTimeout(() => setClaim("idle"), 4000);
+					if (aliveRef.current) {
+						claimResetTimer.current = setTimeout(() => { if (aliveRef.current) setClaim("idle"); }, 4000);
+					}
 				}
 			};
 
@@ -1130,16 +1154,17 @@
 						headers: { accept: "application/json" },
 					}, 25000);
 					const body = await response.json().catch(() => undefined);
+					if (!aliveRef.current) return;
 					if (!response.ok) {
 						setNote((body && (body.message || body.error)) || `HTTP ${response.status}`);
-					} else if (body !== undefined && status !== undefined) {
-						setStatus({ ...status, channels: mergeClaim(status.channels, body) });
+					} else if (body !== undefined) {
+						setStatus((prev) => (prev === undefined ? prev : { ...prev, channels: mergeClaim(prev.channels, body) }));
 					}
 					reload();
 				} catch (error) {
-					setNote(error instanceof Error ? error.message : String(error));
+					if (aliveRef.current) setNote(error instanceof Error ? error.message : String(error));
 				} finally {
-					setBusyId(undefined);
+					if (aliveRef.current) setBusyId(undefined);
 				}
 			};
 
@@ -1152,19 +1177,20 @@
 						headers: { accept: "application/json", "content-type": "application/json" },
 						body: JSON.stringify({ channel: row.provider, all: true, disabled }),
 					});
-					if (!response.ok) return;
-					if (status !== undefined) {
-						setStatus({
-							...status,
-							channels: status.channels.map((channel) =>
-								channel.id === row.id
-									? { ...channel, models: (channel.models ?? []).map((model) => ({ ...model, disabled })) }
-									: channel,
-							),
-						});
-					}
-				} catch {} finally {
-					setBusyAll(undefined);
+					if (!aliveRef.current) return;
+					if (!response.ok) { setNote(`HTTP ${response.status}`); return; }
+					setStatus((prev) => (prev === undefined ? prev : {
+						...prev,
+						channels: prev.channels.map((channel) =>
+							channel.id === row.id
+								? { ...channel, models: (channel.models ?? []).map((model) => ({ ...model, disabled })) }
+								: channel,
+						),
+					}));
+				} catch (error) {
+					if (aliveRef.current) setNote(error instanceof Error ? error.message : String(error));
+				} finally {
+					if (aliveRef.current) setBusyAll(undefined);
 				}
 			};
 
@@ -1175,23 +1201,24 @@
 						headers: { accept: "application/json", "content-type": "application/json" },
 						body: JSON.stringify({ channel: row.provider, model: modelId, disabled }),
 					});
-					if (!response.ok) return;
-					if (status !== undefined) {
-						setStatus({
-							...status,
-							channels: status.channels.map((channel) =>
-								channel.id === row.id
-									? {
-											...channel,
-											models: (channel.models ?? []).map((model) =>
-												model.id === modelId ? { ...model, disabled } : model,
-											),
-										}
-									: channel,
-							),
-						});
-					}
-				} catch {}
+					if (!aliveRef.current) return;
+					if (!response.ok) { setNote(`HTTP ${response.status}`); return; }
+					setStatus((prev) => (prev === undefined ? prev : {
+						...prev,
+						channels: prev.channels.map((channel) =>
+							channel.id === row.id
+								? {
+										...channel,
+										models: (channel.models ?? []).map((model) =>
+											model.id === modelId ? { ...model, disabled } : model,
+										),
+									}
+								: channel,
+						),
+					}));
+				} catch (error) {
+					if (aliveRef.current) setNote(error instanceof Error ? error.message : String(error));
+				}
 			};
 
 			const onToggleMaximumContext = async (row, enabled) => {
@@ -1201,9 +1228,12 @@
 						headers: { accept: "application/json", "content-type": "application/json" },
 						body: JSON.stringify({ useMaximumContextWindow: enabled }),
 					});
-					if (!response.ok || status === undefined) return;
+					if (!aliveRef.current) return;
+					if (!response.ok) { setNote(`HTTP ${response.status}`); return; }
 					if (reload !== undefined) void reload();
-				} catch {}
+				} catch (error) {
+					if (aliveRef.current) setNote(error instanceof Error ? error.message : String(error));
+				}
 			};
 
 			const onPatch = async (patch) => {
@@ -1215,11 +1245,15 @@
 						body: JSON.stringify(patch),
 					});
 					const body = await response.json().catch(() => undefined);
-					if (response.ok && body !== undefined && status !== undefined) {
-						setStatus({ ...status, preferences: body });
+					if (!aliveRef.current) return;
+					if (!response.ok) { setNote(`HTTP ${response.status}`); return; }
+					if (body !== undefined) {
+						setStatus((prev) => (prev === undefined ? prev : { ...prev, preferences: body }));
 					}
-				} catch {} finally {
-					setPatchBusy(false);
+				} catch (error) {
+					if (aliveRef.current) setNote(error instanceof Error ? error.message : String(error));
+				} finally {
+					if (aliveRef.current) setPatchBusy(false);
 				}
 			};
 
@@ -1664,7 +1698,7 @@
 								},
 								guarded(HubSettingsCard),
 							),
-						),
+						) || (() => {}),
 					),
 				);
 				guard("settings tab (0.2+ seam)", () =>
@@ -1685,7 +1719,7 @@
 									});
 								}),
 							),
-						),
+						) || (() => {}),
 					),
 				);
 			});
@@ -1695,6 +1729,7 @@
 		exports.apply = apply;
 		exports.inject = inject;
 		exports.name = name;
+		exports.HubSettingsCard = guarded(HubSettingsCard);
 
 			return module.exports;
 		})();

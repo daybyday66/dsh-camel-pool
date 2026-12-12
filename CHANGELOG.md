@@ -3,6 +3,25 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v69：DSH 0.3.0-rc.1 全面兼容、内核与各渠道深度优化及客户端全面升级（2026-12-13）
+
+### 改动
+
+- **DSH 0.3.0-rc.1 宿主与清单适配（`package.json`、`src/client/entry.js`）**：
+  - 升级至 `1.0.30`，放宽 `peerDependencies` 对 `@earendil-works/pi-ai` 与 `react`/`react-dom` 的版本区间；
+  - 将 `dsh.client.inject` 中的已移除插件包替换为 `@deepseek-ai/dsh-client-ui-plugin-manager` 与 `@deepseek-ai/dsh-client-ui-sidebar`；
+  - 在 `entry.js` 统一注册 `plugins.bundle.config`（`key: "dsh-camel-pool"`），支持 `view: "summary"` 与 `view: "page"`（聚合 `渠道中心 / CodeArts / WorkBuddy`），并清理 `workbuddy.js` 过期注册键。
+- **池内核与宿主层加固（`lib/shared/*`、`lib/providers/pool/*`、`lib/panel.js`）**：
+  - 修复 `net-rescue.js` `INSTALL_MARK` 防递归、重定向协议/元数据域名拦截、不可重放 body 跳过重试及响应中止清理；
+  - 修复 `pool.js` 连续容量失败衰减、过期熔断清理、`routeGenerations` 防陈旧释放、`orderedRoutesFor` 读写隔离、干净完成流尊重 `session-tail`、Windows `EBUSY` 日志轮转兜底；
+  - 修复 `usage.js` 跨 chunk UTF-8 `StringDecoder`、偏移量仅推进到换行符、`registerPlatformMeta` 不创建空日桶；
+  - 加固 `providers/pool/index.js`（`readBody` 上限/超时、`breaker-probe` 仅放行 auth 冷却、预检帧对齐 `data:`、`aggregate` 超时与 16MB 保护、`disposeAll` 同步返回与唯一临时文件）及 `panel.js`（动态 `resolveDshHome`、无尾部斜杠 `HUB_CHECKIN_ROUTE` 匹配 `/plugins/dsh-connect/checkin/<id>`、并发扇出头透传）。
+- **五大上游渠道加固（`qoder`、`codearts`、`workbuddy`、`trae`、`doubao`）**：
+  - 修复 `qoder` Bearer 鉴权与 single-flight 刷新、`codearts` 文件锁租约与超时/SSE EOF 冲洗、`workbuddy` 跨 chunk SSE 拼接与状态对齐、`trae` 499 中止分类与到期过滤、`doubao` 会话 single-flight 复用、Cdp 关闭清理与额度解析修复。
+- **客户端 UI 全面打磨（`src/client/*`）**：
+  - `polish.js` 动态适配深浅色 `--cp-*` 语义色；`codearts.js` / `panel.js` / `workbuddy.js` / `qoder.js` / `trae.js` 修复 StrictMode、超时竞态、函数式状态更新、可见性暂停与卸载中止；
+  - `pool-credits.js` 引入 `useSyncExternalStore`、实例级定时器、独立 `<BreakerCountdown />` 倒计时组件、非阻塞弹窗与输入法安全快捷键、点击分流条定位路由及 `UsageSection` 错误横幅。
+
 ## 补丁 ux-v68：全方位流式稳定性、状态接口与面板体验升级（2026-12-12）
 
 ### 改动
