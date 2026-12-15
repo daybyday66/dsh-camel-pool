@@ -3,6 +3,69 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v71：四渠道并池（豆包串行、DuMate、小浣熊、灵犀台账）（2026-12-15）
+
+### 背景
+
+把四家桌面客户端的可用额度接进积分池，扩大模型选择。四家接线方式与鉴权形态各不相同，
+逐渠道做可行性审查 + 本地实证后才落地，凭据一律只存本机、零落盘零外传。
+
+### 改动
+
+- **豆包 CDP 桥串行化（`lib/providers/doubao/index.js`）**：账号级 `maxInflight:1` +
+  `maxOpens:1, openWindowMs:5000`（3–5s 间隔取 5s）+ `inflightTailMs:8000`（会话尾延迟归还，
+  规避隐性人机验证）。账号级限流 #710022004 期间冷却窗口内零请求。
+- **DuMate 免鉴权本机端口并池（新增 `lib/providers/dumate/`）**：运行时从 `opencode.json`
+  的 `QianfanPersonalQuota.options.baseURL` 两级解析动态端口（缓存 30s），`token()` 返回空串
+  由转发层不发 `authorization` 头；白名单仅 18 个纯文本对话模型（TIER 9/7/2，weight 3/2/1），
+  `maxInflight:2`。额度展示动态读 `Main.log` 尾部的 `X-Dumate-Inapp-Key`（内存 30s 缓存、零落盘零外传），
+  `credits()` 请求 `quota_overview` 得 remain/total/subscribed；不自动签到。
+- **小浣熊云端 Bearer 并池（新增 `lib/providers/xiaohuanxiong/`）**：`POST /api/web/llm/v2/chat/completions`
+  直连，`Authorization: Bearer <access_token>`（实测 chat/SSE 均 200）；token 只从
+  `~/.office-raccoon/agent/config/auth.json` 只读加载，内存 60s 缓存、脱敏零外传；401/403 强制重读一次后
+  优雅降级标「需桌面端重登」，IAM token 无 legacy refresh grant，到期靠桌面端重登。只接 9 个
+  visible 模型（TIER 5/1/3，weight 3/2/1，1M context/100k maxTokens，两个实测例外），3 个内部
+  `raccoon-*` 隐藏模型不进白名单；`maxInflight:2` + 429 退避；积分只读 `/api/web/points/v1/balance`，不自动签到。
+- **灵犀台账（`灵犀渠道台账.md`，插件代码零侵入）**：暂不并池，记录裁决结论、重启触发条件、
+  app_server stdin JSON-RPC 唯一未来路线、httpOnly Cookie 凭据档案、签到规则与人工执行方案。
+- **发版收尾**：内核标记升 `ux-v71`，插件版本升 `1.0.32`，`package.json` `files` 排除豆包临时探测脚本。
+
+## 补丁 ux-v70：匿名线路（authless）接入自定义路由（2026-12-14）
+
+### 背景
+
+Kilo AI Gateway 这类上游**不校验 Authorization**（实测：不带 auth 头 200，带
+`Bearer sk-placeholder` 回 401 `INVALID_TOKEN`）。想把它当免费兜底线路接进池子，
+旧实现有三道闸拦着：注册时「没 key 就跳过」、转发时无条件发 `authorization: Bearer <token>`
+（空值反被判非法令牌）、面板只认凭据文件存在（永远显示「空闲槽位」）。
+
+### 改动
+
+- **注册表（`lib/channel-registry.js`）**：custom 条目新增可选 `authless: true`；
+  `normalizeEntry` 读取侧与 `channelOf()` 归一化都会透传；凭据提示改为「匿名线路（无需密钥）」。
+- **路由注册（`lib/providers/pool/custom-routes.js`）**：`createCustomRoute` 对匿名线路
+  把 `token()` 换成恒返回空串的实现，并带上 `authless` 标记；`registerCustomRoutes`
+  对匿名线路跳过「无 key 不注册」闸门；`refreshCustomModels` 拉 `/models` 时也不发
+  `authorization` 头。普通自定义线路（缺 key）行为不变。
+- **转发头（`lib/providers/pool/index.js`）**：`upstreamHeaders(token)` 只在 token 是
+  非空字符串时才挂 `authorization`。空 token 意味着匿名线路，**不发头**才是正确请求。
+- **面板（`lib/panel.js`、`src/client/contributions/panel.js`）**：`slotConfigured()` 把
+  匿名线路的空槽位视为已配置（否则模型选择器里永远没有它）；凭据卡片显示匿名说明且
+  不可写；新建表单加「匿名线路」勾选框（中英文案齐备）。
+- **回归**：`scripts/check-hardening.mjs` 增加 6 条 authless 锚点断言；
+  新增 `scripts/verify-authless-e2e.mjs`（`npm run verify:authless`）——用一条
+  「见 `authorization` 就 401」的假上游（与 Kilo 同款语义）真穿池代理，验证
+  ① 无 key 的匿名线路仍被注册、② 转发不带 auth 头、③ 客户端拿到 200 真内容、
+  ④ 缺 key 的普通自定义线路仍被拦下。
+
+### 真机实发
+
+- 注册表已写入 `kilo`（`baseUrl=https://api.kilo.ai/api/openrouter`、
+  `apiPath=/v1/chat/completions`、`models=["kilo-auto/free"]`、`authless: true`），
+  池内模型 id 为 `kilo/kilo-auto/free`；改前备份 `connect-channels.json.bak-2026-12-14T02-43-33-289Z`。
+- 穿池代理实发：非流式 200（上游实际派发 `meta/muse-ember-1.1:free`），
+  流式 200 且首帧即 `chat.completion.chunk` —— 转发链路不带 `authorization` 也照常出字。
+
 ## 补丁 ux-v69：DSH 0.3.0-rc.1 全面兼容、内核与各渠道深度优化及客户端全面升级（2026-12-13）
 
 ### 改动

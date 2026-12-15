@@ -794,6 +794,7 @@
 			const [newBaseUrl, setNewBaseUrl] = react.useState("");
 			const [newApiPath, setNewApiPath] = react.useState("");
 			const [newModels, setNewModels] = react.useState("");
+			const [newAuthless, setNewAuthless] = react.useState(false);
 			const [formNote, setFormNote] = react.useState(undefined);
 			const [renames, setRenames] = react.useState({});
 			const [renaming, setRenaming] = react.useState(undefined);
@@ -938,7 +939,7 @@
 									setNewKind("workbuddy");
 									setNewId(nextSlot === undefined ? "" : `workbuddy${nextSlot}`);
 									setNewName(""); setNewRegion("cn"); setNewFollowDesktop(false);
-									setNewBaseUrl(""); setNewApiPath(""); setNewModels(""); setFormNote(undefined);
+									setNewBaseUrl(""); setNewApiPath(""); setNewModels(""); setNewAuthless(false); setFormNote(undefined);
 									setAdding(true);
 								},
 							},
@@ -1037,6 +1038,12 @@
 										react.createElement("span", { className: "dshc-form__label", style: { paddingTop: "5px" } }, t("authFormModels")),
 										react.createElement("textarea", { value: newModels, className: "dshc-textarea", rows: 2, placeholder: t("authCustomModelsPlaceholder"), onChange: (event) => setNewModels(event.target.value) }),
 									),
+									react.createElement(
+										"label",
+										{ style: { display: "flex", alignItems: "center", gap: "8px" } },
+										react.createElement("input", { type: "checkbox", checked: newAuthless === true, onChange: (event) => setNewAuthless(event.target.checked) }),
+										react.createElement("span", { className: "dshc-muted" }, t("authCustomAuthless")),
+									),
 									react.createElement("div", { className: "dshc-muted" }, t("authCustomHint")),
 								)
 								: null,
@@ -1061,7 +1068,7 @@
 										disabled: customFormBlocked,
 										onClick: () => void act("create", {
 											kind: newKind, id: newId, displayName: newName,
-											...newKind === "custom" ? { baseUrl: newBaseUrl, apiPath: newApiPath, models: newModels } : {},
+											...newKind === "custom" ? { baseUrl: newBaseUrl, apiPath: newApiPath, models: newModels, authless: newAuthless === true } : {},
 											...newKind === "workbuddy" ? { region: newRegion } : {},
 											...newKind === "workbuddy" && newRegion === "global" ? { followDesktop: newFollowDesktop === true } : {},
 										}),
@@ -1490,6 +1497,7 @@
 			authCustomNamePlaceholder: "我的中转线路",
 			authCustomModelsPlaceholder: "gpt-4o-mini\nclaude-3-5-sonnet\n（逗号或换行分隔，最多 64 个）",
 			authCustomHint: "上游地址 + 路径拼成真正的 POST 目标（默认 /chat/completions）。建好槽位后在下面「粘贴」API Key —— 它会以 Authorization: Bearer 原样发出。provider 侧路由需要重启 DSH 才装载。",
+			authCustomAuthless: "匿名线路（上游不校验 Authorization，不粘贴密钥也能用）",
 			authCreate: "创建槽位",
 			authCancel: "取消",
 			authRename: "改名",
@@ -1608,6 +1616,7 @@
 			authCustomNamePlaceholder: "My relay",
 			authCustomModelsPlaceholder: "gpt-4o-mini\nclaude-3-5-sonnet\n(comma or newline separated, up to 64)",
 			authCustomHint: "URL + path makes the real POST target (default /chat/completions). After creating the slot, paste the API key below — it is sent verbatim as Authorization: Bearer. The provider-side route loads on the next DSH restart.",
+			authCustomAuthless: "Anonymous route (upstream does not check Authorization; usable without a key)",
 			authCreate: "Create slot",
 			authCancel: "Cancel",
 			authRename: "Rename",

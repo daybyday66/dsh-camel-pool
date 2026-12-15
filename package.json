@@ -2,7 +2,7 @@
   "name": "dsh-camel-pool",
   "displayName": "驼峰积分池 (Camel Pool)",
   "description": "独立的驼峰积分池插件：从渠道中心整包独立出来，自带积分池剩余额度显示面板、自动签到、按额度智能路由（402/429 自动切换），并可持续注册更多渠道以扩充模型选择。",
-  "version": "1.0.30",
+  "version": "1.0.32",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/daybyday66/dsh-camel-pool.git"
@@ -40,6 +40,7 @@
     "verify": "node scripts/verify-uxv10.mjs",
     "verify:e2e": "node scripts/verify-uxv11-e2e.mjs",
     "verify:gate": "node scripts/verify-uxv19-gate.mjs",
+    "verify:authless": "node scripts/verify-authless-e2e.mjs",
     "verify:net": "node scripts/verify-uxv12-escape.mjs",
     "verify:live": "node scripts/verify-uxv14-live.mjs",
     "sync": "node scripts/gh-push.mjs",
@@ -60,6 +61,7 @@
     "!scripts/reverse-verify-bugfix.mjs",
     "!scripts/sync-to-profile.mjs",
     "!scripts/probe-*.mjs",
+    "!scripts/_doubao_live_*.mjs",
     "!scripts/verify-gemini-*.mjs",
     "!scripts/gemini-oauth-login.mjs",
     "cordis.patch.yml",
