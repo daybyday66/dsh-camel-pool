@@ -52,6 +52,56 @@ function mustContain(rel, needle, label) {
   else delete globalThis[SYM];
 }
 
+// ①b 第三方（如 dsh-cost-meter observeSearchFetch.refresh）反复读/赋值 globalThis.fetch 不得叠出栈溢出
+{
+  const SYM = Symbol.for("dsh-camel-pool.fetch-rescue");
+  const STATE_SYM = Symbol.for("dsh-camel-pool.fetch-rescue.state");
+  const savedDesc = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+  const hadTag = Object.prototype.hasOwnProperty.call(globalThis, SYM);
+  const savedTag = globalThis[SYM];
+  const hadState = Object.prototype.hasOwnProperty.call(globalThis, STATE_SYM);
+  const savedState = globalThis[STATE_SYM];
+  let outerCalls = 0;
+  let baseCalls = 0;
+  try {
+    delete globalThis[SYM];
+    delete globalThis[STATE_SYM];
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: async function baseFetch() {
+        baseCalls += 1;
+        return "ok";
+      },
+    });
+    installFetchRescue({ tag: "reentry-selftest" });
+    const wrapped = globalThis.fetch;
+    for (let i = 0; i < 4000; i += 1) {
+      const original = globalThis.fetch;
+      globalThis.fetch = function obs(...args) {
+        outerCalls += 1;
+        return Reflect.apply(original, this, args);
+      };
+    }
+    outerCalls = 0;
+    baseCalls = 0;
+    const result = await globalThis.fetch("https://example.invalid/");
+    const info = fetchRescueInfo();
+    ok("fetch rescue 4000 次第三方重包后引用仍稳定", globalThis.fetch === wrapped, { same: globalThis.fetch === wrapped });
+    ok("fetch rescue 4000 次第三方重包后正常返回", result === "ok", result);
+    ok("fetch rescue 4000 次第三方重包不套娃调用（outerCalls===1, baseCalls===1）", outerCalls === 1 && baseCalls === 1, { outerCalls, baseCalls });
+    ok("fetch rescue 重入截断已计数", info.reentries >= 1, info.reentries);
+  } finally {
+    if (savedDesc) Object.defineProperty(globalThis, "fetch", savedDesc);
+    else delete globalThis.fetch;
+    if (hadTag) globalThis[SYM] = savedTag;
+    else delete globalThis[SYM];
+    if (hadState) globalThis[STATE_SYM] = savedState;
+    else delete globalThis[STATE_SYM];
+  }
+}
+
 // ② client.js classic-script / module-loader 契约
 {
   const rel = "lib/client.js";
@@ -73,6 +123,8 @@ function mustContain(rel, needle, label) {
 
 // ③ 落盘 / 并发 / 路由锚点
 mustContain("lib/shared/net-rescue.js", "typeof existing === \"string\" || existing === true", "fetch 兜底幂等兼容字符串/旧布尔");
+mustContain("lib/shared/net-rescue.js", "AsyncLocalStorage", "fetch 兜底引入异步上下文防重入");
+mustContain("lib/shared/net-rescue.js", "rescueDepth.getStore() === true", "fetch 兜底重入守卫在位");
 // ux-v43：直连通道的自定义 UA 不能在「分叉」之后才补 —— undici 那条会自己塞 "undici"，
 // 裸 node:https 那条干脆不发；两条都实测被 Trae 网关回 4011。
 mustContain("lib/shared/net-rescue.js", "const DEFAULT_USER_AGENT =", "直连通道默认 UA 在位");
@@ -91,6 +143,14 @@ mustContain("lib/providers/pool/index.js", "cancelled.catch(() => {});", "probe 
 mustContain("lib/providers/pool/index.js", "kind });", "失败路由带分类");
 mustContain("lib/providers/pool/index.js", "const routeFetch = typeof entry.route.fetch === \"function\" ? entry.route.fetch : directFetch;", "池转发兜底直连（billion-context 接管全局 fetch 后不再被本地 422）");
 mustContain("lib/providers/pool/classifier.js", "function localGateRefusal(status, text)", "本机拦截层（bili gate）单独可辨识");
+// ux-v71：匿名线路（authless）四层贯通 —— 任何一层回退，Kilo 这类不校验 Authorization
+// 的网关都会重新 401（实测：空 Bearer 判非法令牌，不带头发 200）。
+mustContain("lib/channel-registry.js", "authless: true } : {}", "authless 从注册表读取侧透传");
+mustContain("lib/channel-registry.js", "匿名线路（无需密钥）", "authless 凭据提示改为无需密钥");
+mustContain("lib/providers/pool/custom-routes.js", "entry.authless === true ? async () => \"\" : readKey", "authless 线路 token() 恒为空串");
+mustContain("lib/providers/pool/custom-routes.js", "if (entry.authless === true) {", "authless 线路跳过「无 key 不注册」闸门");
+mustContain("lib/providers/pool/index.js", "if (typeof token === \"string\" && token !== \"\")", "空 token 不发 Authorization 头");
+mustContain("lib/panel.js", "if (authTargets()[channelId]?.authless === true) return true;", "authless 空槽位视为已配置");
 
 if (failed > 0) {
   console.error("[hardening] FAILED " + failed + " assertion(s)");
