@@ -282,7 +282,19 @@ try {
     Object.assign(sandbox, saved);
     if (saved.Date === undefined) delete sandbox.Date;
   }
+  const quotaHold = fixture.pool.broken.at(-1);
+  quotaHold.reason = "rate-limit";
+  ok("路由卡明确显示请求限流", textOf(byClass(panel(), "dcp-route-card")).includes("请求限流"));
+  quotaHold.reason = "account-restricted";
+  quotaHold.leftMs = 10800000;
+  const paused = nodes(panel()).find(n => n.type?.name === "BreakerCountdown" && n.props.kind === "账号暂时受限" && n.props.format);
+  ok("临时限制按本地等待时间展示，不将小时数显示成上万秒",
+    !!paused && textOf(renderComponent(paused)()).includes("本地暂停 3h"));
   fixture.pool.broken.pop();
+  fixture.models[0].accessDenied = [{ key: "a", leftMs: 600000 }];
+  ok("概览提示单模型权限问题并列出受影响模型", nodes(byClass(panel(), "dcp-route-card")).some(n =>
+    n.props?.title === "model" && textOf(n) === "1 个模型无权限"));
+  delete fixture.models[0].accessDenied;
   fixture.pool.routes.push({ key: "custom", modelCount: 1, includedInTotal: false });
   const unmetered = byClass(panel(), "dcp-route-card").find(n => textOf(n).includes("custom"));
   ok("有模型但不返回读数的路由直接可见，零余额仍可折叠",
@@ -317,6 +329,12 @@ try {
   ok("模型顺序使用预览，保留备选说明与未编号的冷却路由",
     chips[0] === "#1 b · 上次使用" && chips[1] === "#2 a" &&
     chips[2] === "#3 d · 备选 · 余额耗尽" && chips[3] === "c · 冷却中", chips);
+  fixture.models[0].accessDenied = [{ key: "a", leftMs: 600000 }];
+  fixture.models[0].attemptOrder = ["b", "d"];
+  const deniedChips = byClass(byClass(panel(), "dcp-lib__sub"), "dcp-lib__chip").map(textOf);
+  ok("模型库权限与路由冷却独立，剩余候选连续编号", deniedChips[1].startsWith("#2 d") &&
+    deniedChips[2] === "a · 无权访问此模型" && deniedChips[3] === "c · 冷却中", deniedChips);
+  delete fixture.models[0].accessDenied;
   delete fixture.models[0].attemptOrder;
   const legacy = textOf(byClass(panel(), "dcp-lib__sub"));
   ok("旧版状态没有顺序时只展示候选，不推测排名", legacy.includes("候选路由") && !legacy.includes("#1"), legacy);

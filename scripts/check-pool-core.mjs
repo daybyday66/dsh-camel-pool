@@ -23,6 +23,7 @@ import {
   routeModelDiagnostics,
   creditBalanceReport,
   noteRouteFailure,
+  noteModelAccessDenied,
   noteRouteSuccess,
   breakerSnapshot,
   breakerReport,
@@ -38,7 +39,7 @@ import { HIDE_ALL_SENTINEL } from "../lib/shared/hidden.js";
 import { writeRegistryEntry, rollRegistryExpiry, registryExpiry, registryStatus } from "../lib/shared/expiry-registry.js";
 import { configureDshHome, dshHomeDir, dshHomePath, dshHomeStatus, tryDshHomeDir } from "../lib/shared/dsh-home.js";
 import { isoToLocalText, couponLocalMs } from "../lib/providers/pool/routes-builtin.js";
-import { looksLikeUpstreamRejection } from "../lib/providers/pool/classifier.js";
+import { looksLikeUpstreamRejection, refusalScope } from "../lib/providers/pool/classifier.js";
 import { noteCreditObservation, usageDocument } from "../lib/shared/usage.js";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -928,6 +929,94 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
     relA();
     relB();
     clearBreakers();
+  }
+}
+
+{
+  const reason = (channel, status, error) => refusalScope(channel, status, JSON.stringify({ error }));
+  const message = "trae upstream (http 502): requests have exceeded the rate limit.";
+  ok("只有明确的 Trae 限流进入退避", reason("trae", 502, { type: "upstream", message }) === "rate-limit" &&
+    !reason("trae", 502, { type: "upstream", message: "timeout" }) && !reason("other", 502, { type: "upstream", message }));
+  const restricted = { code: 200109, type: "rate_limit_error" };
+  ok("小浣熊账号限制精确匹配渠道、状态和业务码", reason("xiaohuanxiong", 429, restricted) === "account-restricted" &&
+    reason("other", 429, restricted) === "rate-limit" && !reason("xiaohuanxiong", 403, restricted) &&
+    reason("xiaohuanxiong", 429, { code: 200109 }) === "rate-limit");
+  ok("模型权限需要明确代码，普通鉴权不误判", reason("dumate", 403, { code: "model_access_denied" }) === "model-access" &&
+    !reason("dumate", 403, { message: "无权访问" }) && !reason("dumate", 401, { code: "model_access_denied" }) &&
+    !reason("dumate", 403, { kind: "session_dead", code: "model_access_denied" }));
+  const key = "permission-test";
+  const route = fakeRoute(key, 0, { status: "ok" });
+  const other = "qwen4-max";
+  const release = registerPoolRoute({ ...route, models: () => [...route.models(), { ...route.models()[0], id: other, name: other }] });
+  const status = () => poolStatusDocument({ refresh: false, merge: true });
+  const realNow = Date.now;
+  let now = realNow();
+  try {
+    Date.now = () => now;
+    noteModelAccessDenied(key, MODEL);
+    const doc = await status();
+    const model = doc.models.find(m => m.id === MODEL);
+    ok("单模型权限不影响渠道其他模型及概览排名", !model.attemptOrder.includes(key) &&
+      model.accessDenied?.some(item => item.key === key && item.leftMs === 600000) &&
+      doc.models.find(m => m.id === other)?.attemptOrder.includes(key) &&
+      doc.pool.routes.find(r => r.key === key).consumeRank > 0 && !doc.pool.broken.some(b => b.key === key));
+    ok("拆分 ID 和最后探测也遵守模型限制", !orderedRoutesFor(key + "/" + MODEL, { merge: false, ignoreBreakers: true }).length);
+    noteModelAccessDenied(key, other);
+    ok("没有可用模型的渠道不占排名", !(await status()).pool.routes.find(r => r.key === key).consumeRank);
+    now += 600000;
+    const recovered = (await status()).models.find(m => m.id === MODEL);
+    ok("模型权限到期自动恢复，正常快照不增加字段", recovered.attemptOrder.includes(key) && !("accessDenied" in recovered));
+    noteRouteFailure(key, "rate-limit");
+    ok("限流期间不允许提前探测", !orderedRoutesFor(MODEL, { ignoreBreakers: true }).some(item => item.routeKey === key));
+    clearBreakers(key);
+    noteModelAccessDenied(key, MODEL);
+    ok("清除单条限制只计一次", clearBreakers(key) === 1 && clearBreakers(key) === 0 &&
+      orderedRoutesFor(MODEL).some(item => item.routeKey === key));
+  } finally {
+    Date.now = realNow;
+    release();
+  }
+}
+
+// 连续限流只在实际冷却结束后升级，同一窗口内的并发失败合并。
+{
+  const key = "rate-test";
+  const realNow = Date.now;
+  let now = realNow();
+  const snapshot = () => breakerSnapshot().find(hit => hit.key === key);
+  try {
+    Date.now = () => now;
+    const waits = [];
+    for (const seconds of [60, 120, 240, 480, 900, 900]) {
+      noteRouteFailure(key, "rate-limit");
+      waits.push(snapshot()?.leftMs / 1000);
+      now += seconds * 1000;
+    }
+    ok("连续限流按渠道退避，最长 15 分钟", waits.join() === "60,120,240,480,900,900", waits);
+    noteRouteSuccess(key);
+    noteRouteFailure(key, "rate-limit");
+    const first = snapshot();
+    now += 1000;
+    noteRouteFailure(key, "rate-limit");
+    ok("成功后限流从一分钟开始，并发失败不重复翻倍", first.leftMs === 60000 &&
+      snapshot().leftMs === 59000 && snapshot().reason === "rate-limit");
+    noteRouteFailure(key, "rate-limit", 180000);
+    ok("更长的上游排期可延长当前限流窗口", snapshot().leftMs === 180000);
+    noteRouteFailure(key, "rate-limit", 5000);
+    ok("较短排期不覆盖现有等待", snapshot().leftMs === 180000);
+    clearBreakers(key);
+    noteRouteFailure(key, "account-restricted");
+    const hold = snapshot();
+    ok("账号临时限制沿用 quota 类型，并单独说明原因", hold.kind === "quota" &&
+      hold.reason === "account-restricted" && hold.leftMs === 3 * 3600_000);
+    noteRouteSuccess(key);
+    ok("早先发出的请求晚到成功不能提前解除账号限制", snapshot()?.leftMs === hold.leftMs);
+    clearBreakers(key);
+    noteRouteFailure(key, "quota");
+    ok("普通额度耗尽不沿用限流次数或账号限制", !snapshot().reason && snapshot().leftMs === 60000);
+  } finally {
+    Date.now = realNow;
+    clearBreakers(key);
   }
 }
 
