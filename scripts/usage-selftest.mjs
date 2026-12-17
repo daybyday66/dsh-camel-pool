@@ -232,6 +232,18 @@ record("health-a", "attempt", now);
 record("health-b", "route-fail", now);
 m.recordUsageProbe({ ev: "usage", route: "health-idle", at: now, usage: { credits: 1 } });
 const health = m.usageDocument().health;
+const forecastProbe = (at, credits) => m.recordUsageProbe({ ev: "usage", route: "health-idle", at: new Date(at).toISOString(), usage: { credits } });
+forecastProbe(boundary - 86400001, 250);
+forecastProbe(boundary - 1, 7);
+forecastProbe(Date.parse(today + "T00:00:00+08:00") - 1, 14);
+forecastProbe(Date.parse(now), 800);
+const creditHistory = m.usageDocument().creditHistory;
+check("预测只看上海时间昨天往前七天，排除今天和更早的记录，复用缓存后仍能补记", () => {
+  assert.deepEqual(creditHistory.map(d => d.date), m.usageDocument().trend.slice(-8, -1).map(d => d.date));
+  const cost = creditHistory.map(d => d.platforms.find(p => p.key === "health-idle"));
+  assert.deepEqual(cost.map(p => p?.credits ?? 0), [7, 0, 0, 0, 0, 0, 14]);
+  assert.equal(cost[0].directCredits, 7);
+});
 check("近七天含今日，按尝试量计算成功率，窗口外的失败不计", () => {
   const row = health.find(r => r.key === "health-a");
   assert.deepEqual(row.days.map(d => d.date), days);
@@ -258,6 +270,7 @@ const m2 = await import(usageModule + "?restart=1");
 const afterRestart = m2.usageDocument().windows.all;
 check("重启后不重复计数", () => {
   assert.deepEqual(m2.usageDocument().health, health);
+  assert.deepEqual(m2.usageDocument().creditHistory, creditHistory);
   assert.equal(afterRestart.requests, beforeRestart.requests);
   assert.equal(afterRestart.served, beforeRestart.served);
   assert.equal(afterRestart.failed, beforeRestart.failed);
