@@ -30,6 +30,87 @@
 						? r.successRate + '% · ' + count(r) : t('healthNone')))));
 		}
 
+		// 余额快照决定可计入的钱包，账本只提供历史速率。共享槽各自记录直扣，
+		// 同一天的余额下降可能重复观测，取最大读数和直扣合计中较大者。
+		function poolForecast(doc, { routes, measuredBalance, t, fmt }) {
+			if (!Array.isArray(doc.creditHistory) || !Array.isArray(routes)) return null;
+			const dayMs = 86400000;
+			const now = Date.parse(doc.generatedAt);
+			if (!Number.isFinite(now)) return null;
+			const history = doc.creditHistory.slice(-7);
+			const dayCount = history.length;
+			const wallets = new Map();
+			for (const r of routes) {
+				const balance = measuredBalance(r);
+				if (!Number.isFinite(balance)) continue;
+				const key = r.balanceOwner || r.key;
+				if (!wallets.has(key)) wallets.set(key, { key, route: r, balance: Math.max(0, balance), spent: 0 });
+			}
+			const h = react.createElement;
+			const title = h('div', { className: 'dcp-sec__title dcp-usage__h3' }, t('forecastTitle'));
+			const muted = message => h('div', { className: 'dcp-usage__muted' }, message);
+			if (!wallets.size) return h('div', { className: 'dcp-forecast' }, title, muted(t('forecastNone')));
+			const owners = new Map(routes.filter(Boolean).map(r => [r.key, r.balanceOwner || r.key]));
+			const valid = n => Number.isFinite(n) && n > 0 ? n : 0;
+			function dailyCost(day) {
+				const costs = new Map();
+				for (const p of Array.isArray(day?.platforms) ? day.platforms : []) {
+					const key = owners.get(p?.key);
+					if (!wallets.has(key)) continue;
+					const item = costs.get(key) || { direct: 0, drop: 0 };
+					item.direct += valid(p.directCredits);
+					item.drop = Math.max(item.drop, valid(p.credits));
+					costs.set(key, item);
+				}
+				return costs;
+			}
+			const amount = item => Math.max(item.direct, item.drop);
+			for (const day of history) {
+				for (const [key, item] of dailyCost(day)) wallets.get(key).spent += amount(item);
+			}
+			const today = [...dailyCost(doc.windows.day).values()].reduce((sum, item) => sum + amount(item), 0);
+			const rows = [...wallets.values()];
+			const date = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
+			const tag = message => h('span', { className: 'dcp-tag dcp-tag--warn' }, message);
+			function estimate(balance, spent) {
+				if (balance === 0) return { label: t('forecastEmpty') };
+				if (dayCount < 3) return { label: t('forecastWait') };
+				if (!spent) return { label: t('forecastIdle') };
+				const avg = spent / dayCount;
+				const days = balance / avg;
+				const label = days > 365 ? t('forecastFar') : days < 0.1 ? t('forecastSoon')
+					: t('forecastDays', { n: fmt(Math.round(days * 10) / 10) });
+				const end = now + days * dayMs;
+				const rate = t('forecastDaily', { n: avg < 0.01 ? '<0.01' : fmt(avg) });
+				return { label, end, low: days <= 3, detail: days > 365 ? rate : rate + ' · ' + t('forecastEnd', { date: date(end) }) };
+			}
+			const left = n => t('forecastLeft', { n: fmt(n) });
+			const balance = rows.reduce((sum, r) => sum + r.balance, 0);
+			const total = estimate(balance, rows.reduce((sum, r) => sum + r.spent, 0));
+			let expiryRisk = false;
+			const breakdown = rows.map(({ key, route, balance, spent }) => {
+				const result = estimate(balance, spent);
+				const expiry = Math.min(...[route.expiringAt, route.expiry].map(Date.parse).filter(ms => ms > now));
+				const risk = balance > 0 && Number.isFinite(expiry) && (expiry < result.end || expiry - now <= 3 * dayMs);
+				if (risk) expiryRisk = true;
+				const expiryText = risk ? (route.expiryEstimated ? t('expiryEstimated') + ' ' : '') +
+					t('forecastExpiry', { date: date(expiry) }) : '';
+				return h('div', { key, className: 'dcp-usage__plat' },
+					h('div', { className: 'dcp-usage__plat-head' },
+						h('span', { className: 'dcp-usage__plat-name' }, route.displayName || key),
+						h('strong', { className: 'dcp-row__num' }, result.label)),
+					muted([route.balanceOwner ? t('forecastShared') : '', left(balance), result.detail].filter(Boolean).join(' · ')),
+					result.low ? tag(t('forecastLow')) : null, risk ? tag(expiryText) : null);
+			});
+			return h('div', { className: 'dcp-forecast dcp-usage__stat' }, title,
+				h('div', { className: 'dcp-usage__stat-value' }, total.label),
+				muted([left(balance), t('forecastToday', { n: fmt(today) }), total.detail].filter(Boolean).join(' · ')),
+				total.low ? tag(t('forecastLow')) : null, expiryRisk ? tag(t('forecastRisk')) : null,
+				dayCount >= 3 ? muted(t('forecastBasis', { n: dayCount })) : null,
+				h('details', null, h('summary', { className: 'dcp-sec__title', style: { cursor: 'pointer', marginTop: '8px' } },
+					t('forecastBreakdown', { n: rows.length })), ...breakdown));
+		}
+
 		function PoolUsageSection(props) {
 		const { fmt, pct } = props;
 		function tokenTotal(obj) {
@@ -77,6 +158,7 @@
 		props.failed ? react.createElement('div', { className: 'dcp-toast dcp-toast--err', role: 'status', style: { marginBottom: '8px' } },
 			react.createElement('span', { className: 'dcp-toast__text' }, t('usageFailed')),
 			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', disabled: props.busy, onClick: props.reload }, props.busy ? t('refreshing') : t('retry'))) : null,
+		props.failed ? null : poolForecast(doc, props),
 		react.createElement('div', { className: 'dcp-usage__tabs' },
 		...keys.map((k) => react.createElement('button', {
 		key: k, type: 'button', className: k === win ? 'dcp-usage__tab dcp-usage__tab--on' : 'dcp-usage__tab',

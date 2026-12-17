@@ -310,6 +310,34 @@ try {
   nodes(overview).find((n) => n.props?.id === "dcp-tab-usage").props.onClick();
   const usageSection = nodes(panel()).find(n => n.type?.name === "PoolUsageSection");
   const renderHealth = health => usageSection.type({ ...usageSection.props, doc: { windows: { day: {} }, health } });
+  const forecastRoutes = [
+    { key: "a", remaining: 80, balanceOwner: "a", includedInTotal: true, expiry: "2026-12-19T08:00:00Z", expiryEstimated: true },
+    { key: "b", remaining: 80, balanceOwner: "a", includedInTotal: false },
+    { key: "c", remaining: 20, includedInTotal: true },
+    { key: "unknown", remaining: 300, creditsUnknown: true },
+    { key: "stale", remaining: 800, stale: true },
+    { key: "fake", remaining: 90, syntheticBalance: true },
+  ];
+  const samples = [{ key: "a", credits: 10 }, { key: "b", credits: 10 }, { key: "c", credits: 10 }, { key: "stale", credits: 300 }];
+  const forecast = (routes = forecastRoutes, n = 7, platforms = samples) => {
+    const doc = { windows: { day: { platforms: [{ key: "a", credits: 99 }] } }, generatedAt: "2026-12-17T16:15:00Z",
+      creditHistory: Array.from({ length: n }, () => ({ platforms })) };
+    return textOf(byClass(usageSection.type({ ...usageSection.props, doc, routes }), "dcp-forecast"));
+  };
+  const summary = forecast();
+  ok("总池预测去重共享钱包和重复观测，排除未知、过期及无计量读数", summary.includes("剩余 100 分") &&
+    summary.includes("日均 20 分") && summary.includes("约 5 天") && summary.includes("2 个钱包") && summary.includes("共享钱包"));
+  ok("按上海日期推算，今日用量单列，按钱包显示临期与低余额风险", summary.includes("预计 2026-12-23 用完") &&
+    summary.includes("今日已用 99 分") && summary.includes("约 8 天") && summary.includes("约 2 天") &&
+    summary.includes("预计 3 天内用完") && summary.includes("估算 最近一笔 2026-12-19 到期") && summary.includes("部分积分可能先到期"));
+  ok("共享钱包按槽累加直扣，避免遗漏其他槽的实际消耗", forecast(forecastRoutes.slice(0, 2), 3,
+    [{ key: "a", credits: 12, directCredits: 12 }, { key: "b", credits: 8, directCredits: 8 }]).includes("约 4 天"));
+  ok("余额未知、零余额、无消耗和样本不足分别展示，兼容旧版本", forecast([]).includes("暂无可预测") &&
+    forecast([{ key: "a", remaining: 0 }]).includes("余额已用完") && forecast(undefined, 7, []).includes("近期无消耗") &&
+    forecast(undefined, 2).includes("需至少 3 天记录") && !forecast(undefined, 2).includes("预计 2026-") &&
+    !byClass(renderHealth(), "dcp-forecast").length);
+  ok("预测对极快和极慢消耗不显示零天或遥远的日期", forecast([{ key: "a", remaining: 0.1 }]).includes("不到 0.1 天") &&
+    forecast([{ key: "a", remaining: 999999 }]).includes("超过 365 天"));
   const days = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0], [0, 0], [0, 0]]
     .map(([served, failed], i) => ({ date: "2026-12-1" + i, served, failed }));
   const health = renderHealth([{ key: "sample", days, served: 2, failed: 2, successRate: 50 }]);
