@@ -217,7 +217,8 @@ mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v53 名称变体
 
 // ux-v54：面板「永久熔断」与 CodeArts 假当日桶的回归闸。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function breakerSnapshot(now = Date.now())", "熔断快照按 TTL 过滤");
-mustContain(path.join(ROOT, "lib/shared/pool.js"), "broken: breakerSnapshot(),", "状态接口改用 TTL 过滤后的快照");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "broken: breakerSnapshot(now),", "状态接口按排名使用的时间过滤冷却快照");
+mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "生成响应时跨过到期点", "冷却快照与排名的时间一致性断言在位");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function expiringToday(credit, now)", "当日桶判据 expiringToday 在位");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "r.endTimeMs <= dayEndMs", "CodeArts 只把今天到期的余额标成当日桶");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v54 已过期的熔断条目不进状态快照", "熔断快照 TTL 断言在位");

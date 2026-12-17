@@ -25,6 +25,7 @@ import {
   noteRouteFailure,
   noteRouteSuccess,
   breakerSnapshot,
+  breakerReport,
   expiringToday,
   inflightReleasePlan,
   openWindowPlan,
@@ -1448,6 +1449,40 @@ if (failed > 0) {
     doc = await status();
     ok("冷却中的路由仍在目录，但退出正常尝试序列", model(doc).routes.includes(a) &&
       model(doc).attemptOrder?.includes(a) === false && !order().includes(a));
+    const hit = doc.pool.broken.find(item => item.key === a);
+    const realNow = Date.now;
+    try {
+      Date.now = () => hit.at + 59_999;
+      ok("冷却到期前 1ms 仍不可选", !order().includes(a) &&
+        breakerReport().some(item => item.route === a && item.leftMs === 1));
+      let firstRead = true;
+      Date.now = () => {
+        const offset = firstRead ? 59_999 : 60_001;
+        firstRead = false;
+        return hit.at + offset;
+      };
+      doc = await status();
+      ok("生成响应时跨过到期点，排名、模型和冷却快照仍按同一时刻判定",
+        !row(doc, a).consumeRank && !model(doc).attemptOrder.includes(a) &&
+        doc.pool.broken.some(item => item.key === a && item.leftMs === 1));
+      Date.now = () => hit.at + 60_000;
+      doc = await status();
+      ok("到期瞬间同时恢复模型尝试顺序、全池排名并移除冷却", order().includes(a) &&
+        model(doc).attemptOrder.includes(a) && row(doc, a).consumeRank > 0 &&
+        !doc.pool.broken.some(item => item.key === a));
+      noteRouteFailure("report-edge", "quota");
+      noteRouteFailure("snapshot-edge", "quota");
+      Date.now = () => hit.at + 120_000;
+      ok("冷却快照不返回剩余 0ms 的条目",
+        !breakerSnapshot().some(item => item.key === "snapshot-edge"));
+      noteRouteFailure("report-edge", "quota");
+      Date.now = () => hit.at + 180_000;
+      ok("到期时错误报告不再提示等待", !breakerReport().some(item => item.route === "report-edge"));
+    } finally {
+      Date.now = realNow;
+      clearBreakers("snapshot-edge");
+      clearBreakers("report-edge");
+    }
     noteRouteSuccess(a);
     // 同样有模型，无计量的正常路由不能在概览里丢排名；没有任何可选模型则不应占位。
     const noModel = registerPoolRoute({ ...fakeRoute("no-model", 0, reading("none")), models: () => [] });
