@@ -288,6 +288,13 @@ try {
   ok("有模型但不返回读数的路由直接可见，零余额仍可折叠",
     !!unmetered && textOf(unmetered).includes("暂无读数") && byClass(panel(), "dcp-route-card").length === 4);
   fixture.pool.routes.pop();
+  fixture.pool.routes.push({ key: "offline", modelCount: 1, fallbackReason: "offline", includedInTotal: false },
+    { key: "unknown", modelCount: 1, creditsUnknown: true, remaining: 0, fallbackReason: "unknown", includedInTotal: false });
+  const problemCard = key => byClass(panel(), "dcp-route-card").find(n => textOf(n).includes(key));
+  ok("未登录的路由默认可见，并解释为何未排名", textOf(problemCard("offline")).includes("未登录"));
+  ok("接口明确标记余额未知时，附带的 0 不显示为真实余额", textOf(problemCard("unknown")).includes("余额未知") &&
+    textOf(byClass(problemCard("unknown"), "dcp-row__num")) === "—");
+  fixture.pool.routes = fixture.pool.routes.slice(0, -2);
   nodes(overview).find((n) => n.props?.id === "dcp-tab-usage").props.onClick();
   const usageSection = nodes(panel()).find(n => n.type?.name === "PoolUsageSection");
   const renderHealth = health => usageSection.type({ ...usageSection.props, doc: { windows: { day: {} }, health } });
@@ -304,6 +311,9 @@ try {
   nodes(overview).find((n) => n.props?.id === "dcp-tab-models").props.onClick();
   byClass(panel(), "dcp-lib__row")[0].props.onClick();
   const chips = byClass(byClass(panel(), "dcp-lib__sub"), "dcp-lib__chip").map(textOf);
+  const modelTimer = nodes(byClass(panel(), "dcp-lib__sub")).find(n => n.type?.name === "BreakerCountdown");
+  ok("模型库展开后冷却路由也显示实时剩余秒数", modelTimer?.props.leftMs === 60_000 &&
+    textOf(renderComponent(modelTimer)()).includes("60s"));
   ok("模型顺序使用预览，保留备选说明与未编号的冷却路由",
     chips[0] === "#1 b · 上次使用" && chips[1] === "#2 a" &&
     chips[2] === "#3 d · 备选 · 余额耗尽" && chips[3] === "c · 冷却中", chips);
@@ -315,6 +325,15 @@ try {
   ok("仅有旧余额时侧栏显示暂无读数", textOf(byClass(sidebar(), "dcp-side__value")) === "—");
   fixture.pool.routes = [{ key: "a", remaining: 0, includedInTotal: true, fallbackReason: "empty" }];
   ok("已确认零余额时侧栏显示 0", textOf(byClass(sidebar(), "dcp-side__value")) === "0");
+  fixture.pool.routes = [{ key: "unmetered", modelCount: 2, consumeRank: 1, includedInTotal: false }];
+  ok("所有渠道都不提供读数时侧栏不显示零余额", textOf(byClass(sidebar(), "dcp-side__value")) === "—");
+  nodes(panel()).find(n => n.props?.id === "dcp-tab-overview").props.onClick();
+  ok("无计量但有可用模型时概览不一直显示探测中", textOf(byClass(panel(), "dcp-total__sub")).includes("可用模型") &&
+    !textOf(byClass(panel(), "dcp-total__sub")).includes("探测中"));
+  fixture.pool.routes = [{ key: "bad", remaining: 0, error: "offline" }];
+  ok("旧宿主失败附带的零值不计作可用读数", textOf(byClass(sidebar(), "dcp-side__value")) === "—");
+  fixture.pool.routes = [{ key: "free", syntheticBalance: true, includedInTotal: false }];
+  ok("免费无限量渠道不显示缺少读数", textOf(byClass(sidebar(), "dcp-side__value")) === "不限额");
   ok("no :hover rule sets outline:2px", !/:hover[^{]*\{[^}]*outline\s*:\s*2px/.test(clientJs));
 } catch (error) {
   ok("client VM sandbox execution", false, error instanceof Error ? error.stack || error.message : String(error));

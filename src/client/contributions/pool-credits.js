@@ -55,6 +55,7 @@
 		routeStaleHint: '上游暂时连不上，显示的是上一次成功读取的余额',
 		routeCreditsUnknown: '余额未知',
 		routeNoReading: '暂无读数',
+		noMeteredRoutes: '当前路由未提供余额，可在模型库查看可用模型',
 		routeCreditsUnknownHint: '暂未读到实时余额，点击刷新重试',
 		triggerHint: '查看积分池剩余额度、渠道路由与套餐明细',
 		remaining: '积分池可用余额',
@@ -305,6 +306,7 @@
 		routeStaleHint: 'upstream unreachable; showing the last good reading',
 		routeCreditsUnknown: 'Balance unknown',
 		routeNoReading: 'No reading',
+		noMeteredRoutes: 'No balance reported. See available models in the library.',
 		routeCreditsUnknownHint: 'Live balance not available yet; click Refresh to retry',
 		triggerHint: 'Show pooled credits, routes and package details',
 		remaining: 'Available Pool Credits',
@@ -639,6 +641,39 @@
 
 		let inFlight = null;
 		let forcePending = false;
+		let readers = 0;
+		// 冷却属于共享快照。切页或仅剩侧栏时，最近一次到期仍需从宿主取回新的尝试顺序。
+		let breakerDeadline = 0;
+		let breakerTimer = null;
+		function cancelBreakerRefresh() {
+			if (breakerTimer !== null) clearTimeout(breakerTimer);
+			breakerTimer = null;
+			breakerDeadline = 0;
+			document.removeEventListener('visibilitychange', refreshDueBreakers);
+		}
+		function refreshDueBreakers() {
+			if (!breakerDeadline || Date.now() < breakerDeadline) return;
+			if (document.visibilityState === 'hidden') {
+				document.addEventListener('visibilitychange', refreshDueBreakers);
+				return;
+			}
+			cancelBreakerRefresh();
+			void loadPool(false);
+		}
+		function scheduleBreakerRefresh() {
+			cancelBreakerRefresh();
+			const broken = shared.doc?.pool?.broken;
+			if (!readers || !Array.isArray(broken)) return;
+			let first = Infinity;
+			for (const item of broken) {
+				const left = Number(item?.leftMs);
+				if (left > 0 && left < first) first = left;
+			}
+			if (!Number.isFinite(first)) return;
+			breakerDeadline = shared.at + first;
+			// 概览倒计时可先通知，同一批到期只消费一次。没有挂载倒计时时由超时兜底。
+			breakerTimer = setTimeout(refreshDueBreakers, Math.max(0, breakerDeadline - Date.now()) + 800);
+		}
 		function loadPool(force) {
 		if (inFlight !== null) {
 		if (force === true) forcePending = true;
@@ -654,6 +689,7 @@
 		const v = await r.json().catch(() => undefined);
 		if (!isPoolDoc(v)) throw new Error('unexpected payload');
 		patch({ doc: v, at: Date.now(), error: '' });
+		scheduleBreakerRefresh();
 		})
 		.catch((e) => { patch({ error: errMsg(e, null, REQUEST_TIMEOUT_MS) }); })
 		.finally(() => {
@@ -755,19 +791,38 @@
 		clearTimeout(to);
 		}
 		}
+		// 部分渠道失败时仍返回数字占位。过期但明确标记为上次有效的读数保留展示。
+		function routeRemaining(r) {
+			if (!r || r.signedOut || r.creditsUnknown || r.fallbackReason === 'unknown' || r.fallbackReason === 'offline' ||
+				(!r.stale && (r.error || r.fallbackReason === 'error'))) return NaN;
+			const raw = r.remaining;
+			return raw == null || raw === '' ? NaN : Number(raw);
+		}
+		function countedRoute(r) {
+			return r && r.includedInTotal !== false && !r.creditsUnknown && !r.error && !r.stale && !r.signedOut &&
+				(!r.fallbackReason || r.fallbackReason === 'empty');
+		}
+		function poolHasReading(doc, routes) {
+			const total = Number(doc?.credits?.total);
+			return Number.isFinite(total) && (total !== 0 || doc?.credits?.accounts?.length > 0 ||
+				routes.some(r => countedRoute(r) && Number.isFinite(routeRemaining(r))));
+		}
 		async function copySummary(t) {
 		const s = shared.doc;
 		if (s === undefined) return false;
 		const routes = Array.isArray(s.pool && s.pool.routes) ? s.pool.routes : [];
+		const unlimited = routes.some(r => r?.syntheticBalance && !r.fallbackReason) && s.credits.total === 0;
 		const lines = [
 		t('panelTitle'),
-		t('remaining') + ': ' + fmt(s.credits && s.credits.total),
+		t('remaining') + ': ' + (unlimited ? t('unlimitedQuota') : poolHasReading(s, routes) ? fmt(s.credits.total) : '—'),
 		t('models', { count: Array.isArray(s.models) ? s.models.length : 0 }) + ' / ' + t('routes', { count: routes.length }),
 		t('order') + ': ' + ((s.pool && s.pool.voucherFirst) === true ? t('orderVoucher') : t('orderCredits')),
 		];
 		for (const r of routes) {
-		const omitted = r && r.includedInTotal === false && Number.isFinite(r.remaining);
-		lines.push('  - ' + String((r && (r.displayName || r.key)) || '?') + '  ' + fmt(r && r.remaining) + (omitted ? ' · ' + t('excludedBalance') : ''));
+		const amount = routeRemaining(r);
+		const omitted = r && r.includedInTotal === false && Number.isFinite(amount);
+		const value = r?.syntheticBalance && !r.fallbackReason ? t('unlimitedQuota') : fmt(amount);
+		lines.push('  - ' + String((r && (r.displayName || r.key)) || '?') + '  ' + value + (omitted ? ' · ' + t('excludedBalance') : ''));
 		if (r && r.voucher === true && (Array.isArray(r.coupons) || Number.isFinite(Number(r.maxBudget)))) {
 		lines.push('      ' + t('voucherBalance') + ' · ' + t('voucherBudget', { value: fmt(r.maxBudget) }) + ' · ' + t('voucherSpend', { value: fmt(r.spend) }) + (Array.isArray(r.coupons) ? ' · ' + t('coupons', { count: r.coupons.length }) : ''));
 		}
@@ -825,9 +880,12 @@
 			})();
 		const lastVisAtRef = react.useRef(0);
 		react.useEffect(() => {
+		readers += 1;
+		if (readers === 1 && shared.doc) scheduleBreakerRefresh();
 		if (shared.doc === undefined && !shared.busy) void loadPool(false);
 		if (shared.prefs === undefined) void loadPrefs();
 		ensureStyle();
+		return () => { if (--readers === 0) cancelBreakerRefresh(); };
 		}, []);
 		react.useEffect(() => {
 		if (live !== true) return undefined;
@@ -1087,11 +1145,6 @@
 			panelTimersRef.current.clear();
 		};
 		react.useEffect(() => () => clearLater(), []);
-		const breakerZeroTimerRef = react.useRef(null);
-		const onBreakerZero = react.useCallback(() => {
-			if (breakerZeroTimerRef.current !== null) return;
-			breakerZeroTimerRef.current = later(() => { breakerZeroTimerRef.current = null; void loadPool(false); }, 800);
-		}, []);
 		const toastTimerRef = react.useRef(null);
 		const claimTimerRef = react.useRef(null);
 		const copiedTimerRef = react.useRef(null);
@@ -1214,19 +1267,17 @@
 		const accounts = doc === undefined ? [] : (Array.isArray(doc.credits && doc.credits.accounts) ? doc.credits.accounts : []);
 		const routes = doc === undefined ? [] : (Array.isArray(doc.pool && doc.pool.routes) ? doc.pool.routes : []);
 		// 旧版宿主没有 includedInTotal，沿用其原有展示口径。
-		const countedRoutes = routes.filter((r) => r && r.includedInTotal !== false);
+		const countedRoutes = routes.filter(countedRoute);
 		const models = doc === undefined ? 0 : (Array.isArray(doc.models) ? doc.models.length : 0);
 		const voucherFirst = (doc && doc.pool && doc.pool.voucherFirst) === true;
 		const isOff = doc !== undefined && doc.active === false;
 		const isStale = doc !== undefined && st.at > 0 && (Date.now() - st.at) > STALE_MS;
 		const hasError = st.error !== '';
 		const hasSynthetic = routes.some((r) => r && r.syntheticBalance === true && !r.fallbackReason);
-		const emptyCredits = doc !== undefined && !hasSynthetic && (!Number.isFinite(total) ||
-			(total === 0 && accounts.length === 0 && !countedRoutes.some((r) => Number.isFinite(r.remaining))));
+		const emptyCredits = doc !== undefined && !hasSynthetic && !poolHasReading(doc, routes);
 		let maxRemaining = 0;
 		for (const r of routes) {
-			const rawR = r && r.remaining;
-			const n = (rawR === null || rawR === undefined || rawR === '') ? NaN : Number(rawR);
+			const n = routeRemaining(r);
 			if (Number.isFinite(n) && n > maxRemaining) maxRemaining = n;
 		}
 		const q = String(query || '').trim().toLowerCase();
@@ -1624,7 +1675,8 @@
 		),
 		distBar,
 		(isOff || emptyCredits) ? react.createElement('div', { className: 'dcp-total__sub' },
-			isOff ? t('disabledHint') : t('probing'),
+			isOff ? t('disabledHint') : st.busy ? t('probing') : routes.length === 0 ? t('noRoutes')
+				: models > 0 && routes.some(r => r?.consumeRank > 0) ? t('noMeteredRoutes') : t('routeCreditsUnknownHint'),
 			(!isOff && routes.length === 0 && !addOpen) ? react.createElement('button', {
 				type: 'button', className: 'dcp-btn dcp-btn--xs dcp-btn--primary', style: { marginLeft: '8px' },
 				onClick: () => { setAddOpen(true); void addReload(); },
@@ -1671,17 +1723,17 @@
 		const nm = routeNameByKey.get(k) || k;
 		return react.createElement('span', { className: 'dcp-brkbar__chip', key: k, title: k + ' · ' + String((b && b.kind) || '') },
 		react.createElement('span', null, nm),
-		react.createElement(BreakerCountdown, { leftMs: b && b.leftMs, fetchedAt: st.at, kind: b?.kind === 'quota' ? t('breakerQuota') : b?.kind, onZero: onBreakerZero }),
+		react.createElement(BreakerCountdown, { leftMs: b && b.leftMs, fetchedAt: st.at, kind: b?.kind === 'quota' ? t('breakerQuota') : b?.kind, onZero: refreshDueBreakers }),
 		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', disabled: brkBusy !== '', onClick: () => void onResetBreaker(k) }, t('breakerClearOne')),
 		);
 		})),
 		);
 		// 有可选模型且未报告异常的路由可能不提供余额。缺少读数不代表余额为零。
-		const listedWithoutBalance = r => Number(r?.modelCount) > 0 && !r.fallbackReason && !r.signedOut;
+		const listedWithoutBalance = r => Number(r?.modelCount) > 0 && !r.fallbackReason && !r.signedOut && !r.creditsUnknown && !r.error;
 		const filteredRoutes = routes.filter((r) => {
-			const rawRem = r && r.remaining;
-			const rem = (rawRem === null || rawRem === undefined || rawRem === '') ? NaN : Number(rawRem);
-			return (Number.isFinite(rem) ? rem > 0 : listedWithoutBalance(r)) || Boolean(r && (r.balanceOwner || r.error || r.creditsUnknown || r.stale || r.syntheticBalance)) || brokenKeys.has(String(r && r.key));
+			const rem = routeRemaining(r);
+			return (Number.isFinite(rem) ? rem > 0 : Number(r?.modelCount) > 0) ||
+				Boolean(r && (r.balanceOwner || r.error || r.creditsUnknown || r.stale || r.syntheticBalance)) || brokenKeys.has(String(r && r.key));
 		});
 		const visibleRoutes = showAllRoutes ? routes : filteredRoutes;
 		const hiddenRouteCount = routes.length - filteredRoutes.length;
@@ -1706,8 +1758,7 @@
 		})();
 		const routeRows = visibleRoutes.map((r) => {
 		const rKey = String((r && r.key) || '');
-		const rawRem = r && r.remaining;
-		const remain = (rawRem === null || rawRem === undefined || rawRem === '') ? NaN : Number(rawRem);
+		const remain = routeRemaining(r);
 		const hasNum = Number.isFinite(remain);
 		const err = r && r.error;
 		const brk = brokenByKey.get(rKey);
@@ -1716,24 +1767,26 @@
 		const hasToday = (r && r.expiringToday === true) || (Number.isFinite(Number(r && r.expiring)) && Number(r.expiring) > 0 && r.expiringAt !== undefined);
 		const rank = Number.isFinite(Number(r && r.consumeRank)) ? Number(r.consumeRank) : 0;
 		const isRouteOpen = openRouteKey === rKey && rKey !== '';
-		const unknownCredits = r && r.creditsUnknown === true && !hasNum;
+		const unknownCredits = r?.creditsUnknown === true || r?.fallbackReason === 'unknown';
+		const offline = r?.signedOut === true || r?.fallbackReason === 'offline';
 		const low = hasNum && remain > 0 && remain < LOW_CREDIT;
 		const totalN = Number(r && r.total);
 		const width = hasNum && Number.isFinite(totalN) && totalN > 0 ? Math.max(0, Math.min(100, (remain / totalN) * 100)) : pct(hasNum ? remain : 0, maxRemaining);
 		const barClass = err || brk ? 'dcp-row__barfill dcp-row__barfill--err' : (low ? 'dcp-row__barfill dcp-row__barfill--low' : 'dcp-row__barfill');
-		const dotClass = err || brk ? 'dcp-row__dot dcp-row__dot--err' : (low || unknownCredits || (r && r.stale === true) ? 'dcp-row__dot dcp-row__dot--warn' : (isBurning ? 'dcp-row__dot dcp-pulse' : 'dcp-row__dot'));
+		const dotClass = err || brk ? 'dcp-row__dot dcp-row__dot--err' : (low || offline || unknownCredits || (r && r.stale === true) ? 'dcp-row__dot dcp-row__dot--warn' : (isBurning ? 'dcp-row__dot dcp-pulse' : 'dcp-row__dot'));
 		const est = r && r.expiryEstimated === true;
 		const policyText = r && r.expiryPolicy ? String(r.expiryPolicy) : '';
 		const noteText = r && r.expiryNote ? String(r.expiryNote) : '';
 		const expTitle = [r && r.expiry ? clockIso(r.expiry) : '', noteText, policyText].filter(Boolean).join(String.fromCharCode(10));
-		const remainStr = hasNum ? fmt(remain) + (Number.isFinite(totalN) && totalN > 0 ? ' / ' + fmt(totalN) : '') : (r && r.syntheticBalance === true ? t('unlimitedQuota') : (listedWithoutBalance(r) ? t('routeNoReading') : '—'));
+		const remainStr = hasNum ? fmt(remain) + (Number.isFinite(totalN) && totalN > 0 ? ' / ' + fmt(totalN) : '') : (r?.syntheticBalance && !r.fallbackReason ? t('unlimitedQuota') : (listedWithoutBalance(r) ? t('routeNoReading') : '—'));
 		const tags = [
 			isBurnFirst ? react.createElement('span', { key: 'bf', className: 'dcp-tag dcp-tag--burn' }, t('burnFirstBadge')) : null,
 			r && r.voucher === true ? react.createElement('span', { key: 'v', className: 'dcp-tag dcp-tag--voucher' }, t('voucher')) : null,
-			r && r.syntheticBalance === true ? react.createElement('span', { key: 'syn', className: 'dcp-tag dcp-tag--ok' }, t('unlimitedQuota')) : null,
+			r?.syntheticBalance && !r.fallbackReason ? react.createElement('span', { key: 'syn', className: 'dcp-tag dcp-tag--ok' }, t('unlimitedQuota')) : null,
 			hasToday ? react.createElement('span', { key: 'td', className: 'dcp-tag dcp-tag--warn', title: clockIso(r.expiringAt) }, t('burnToday', { value: fmt(r.expiring) })) : null,
 			isBurning ? react.createElement('span', { key: 'bn', className: 'dcp-tag dcp-tag--burn' }, t('burningNow')) : null,
 			brk ? react.createElement('span', { key: 'bk', className: 'dcp-tag dcp-tag--err', title: String(brk.kind || '') }, brk.kind === 'quota' ? t('breakerQuota') + ' · ' : '', react.createElement(BreakerCountdown, { leftMs: brk.leftMs, fetchedAt: st.at, kind: brk.kind === 'quota' ? t('breakerQuota') : brk.kind, format: t })) : null,
+			offline ? react.createElement('span', { key: 'off', className: 'dcp-tag dcp-tag--warn' }, t('fallback_offline')) : null,
 			err ? react.createElement('span', { key: 'er', className: 'dcp-tag dcp-tag--err', title: String(err) }, t('routeError')) : (unknownCredits ? react.createElement('span', { key: 'uk', className: 'dcp-tag dcp-tag--warn', title: t('routeCreditsUnknownHint') }, t('routeCreditsUnknown')) : (low ? react.createElement('span', { key: 'lw', className: 'dcp-tag dcp-tag--warn' }, t('lowCredit')) : null)),
 			sameAccountKeys[rKey] !== undefined
 				? react.createElement('span', { key: 'sa', className: 'dcp-tag dcp-tag--warn', title: t('sameAccountHint', { keys: sameAccountKeys[rKey].join(' / ') }) }, t(r.includedInTotal ? 'countedOnce' : 'sameAccount'))
@@ -1970,14 +2023,17 @@
 		...(shownRoutes.length > 0 ? shownRoutes : labels).map((rk, rkIdx) => {
 		const rkStr = String(rk);
 		const isLatch = activeLatch !== '' && rkStr === activeLatch;
-		const cooling = attempts && rkIdx >= attempts.length;
+		const breaker = brokenByKey.get(rkStr);
+		const cooling = attempts ? rkIdx >= attempts.length : !!breaker;
 		const prefix = attempts && !cooling ? '#' + (rkIdx + 1) + ' ' : '';
 		const reason = fallbackByKey.get(rkStr);
 		const state = cooling ? t('libCooling') : (reason ? t('fallback_' + reason) : '');
 		return react.createElement('span', {
 		key: rkStr + ':' + rkIdx,
 		className: isLatch && !cooling && !reason ? 'dcp-lib__chip dcp-lib__chip--latch' : 'dcp-lib__chip',
-		}, prefix + (routeNameByKey.get(rkStr) || rkStr), state ? ' · ' + state : '', isLatch ? ' · ' + t('libLatch') : '');
+		}, prefix + (routeNameByKey.get(rkStr) || rkStr), state ? ' · ' + state : '',
+		cooling && breaker?.leftMs > 0 ? react.createElement(BreakerCountdown, { leftMs: breaker.leftMs, fetchedAt: st.at }) : null,
+		isLatch ? ' · ' + t('libLatch') : '');
 		}),
 		ctxK > 0 ? react.createElement('span', { className: 'dcp-lib__rate' }, t('libCtx', { k: ctxK })) : null,
 		mId !== '' ? react.createElement('button', {
@@ -2148,8 +2204,7 @@
 		const sideRoutes = doc === undefined ? [] : (Array.isArray(doc.pool && doc.pool.routes) ? doc.pool.routes : []);
 		const sideBroken = doc === undefined ? [] : (Array.isArray(doc.pool && doc.pool.broken) ? doc.pool.broken : []);
 		const sideSynthetic = sideRoutes.some((r) => r && r.syntheticBalance === true && !r.fallbackReason);
-		const noReading = total === 0 && !sideSynthetic && sideRoutes.some((r) => r && r.fallbackReason) &&
-			!sideRoutes.some((r) => r && r.includedInTotal === true);
+		const noReading = doc !== undefined && !sideSynthetic && !poolHasReading(doc, sideRoutes);
 		const sideAmount = noReading ? '—' : (sideSynthetic && total === 0 ? t('unlimitedQuota') : fmt(total));
 		const isOff = doc !== undefined && doc.active === false;
 		const hasError = st.error !== '' && doc === undefined;
