@@ -2,7 +2,7 @@
 
 ## 必须遵守：插件更新后同步上传 GitHub
 
-本仓库镜像在 **https://github.com/daybyday66/dsh-camel-pool**（private）。用户要求：**每次插件改动都要同步上去**。
+本仓库镜像在 **https://github.com/daybyday66/dsh-camel-pool**（2026-12-17 核实为公开仓库）。用户要求：**每次插件改动都要同步上去**。
 
 ### 一条命令
 
@@ -27,7 +27,7 @@ npm run sync        # = node scripts/gh-push.mjs
 
 - `git push` 走不通时不要用 `--force` 硬试；直接 `npm run sync`。
 - 若远端 `main` 与本地 SHA 不一致且本地没有该提交对象，脚本会自动回退为全量重建（`force: true`）。
-- 仓库是 private，链接未登录时返回 404，属正常。
+- 仓库可见性可能变更，发布前留意提交内容，避免包含本地配置、凭据或原始日志。
 
 ## 其它
 
