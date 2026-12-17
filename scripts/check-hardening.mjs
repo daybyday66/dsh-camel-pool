@@ -143,8 +143,7 @@ mustContain("lib/providers/pool/index.js", "cancelled.catch(() => {});", "probe 
 mustContain("lib/providers/pool/index.js", "kind });", "失败路由带分类");
 mustContain("lib/providers/pool/index.js", "const routeFetch = typeof entry.route.fetch === \"function\" ? entry.route.fetch : directFetch;", "池转发兜底直连（billion-context 接管全局 fetch 后不再被本地 422）");
 mustContain("lib/providers/pool/classifier.js", "function localGateRefusal(status, text)", "本机拦截层（bili gate）单独可辨识");
-// ux-v71：匿名线路（authless）四层贯通 —— 任何一层回退，Kilo 这类不校验 Authorization
-// 的网关都会重新 401（实测：空 Bearer 判非法令牌，不带头发 200）。
+// 匿名线路（authless）须贯通注册表、路由、转发和面板，避免向上游发送空 Bearer。
 mustContain("lib/channel-registry.js", "authless: true } : {}", "authless 从注册表读取侧透传");
 mustContain("lib/channel-registry.js", "匿名线路（无需密钥）", "authless 凭据提示改为无需密钥");
 mustContain("lib/providers/pool/custom-routes.js", "entry.authless === true ? async () => \"\" : readKey", "authless 线路 token() 恒为空串");
