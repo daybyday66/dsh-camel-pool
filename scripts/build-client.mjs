@@ -25,6 +25,8 @@ const PART_FILES = [
   "contributions/trae.js",
   "contributions/qoder.js",
   "contributions/panel.js",
+  "styles/pool-credits.js",
+  "pool/usage-view.js",
   "contributions/pool-credits.js",
   "contributions/codearts.js",
   "styles/polish.js",

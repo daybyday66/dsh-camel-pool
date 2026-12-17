@@ -1021,10 +1021,15 @@ if (failed > 0) {
       { gMerged: gMerged?.poolId, gUnmerged: gUnmerged?.poolId, gUnknown });
 
     let createPoolAdapter;
+    // 可显式提供宿主依赖目录。指定后若仍缺依赖应让测试失败，避免误报覆盖。
+    if (process.env.DSH_HOST_DEPS_DIR) {
+      const { installHostDeps } = await import("./_paths.mjs");
+      installHostDeps();
+    }
     try {
       ({ createPoolAdapter } = await import("../lib/providers/pool/index.js"));
     } catch (err) {
-      if (err?.code === "ERR_MODULE_NOT_FOUND") {
+      if (err?.code === "ERR_MODULE_NOT_FOUND" && !process.env.DSH_HOST_DEPS_DIR) {
         console.log("[core] skip: createPoolAdapter（可选 peer 依赖未安装）");
       } else {
         throw err;
@@ -1214,6 +1219,275 @@ if (failed > 0) {
     relEarly();
     relHang();
     clearBreakers();
+  }
+}
+
+// ── DuMate 类路由：不可用/未知余额透出错误，不填历史余额，恢复后自愈 ───────────
+{
+  const holder = {
+    doc: {
+      status: "unavailable",
+      credits: { accounts: [] },
+      creditsUnknown: true,
+      error: "DuMate 桌面端未运行",
+    },
+  };
+  const relUnknown = registerPoolRoute({
+    ...fakeRoute("dm-unknown", 5, holder.doc),
+    credits: async () => holder.doc,
+  });
+  try {
+    const beforeDoc = await poolStatusDocument({ refresh: false });
+    const baseTotal = beforeDoc.credits.total;
+
+    await refreshPoolCredits({ force: true, only: ["dm-unknown"] });
+    const s1 = await poolStatusDocument({ refresh: false });
+    const r1 = s1.pool.routes.find((r) => r.key === "dm-unknown");
+    ok("冷启动不可用：透出 error 与 creditsUnknown，不填历史余额",
+      r1?.error === "DuMate 桌面端未运行" &&
+      r1?.creditsUnknown === true &&
+      r1?.remaining === undefined &&
+      r1?.stale === false &&
+      r1?.lastGoodAt === undefined &&
+      s1.credits.total === baseTotal,
+      { r1, total: s1.credits.total, baseTotal });
+
+    holder.doc = {
+      status: "ok",
+      credits: { remain: 6072.16, total: 6100, accounts: [] },
+    };
+    await refreshPoolCredits({ force: true, only: ["dm-unknown"] });
+    const s2 = await poolStatusDocument({ refresh: false });
+    const r2 = s2.pool.routes.find((r) => r.key === "dm-unknown");
+    ok("恢复在线：清除 error/creditsUnknown/stale，余额入池合计",
+      r2?.error === undefined &&
+      r2?.creditsUnknown === false &&
+      r2?.stale === false &&
+      r2?.remaining === 6072.16 &&
+      typeof r2?.lastGoodAt === "string" &&
+      Math.abs(s2.credits.total - (baseTotal + 6072.16)) < 0.01,
+      { r2, total: s2.credits.total, baseTotal });
+    const goodAt = r2?.lastGoodAt;
+
+    holder.doc = {
+      status: "ok",
+      credits: { accounts: [] },
+      creditsUnknown: true,
+      error: "http 502",
+    };
+    await refreshPoolCredits({ force: true, only: ["dm-unknown"] });
+    const s3 = await poolStatusDocument({ refresh: false });
+    const r3 = s3.pool.routes.find((r) => r.key === "dm-unknown");
+    ok("瞬时错误：保留上次成功余额并标记 stale + error",
+      r3?.remaining === 6072.16 &&
+      r3?.stale === true &&
+      r3?.error === "http 502" &&
+      r3?.lastGoodAt === goodAt,
+      r3);
+
+    holder.doc = {
+      status: "unavailable",
+      credits: { accounts: [] },
+      creditsUnknown: true,
+      error: "DuMate 桌面端未运行",
+    };
+    await refreshPoolCredits({ force: true, only: ["dm-unknown"] });
+    const s4 = await poolStatusDocument({ refresh: false });
+    const r4 = s4.pool.routes.find((r) => r.key === "dm-unknown");
+    ok("切回离线：清空余额不回填历史，保留 error 与 creditsUnknown",
+      r4?.remaining === undefined &&
+      r4?.error === "DuMate 桌面端未运行" &&
+      r4?.creditsUnknown === true &&
+      r4?.stale === false,
+      r4);
+  } finally {
+    relUnknown();
+  }
+}
+
+// 同号只影响积分汇总，不删除候选。用同一模型逐次改快照，验证刷新后的选择。
+{
+  const status = (opts = {}) => poolStatusDocument({ refresh: false, merge: true, ...opts });
+  const before = await status();
+  const reading = (userId, remaining = 100) => ({
+    status: "signed-in", identity: { userId },
+    credits: { remaining, accounts: [{ remain: remaining }] },
+  });
+  const docs = new Map();
+  const add = (key, userId, kind = "wallet") => {
+    docs.set(key, reading(userId));
+    return registerPoolRoute({ ...fakeRoute(key, 6), kind, credits: async () => {
+      const doc = docs.get(key);
+      if (doc instanceof Error) throw doc;
+      return doc;
+    } });
+  };
+  const a = "wallet-a", b = "wallet-b";
+  const release = [add(a, "shared"), add(b, "shared")];
+  const refresh = async (...only) => {
+    await refreshPoolCredits({ force: true, only });
+    return status();
+  };
+  const delta = (doc) => Math.round((doc.credits.total - before.credits.total) * 100) / 100;
+  const row = (doc, key) => doc.pool.routes.find((r) => r.key === key);
+  const model = (doc) => doc.models.find((m) => m.id === MODEL);
+  const order = (opts = {}) => orderedRoutesFor(MODEL, { merge: true, ...opts }).map((r) => r.routeKey);
+  try {
+    let doc = await refresh(a, b);
+    ok("共享 100 分只计 100 分，包明细也只留一份", delta(doc) === 100 &&
+      doc.credits.accounts.length === before.credits.accounts.length + 1, delta(doc));
+    ok("同号双槽仍可见且均可调用", [a, b].every((k) => row(doc, k) && model(doc).routes.includes(k)) &&
+      row(doc, a).balanceOwner === row(doc, b).balanceOwner &&
+      [a, b].filter((k) => row(doc, k).includedInTotal).length === 1);
+    docs.set(b, reading("other"));
+    ok("两个独立账号各 100 分合计 200 分", delta(await refresh(b)) === 200);
+    docs.set(a, reading("  "));
+    docs.set(b, reading(undefined));
+    ok("两条无 ID 的等额路由独立计分", delta(await refresh(a, b)) === 200);
+    const identified = (identity, remaining) => ({ ...reading(undefined, remaining), identity });
+    docs.set(a, identified({ account: "同名", userId: " " }));
+    docs.set(b, identified({ account: "同名", userId: {} }));
+    doc = await refresh(a, b);
+    ok("昵称相同且没有有效 ID 不合并", delta(doc) === 200 &&
+      [a, b].every((k) => !row(doc, k).balanceOwner && row(doc, k).includedInTotal));
+    docs.set(a, identified({ userId: "one", walletId: 7 }));
+    docs.set(b, identified({ userId: "two", walletId: " 7 " }));
+    doc = await refresh(a, b);
+    ok("不同成员共用同一钱包只计一次，保留两张卡与两个候选", delta(doc) === 100 &&
+      [a, b].every((k) => row(doc, k).balanceOwner && model(doc).attemptOrder.includes(k)) &&
+      doc.credits.accounts.length === before.credits.accounts.length + 1, delta(doc));
+    docs.set(b, identified({ userId: "one", walletId: "8" }));
+    doc = await refresh(b);
+    ok("同一成员的两个独立钱包分别计分", delta(doc) === 200 && !row(doc, a).balanceOwner, delta(doc));
+    docs.set(b, identified({ userId: "7" }));
+    ok("钱包 ID 与用户 ID 值相同不串号", delta(await refresh(b)) === 200);
+    docs.set(a, identified({ accountId: "acct" }));
+    docs.set(b, identified({ walletId: " ", accountId: "acct" }));
+    ok("缺少有效钱包和用户 ID 时支持明确的账号 ID", delta(await refresh(a, b)) === 100);
+    docs.set(a, reading(42));
+    docs.set(b, reading(" 42 "));
+    release.push(add("wallet-c", "42", "other-kind"));
+    doc = await refresh(a, b, "wallet-c");
+    ok("同渠道兼容数字和字符串 ID，跨渠道不合并", delta(doc) === 200, delta(doc));
+    release.pop()();
+    // 同一毫秒内两个不同读数优先取低值。只在这个用例中固定时钟。
+    const clock = Date.now;
+    let tick = clock();
+    try {
+      Date.now = () => tick;
+      docs.set(b, reading(42, 120));
+      doc = await refresh(a, b);
+      ok("同毫秒冲突读数不高估", delta(doc) === 100 && row(doc, b).balanceOwner === a);
+      tick++;
+      docs.set(b, reading(42, 137.25));
+      doc = await refresh(b);
+    } finally {
+      Date.now = clock;
+    }
+    ok("仅刷一个槽后取最新有效读数和明细", delta(doc) === 137.25 &&
+      row(doc, a).balanceOwner === b && doc.credits.accounts.some((x) => x.route === b && x.remain === 137.25));
+    docs.set(b, new Error("offline"));
+    doc = await refresh(b);
+    ok("同号新读数失败，使用另一个有效槽", delta(doc) === 100 && row(doc, b).remaining === 137.25 &&
+      row(doc, b).stale && row(doc, b).balanceOwner === a);
+    docs.set(a, new Error("offline"));
+    doc = await refresh(a);
+    ok("两槽均过期保留卡片，历史余额与包明细不计入总额", delta(doc) === 0 &&
+      doc.credits.accounts.length === before.credits.accounts.length && row(doc, a).stale);
+    docs.set(a, reading("first", 15));
+    docs.set(b, reading("second", 30));
+    await refresh(a, b);
+    setLatch(MODEL, b);
+    const prior = JSON.stringify(creditBalanceReport());
+    doc = await status();
+    ok("模型预览不写入均衡记忆", prior === JSON.stringify(creditBalanceReport()));
+    const actual = order();
+    ok("首次粘性播种时预览与真实尝试顺序一致", actual.indexOf(b) < actual.indexOf(a) &&
+      JSON.stringify(model(doc).attemptOrder) === JSON.stringify(actual));
+    docs.set(b, reading("second", 0));
+    doc = await refresh(b);
+    const ahead = (list) => list?.includes(a) && list.indexOf(a) < list.indexOf(b);
+    ok("零额度即使有粘性也排到有效路由之后", ahead(order()) && ahead(model(doc).attemptOrder) &&
+      row(doc, b).fallbackReason === "empty" && !row(doc, b).consumeRank);
+    const split = await status({ merge: false });
+    const splitId = b + "/" + MODEL;
+    ok("拆分模型无其他可用槽时，仅预览并尝试自己的零余额备选",
+      split.models.find((m) => m.id === splitId)?.attemptOrder.join() === b &&
+      orderedRoutesFor(splitId, { merge: false }).map((r) => r.routeKey).join() === b);
+    // DSH_HOME 由自检创建，优先配置仅写入当前测试的临时目录。
+    writeFileSync(join(process.env.DSH_HOME, "pool-burn-first.json"), JSON.stringify({ prefer: [b] }));
+    try {
+      process.env.DSH_POOL_BURN_FIRST_DISABLE = "0";
+      doc = await status();
+      ok("手动优先不能抬升空额度路由", !row(doc, b).burnFirst && ahead(order()) && ahead(model(doc).attemptOrder));
+      docs.set(b, reading("second", 25));
+      doc = await refresh(b);
+      ok("余额恢复后手动优先重新生效", row(doc, b).burnFirst && order()[0] === b && model(doc).attemptOrder?.[0] === b);
+    } finally {
+      process.env.DSH_POOL_BURN_FIRST_DISABLE = "1";
+    }
+    docs.set(b, reading("second", 900));
+    await refresh(b);
+    docs.set(b, new Error("offline"));
+    doc = await refresh(b);
+    ok("高额旧读数不抢排，全池和模型顺序一致", ahead(order()) && ahead(model(doc).attemptOrder) &&
+      ahead(routeConsumptionOrder().map((x) => x.routeKey)) && row(doc, b).fallbackReason === "stale");
+    docs.set(b, { status: "unavailable", creditsUnknown: true, error: "offline" });
+    doc = await refresh(b);
+    ok("明确未知的余额降为备选", ahead(order()) && row(doc, b).fallbackReason === "unknown");
+    docs.set(b, { status: "ok", creditsUnknown: true });
+    doc = await refresh(b);
+    ok("无 credits 子对象时保留明确的未知标记", row(doc, b).creditsUnknown && ahead(order()));
+    docs.set(a, reading("first", 0));
+    await refresh(a);
+    ok("全为备选时仍保留可尝试的路线", [a, b].every((k) => order().includes(k)));
+    docs.set(a, { status: "ok" });
+    doc = await refresh(a);
+    ok("未提供计量的路由不按零余额处理", !row(doc, a).fallbackReason && ahead(order()));
+    noteRouteFailure(a, "capacity", 60_000);
+    doc = await status();
+    ok("冷却中的路由仍在目录，但退出正常尝试序列", model(doc).routes.includes(a) &&
+      model(doc).attemptOrder?.includes(a) === false && !order().includes(a));
+    noteRouteSuccess(a);
+    // 同样有模型，无计量的正常路由不能在概览里丢排名；没有任何可选模型则不应占位。
+    const noModel = registerPoolRoute({ ...fakeRoute("no-model", 0, reading("none")), models: () => [] });
+    try {
+      docs.set(b, reading("second", 15));
+      doc = await refresh(b, "no-model");
+      ok("无计量路由与有余额路由都参与全池排名", row(doc, a).consumeRank > 0 &&
+        row(doc, b).consumeRank > 0 && !row(doc, a).includedInTotal);
+      ok("无可选模型的路由保留余额但不占排名", !row(doc, "no-model").consumeRank &&
+        row(doc, "no-model").includedInTotal && !model(doc).attemptOrder.includes("no-model"));
+    } finally {
+      noModel();
+    }
+    const earlier = reading("first", 50);
+    earlier.credits.endTime = Date.now() + 36 * 3600_000;
+    docs.set(a, earlier);
+    docs.set(b, reading("second", 50));
+    await refresh(a, b);
+    setLatch(MODEL, b);
+    const off = { burnExpiringFirst: false };
+    ok("模型预览同步到期优先开关和粘性", ahead(model(await status()).attemptOrder) && ahead(order()) &&
+      !ahead(model(await status(off)).attemptOrder) && !ahead(order(off)));
+    const spent = () => usageDocument().windows.all.platforms.find((r) => r.key === b)?.credits ?? 0;
+    const oldSpent = spent();
+    docs.set(b, { ...reading("second", 0), error: "invalid balance" });
+    doc = await refresh(b);
+    ok("失败响应中的数字不记为消费，不计入余额", row(doc, b).fallbackReason === "error" &&
+      !row(doc, b).includedInTotal && spent() === oldSpent);
+    docs.set(b, new Error("timeout"));
+    doc = await refresh(b);
+    ok("连续失败不能将错误响应的零值标为上次成功余额", !row(doc, b).lastGoodAt &&
+      row(doc, b).remaining === undefined && !row(doc, b).consumeRank && ahead(model(doc).attemptOrder));
+    docs.set(a, { status: "ok" });
+    await refresh(a);
+    docs.set(b, { ...reading("second", 1e12), syntheticBalance: true });
+    doc = await refresh(b);
+    ok("无限量占位值不计入总额和包明细，仍有正常顺位", delta(doc) === 0 &&
+      doc.credits.accounts.length === before.credits.accounts.length && row(doc, b).consumeRank > 0);
+  } finally {
+    for (const remove of release) remove();
   }
 }
 

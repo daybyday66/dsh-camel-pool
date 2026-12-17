@@ -106,7 +106,8 @@ mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "co
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
 // ux-v65：Qoder 会话票（`drt-`）自续。缺任一条，会话一过期就只剩「等桌面 App」
 // 那条路 —— 而 `desktopClaimedBy` 规定同号只归一个槽位，第二个槽位永远等不到。
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "ux-v71"', "内核版本标记已升 ux-v71");
+const expectedPatch = "ux-v72";
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "' + expectedPatch + '"', "内核版本标记已升 " + expectedPatch);
 // ux-v69：DSH 0.3.0-rc.1 plugins.bundle.config 统一配置入口
 mustContain(path.join(ROOT, "lib/client.js"), 'key: "dsh-camel-pool"', "plugins.bundle.config 统一配置入口在位");
 // ux-v67：CodeArts 优先级仅限当天 100 签到积分
@@ -476,9 +477,9 @@ if (!fs.existsSync(changelogPath)) {
   console.error("CONTRACT FAIL: 缺少 CHANGELOG.md —— 内核版本无处可查");
 } else {
   const log = fs.readFileSync(changelogPath, "utf8");
-  if (!log.includes("ux-v19")) {
+  if (!log.includes("## 补丁 " + expectedPatch)) {
     failed++;
-    console.error("CONTRACT FAIL: CHANGELOG.md 未记录 ux-v19");
+    console.error("CONTRACT FAIL: CHANGELOG.md 未记录 " + expectedPatch);
   } else {
     console.log("[contract] ok: CHANGELOG 覆盖当前内核版本 (CHANGELOG.md)");
   }

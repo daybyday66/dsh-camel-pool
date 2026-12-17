@@ -176,6 +176,145 @@ try {
       }
     }
   }
+  // 通过真实的侧栏、页签和模型展开按钮验证生成产物。只模拟 React 状态和状态接口。
+  const fixture = {
+    credits: { total: 150, accounts: [] },
+    pool: {
+      routes: [
+        { key: "a", remaining: 100, balanceOwner: "a", includedInTotal: true, consumeRank: 1 },
+        { key: "b", remaining: 100, balanceOwner: "a", includedInTotal: false, consumeRank: 2 },
+        { key: "c", remaining: 50, includedInTotal: true },
+        { key: "d", remaining: 0, fallbackReason: "empty", includedInTotal: true },
+      ],
+      latches: { model: "b" }, broken: [{ key: "c", kind: "capacity", leftMs: 60_000 }],
+    },
+    models: [{ id: "model", routes: ["a", "b", "c", "d"], attemptOrder: ["b", "a", "d"] }],
+  };
+  reactMock.useSyncExternalStore = (_, snapshot) => ({ ...snapshot(), doc: fixture, at: Date.now() });
+  function renderComponent(node) {
+    const state = [];
+    return () => {
+      let pos = 0;
+      reactMock.useState = (init) => {
+        const i = pos++;
+        if (!(i in state)) state[i] = typeof init === "function" ? init() : init;
+        return [state[i], (next) => { state[i] = typeof next === "function" ? next(state[i]) : next; }];
+      };
+      return node.type(node.props);
+    };
+  }
+  const nodes = (el) => Array.isArray(el) ? el.flatMap(nodes)
+    : el && typeof el === "object" ? [el, ...nodes(el.children)] : [];
+  const textOf = (el) => Array.isArray(el) ? el.map(textOf).join("")
+    : el && typeof el === "object" ? textOf(el.children) : String(el ?? "");
+  const byClass = (el, name) => nodes(el).filter((n) => n.props?.className?.split(" ").includes(name));
+  const slot = registeredSlots.find((s) => s.meta?.id === "dsh-camel-pool-credits");
+  const sidebar = renderComponent(slot.comp({ wide: true, t: (key) => key }).children[0]);
+  byClass(sidebar(), "dcp-side")[0].props.onClick();
+  const panel = renderComponent(nodes(sidebar()).find((n) => n.props?.role === "dialog").children[0]);
+  const overview = panel();
+  ok("共享余额保留双槽，显示计入与排除标记", textOf(overview).includes("共享余额 · 计入总额") &&
+    textOf(overview).includes("未计入总额") && byClass(overview, "dcp-route-card").length === 3);
+  ok("余额分布按去重后的两笔计算", byClass(overview, "dcp-dist__seg").length === 2 &&
+    textOf(byClass(overview, "dcp-total__value")) === "150");
+  const originalRoutes = fixture.pool.routes;
+  fixture.pool.routes = originalRoutes.slice(0, 2).map(r => ({ ...r, remaining: 0 }));
+  ok("同一钱包用尽后两张卡仍在", byClass(panel(), "dcp-route-card").length === 2);
+  fixture.pool.routes = ["a", "b"].map(key => ({ key, kind: "fixture", remaining: 100, identity: { userId: " " } }));
+  const legacyCards = () => textOf(byClass(panel(), "dcp-route-card"));
+  ok("旧宿主空白 ID 不误标共享", !legacyCards().includes("共享余额"));
+  fixture.pool.routes[0].identity.userId = 0;
+  fixture.pool.routes[1].identity.userId = " 0 ";
+  ok("旧宿主数字与字符串 ID 统一提示", legacyCards().includes("共享余额"));
+  fixture.pool.routes = originalRoutes;
+  fixture.pool.broken.push({ key: "b", kind: "quota", leftMs: 60_000 });
+  ok("限流冷却有直白提示，保留原有倒计时", textOf(byClass(panel(), "dcp-route-card")).includes("额度或限流"));
+  const quotaViews = nodes(panel()).filter(n => n.type?.name === "BreakerCountdown" && n.props.kind === "额度或限流");
+  ok("冷却栏与路由卡均挂载实时倒计时", quotaViews.length === 2);
+  if (quotaViews.length === 2) {
+    const clock = new Map(), effects = [], previous = { useEffect: reactMock.useEffect, useState: reactMock.useState };
+    const saved = { Date: sandbox.Date, setInterval: sandbox.setInterval, clearInterval: sandbox.clearInterval };
+    let now = quotaViews[0].props.fetchedAt;
+    sandbox.Date = { now: () => now };
+    sandbox.setInterval = fn => { clock.set(fn, fn); return fn; };
+    sandbox.clearInterval = id => clock.delete(id);
+    reactMock.useEffect = fn => effects.push(fn);
+    let expired = 0;
+    const views = quotaViews.map(n => renderComponent({ ...n, props: { ...n.props,
+      onZero: n.props.onZero ? () => { expired++; } : undefined } }));
+    const values = () => views.map(view => textOf(view()));
+    const initial = values();
+    const stop = effects.map(fn => fn());
+    reactMock.useEffect = () => {};
+    now += 16_000;
+    for (const fn of clock.values()) fn();
+    ok("两处共用一个时钟，从 60 秒同步递减至 44 秒",
+      clock.size === 1 && initial.every(text => text.includes("60s")) && values().every(text => text.includes("44s")));
+    now += 44_000;
+    for (const fn of [...clock.values()]) fn();
+    ok("到期仅通知一次，最后一个倒计时结束后停表", expired === 1 && clock.size === 0);
+    // 回归 1：已到期的 0ms 快照挂载后不触发 onZero，也不起表。
+    let expiredZero = 0;
+    const zeroEffects = [];
+    reactMock.useEffect = fn => zeroEffects.push(fn);
+    const zeroView = renderComponent({ ...quotaViews[0], props: { ...quotaViews[0].props,
+      leftMs: 0, onZero: () => { expiredZero++; } } });
+    const zeroInitial = textOf(zeroView());
+    const zeroStop = zeroEffects.map(fn => fn());
+    ok("已到期的 0ms 倒计时不触发刷新也不起表", zeroEffects.length === 1 && expiredZero === 0 && clock.size === 0 && zeroInitial.includes("0s"));
+    // 回归 2：fetchedAt 缺失/为 0 时仍以挂载时刻为基准正常递减并在到期后停表。
+    let expiredNoFetch = 0;
+    const noFetchEffects = [];
+    reactMock.useEffect = fn => noFetchEffects.push(fn);
+    const noFetchView = renderComponent({ ...quotaViews[0], props: { ...quotaViews[0].props,
+      leftMs: 60_000, fetchedAt: 0, onZero: () => { expiredNoFetch++; } } });
+    textOf(noFetchView());
+    const noFetchStop = noFetchEffects.map(fn => fn());
+    reactMock.useEffect = () => {};
+    now += 16_000;
+    for (const fn of clock.values()) fn();
+    const midNoFetch = textOf(noFetchView()).includes("44s");
+    now += 44_000;
+    for (const fn of [...clock.values()]) fn();
+    ok("缺失 fetchedAt 仍正常倒计时并在到期后停表", noFetchEffects.length === 1 && midNoFetch && expiredNoFetch === 1 && clock.size === 0);
+    for (const dispose of [...stop, ...zeroStop, ...noFetchStop]) dispose?.();
+    Object.assign(reactMock, previous);
+    Object.assign(sandbox, saved);
+    if (saved.Date === undefined) delete sandbox.Date;
+  }
+  fixture.pool.broken.pop();
+  fixture.pool.routes.push({ key: "custom", modelCount: 1, includedInTotal: false });
+  const unmetered = byClass(panel(), "dcp-route-card").find(n => textOf(n).includes("custom"));
+  ok("有模型但不返回读数的路由直接可见，零余额仍可折叠",
+    !!unmetered && textOf(unmetered).includes("暂无读数") && byClass(panel(), "dcp-route-card").length === 4);
+  fixture.pool.routes.pop();
+  nodes(overview).find((n) => n.props?.id === "dcp-tab-usage").props.onClick();
+  const usageSection = nodes(panel()).find(n => n.type?.name === "PoolUsageSection");
+  const renderHealth = health => usageSection.type({ ...usageSection.props, doc: { windows: { day: {} }, health } });
+  const days = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0], [0, 0], [0, 0]]
+    .map(([served, failed], i) => ({ date: "2026-12-1" + i, served, failed }));
+  const health = renderHealth([{ key: "sample", days, served: 2, failed: 2, successRate: 50 }]);
+  const marks = byClass(health, "dcp-health__day");
+  ok("健康度表头与七天读数对应", textOf(byClass(health, "dcp-health__head")).includes("10111213141516"));
+  ok("健康度逐日区分无样本、成功、部分和全部失败，显示分母", textOf(marks) === "–✓!×–––" &&
+    marks[2].props["aria-label"].includes("成功 1 / 2") && textOf(health).includes("50% · 成功 2 / 4"));
+  ok("健康度区分全失败与无样本，并兼容旧宿主", !byClass(renderHealth(), "dcp-health").length &&
+    textOf(renderHealth([])).includes("无样本") &&
+    textOf(renderHealth([{ key: "bad", days: [], served: 0, failed: 3, successRate: 0 }])).includes("0% · 成功 0 / 3"));
+  nodes(overview).find((n) => n.props?.id === "dcp-tab-models").props.onClick();
+  byClass(panel(), "dcp-lib__row")[0].props.onClick();
+  const chips = byClass(byClass(panel(), "dcp-lib__sub"), "dcp-lib__chip").map(textOf);
+  ok("模型顺序使用预览，保留备选说明与未编号的冷却路由",
+    chips[0] === "#1 b · 上次使用" && chips[1] === "#2 a" &&
+    chips[2] === "#3 d · 备选 · 余额耗尽" && chips[3] === "c · 冷却中", chips);
+  delete fixture.models[0].attemptOrder;
+  const legacy = textOf(byClass(panel(), "dcp-lib__sub"));
+  ok("旧版状态没有顺序时只展示候选，不推测排名", legacy.includes("候选路由") && !legacy.includes("#1"), legacy);
+  fixture.credits.total = 0;
+  fixture.pool.routes = [{ key: "a", remaining: 100, stale: true, includedInTotal: false, fallbackReason: "stale" }];
+  ok("仅有旧余额时侧栏显示暂无读数", textOf(byClass(sidebar(), "dcp-side__value")) === "—");
+  fixture.pool.routes = [{ key: "a", remaining: 0, includedInTotal: true, fallbackReason: "empty" }];
+  ok("已确认零余额时侧栏显示 0", textOf(byClass(sidebar(), "dcp-side__value")) === "0");
   ok("no :hover rule sets outline:2px", !/:hover[^{]*\{[^}]*outline\s*:\s*2px/.test(clientJs));
 } catch (error) {
   ok("client VM sandbox execution", false, error instanceof Error ? error.stack || error.message : String(error));

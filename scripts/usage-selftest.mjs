@@ -220,6 +220,31 @@ check("余额上涨与超阈值跳变不记消耗", () => {
   assert.equal(after, before);
 });
 
+// 近七日按上海日期分桶。先读趋势预热缓存，再往历史日期补记，检查缓存失效。
+const days = m.usageDocument().trend.slice(-7).map(d => d.date);
+const record = (route, ev, at) => m.recordUsageEvent({ route, ev, at });
+const boundary = Date.parse(days[0] + "T00:00:00+08:00");
+record("health-a", "route-fail", new Date(boundary - 1).toISOString());
+record("health-a", "served", new Date(boundary).toISOString());
+record("health-a", "served", now);
+record("health-a", "transport", now);
+record("health-a", "attempt", now);
+record("health-b", "route-fail", now);
+m.recordUsageProbe({ ev: "usage", route: "health-idle", at: now, usage: { credits: 1 } });
+const health = m.usageDocument().health;
+check("近七天含今日，按尝试量计算成功率，窗口外的失败不计", () => {
+  const row = health.find(r => r.key === "health-a");
+  assert.deepEqual(row.days.map(d => d.date), days);
+  assert.deepEqual(row.days[0], { date: days[0], served: 1, failed: 0 });
+  assert.deepEqual(row.days.at(-1), { date: today, served: 1, failed: 1 });
+  assert.deepEqual([row.served, row.failed, row.successRate], [2, 1, 66.7]);
+});
+check("全失败为 0%，纯用量采样无成功率，重复读取不累加", () => {
+  assert.equal(health.find(r => r.key === "health-b").successRate, 0);
+  assert.equal(health.find(r => r.key === "health-idle").successRate, null);
+  assert.deepEqual(m.usageDocument().health, health);
+});
+
 /* 9. 落盘 + 模拟重启：新模块实例重新导入，数字不变 */
 m.flushUsage();
 check("flushUsage 落盘", () => {
@@ -232,6 +257,7 @@ const beforeRestart = m.usageDocument().windows.all;
 const m2 = await import(usageModule + "?restart=1");
 const afterRestart = m2.usageDocument().windows.all;
 check("重启后不重复计数", () => {
+  assert.deepEqual(m2.usageDocument().health, health);
   assert.equal(afterRestart.requests, beforeRestart.requests);
   assert.equal(afterRestart.served, beforeRestart.served);
   assert.equal(afterRestart.failed, beforeRestart.failed);
