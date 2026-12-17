@@ -1,13 +1,13 @@
 // verify-authless-e2e.mjs —— 匿名线路（authless）端到端回归：
 //
-//   背景：Kilo AI Gateway 这类上游**不校验 Authorization**（实测：不带头 200，
-//   带 `Bearer sk-placeholder` 401 INVALID_TOKEN）。旧实现有两道闸把它挡在池外：
+//   匿名上游接受无凭据请求，收到任何 Authorization 头都会返回 401。
+//   回归覆盖以下两个可能导致匿名请求失败的环节：
 //     ① registerCustomRoutes 里「没 key 就跳过注册」；
 //     ② upstreamHeaders 无条件发 `authorization: Bearer <token>`，空值反被判非法。
 //
 //   本脚本用一条真实穿过池代理的请求证明四层都通了：
 //     A. authless 条目即使没有 connect-auth/<id>.key，也会被注册进池；
-//     B. 池转发时**不发** authorization 头（假上游见到头就回 401，与 Kilo 同款行为）；
+//     B. 池转发时**不发** authorization 头；
 //     C. 客户端拿到 200 与上游真内容；
 //     D. 对照组：同样没写 key 但**不是** authless 的条目仍然不注册（不能把闸门整体拆了）。
 import http from "node:http";
@@ -23,17 +23,18 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-authless-"));
 process.env.DSH_HOME = tmp;
 process.env.DSH_POOL_SHIM_TOKEN = "hindsight-pool-local-7f3a9c2e1b8d4f6a5c0e9d2b8f4a6c1e";
 
-const AUTH_MODEL = "kilo-auto/free";
+const AUTH_ROUTE = "mock-authless";
+const AUTH_MODEL = "mock-authless/free";
 const NOKEY_MODEL = "nokey-model";
 
-// ── 假上游：与 Kilo 同款语义 —— 见到 authorization 头就 401，不带才 200 ──
+// ── 模拟匿名上游，拒绝带有 Authorization 的请求 ──
 const seen = [];
 const upstream = http.createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => (raw += c));
   req.on("end", () => {
     const auth = req.headers.authorization;
-    seen.push(auth === undefined ? null : String(auth));
+    seen.push({ hasAuth: auth !== undefined, model: JSON.parse(raw).model });
     if (auth !== undefined) {
       res.writeHead(401, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { type: "invalid_request_error", message: "Invalid token" } }));
@@ -52,7 +53,7 @@ const BASE = "http://127.0.0.1:" + upstream.address().port + "/api/v1";
 fs.writeFileSync(path.join(tmp, "connect-channels.json"), JSON.stringify({
   version: 1,
   channels: [
-    { id: "kilo", kind: "custom", displayName: "Kilo", baseUrl: BASE, apiPath: "/chat/completions", models: [AUTH_MODEL], authless: true },
+    { id: AUTH_ROUTE, kind: "custom", displayName: "Mock Authless", baseUrl: BASE, apiPath: "/chat/completions", models: [AUTH_MODEL], authless: true },
     { id: "nokey", kind: "custom", displayName: "NoKey", baseUrl: BASE, apiPath: "/chat/completions", models: [NOKEY_MODEL] },
   ],
 }));
@@ -78,7 +79,7 @@ const warns = [];
 const releases = await CR.registerCustomRoutes({ logger: { warn: (m) => warns.push(String(m)), info: () => {} } });
 const keys = S.poolRoutes().map((r) => r.key);
 
-assert.ok(keys.includes("kilo"), "A 匿名线路应被注册进池，实际路由：" + JSON.stringify(keys));
+assert.ok(keys.includes(AUTH_ROUTE), "A 匿名线路应被注册进池，实际路由：" + JSON.stringify(keys));
 assert.ok(!keys.includes("nokey"), "D 缺 key 的普通线路不应被注册，实际路由：" + JSON.stringify(keys));
 assert.ok(warns.some((w) => w.includes("nokey")), "D 应留下一条「未写 API Key」warn，实际：" + JSON.stringify(warns));
 ok("A 无 key 的匿名线路仍被注册", "routes=" + JSON.stringify(keys));
@@ -111,8 +112,9 @@ const r = await post(AUTH_MODEL);
 assert.equal(r.status, 200, "C 应 200，实际 " + r.status + " " + String(r.body).slice(0, 400));
 assert.ok(String(r.body).includes("OK"), "C 应拿到上游真内容，实际 " + String(r.body).slice(0, 300));
 assert.equal(seen.length, 1, "上游应被调用一次，实际 " + seen.length);
-assert.equal(seen[0], null, "B 转发不得携带 authorization 头，实际上游收到：" + JSON.stringify(seen[0]));
-ok("B 转发不带 authorization 头", "upstream saw=" + JSON.stringify(seen[0]));
+assert.equal(seen[0].hasAuth, false, "B 转发不得携带 authorization 头");
+assert.equal(seen[0].model, AUTH_MODEL, "B 上游应收到带有斜杠的完整模型 ID");
+ok("B 转发不带 authorization 头，保留完整模型 ID", seen[0].model);
 ok("C 客户端拿到 200 真内容", "body 含 OK / status=" + r.status);
 
 proxy.close();

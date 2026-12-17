@@ -36,7 +36,7 @@ console.log(`[syntax] ${files.length - failed}/${files.length} ok`);
 // ── 2. 契约断言 ──────────────────────────────────────────────
 function mustContain(file, needle, label) {
   const rel = path.relative(ROOT, file).replaceAll("\\", "/");
-  const text = fs.readFileSync(file, "utf8");
+  const text = fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
   if (!text.includes(needle)) {
     failed++;
     console.error(`CONTRACT FAIL: ${label} —— ${rel} 缺少 ${JSON.stringify(needle)}`);

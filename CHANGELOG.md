@@ -3,6 +3,10 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 自定义线路清理（2026-12-17）
+
+- 移除两条已停用的自定义线路及专属排序规则。其他匿名线路仍可通过 `authless: true` 注册并免密转发。
+
 ## 补丁 ux-v71：四渠道并池（豆包串行、DuMate、小浣熊、灵犀台账）（2026-12-15）
 
 ### 背景
@@ -34,10 +38,8 @@
 
 ### 背景
 
-Kilo AI Gateway 这类上游**不校验 Authorization**（实测：不带 auth 头 200，带
-`Bearer sk-placeholder` 回 401 `INVALID_TOKEN`）。想把它当免费兜底线路接进池子，
-旧实现有三道闸拦着：注册时「没 key 就跳过」、转发时无条件发 `authorization: Bearer <token>`
-（空值反被判非法令牌）、面板只认凭据文件存在（永远显示「空闲槽位」）。
+部分匿名上游接受无凭据请求，却会拒绝空令牌或占位令牌。旧版注册时跳过缺少密钥的线路，
+转发时始终发送 `Authorization`，面板也仅根据凭据文件判断槽位是否已配置。
 
 ### 改动
 
@@ -54,17 +56,13 @@ Kilo AI Gateway 这类上游**不校验 Authorization**（实测：不带 auth �
   不可写；新建表单加「匿名线路」勾选框（中英文案齐备）。
 - **回归**：`scripts/check-hardening.mjs` 增加 6 条 authless 锚点断言；
   新增 `scripts/verify-authless-e2e.mjs`（`npm run verify:authless`）——用一条
-  「见 `authorization` 就 401」的假上游（与 Kilo 同款语义）真穿池代理，验证
+  收到 `authorization` 就返回 401 的模拟上游测试池代理，验证
   ① 无 key 的匿名线路仍被注册、② 转发不带 auth 头、③ 客户端拿到 200 真内容、
   ④ 缺 key 的普通自定义线路仍被拦下。
 
 ### 真机实发
 
-- 注册表已写入 `kilo`（`baseUrl=https://api.kilo.ai/api/openrouter`、
-  `apiPath=/v1/chat/completions`、`models=["kilo-auto/free"]`、`authless: true`），
-  池内模型 id 为 `kilo/kilo-auto/free`；改前备份 `connect-channels.json.bak-2026-12-14T02-43-33-289Z`。
-- 穿池代理实发：非流式 200（上游实际派发 `meta/muse-ember-1.1:free`），
-  流式 200 且首帧即 `chat.completion.chunk` —— 转发链路不带 `authorization` 也照常出字。
+- 匿名线路经池代理转发时省略 `Authorization`，非流式和流式请求均返回 200，流式首帧为 `chat.completion.chunk`。
 
 ## 补丁 ux-v69：DSH 0.3.0-rc.1 全面兼容、内核与各渠道深度优化及客户端全面升级（2026-12-13）
 
