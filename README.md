@@ -2,6 +2,8 @@
 
 **驼峰积分池**是 DSH 的积分池插件：把 WorkBuddy、Qoder、Trae、CodeArts 等多平台的免费额度与积分汇聚成一个统一的「能量池」——一个面板看余额、一次签到领当天积分、一个下拉选全部模型；调用时自动挑最划算、最快过期的路由。
 
+首次使用请看[安装与上线](#安装与上线)。只需安装本包，再按需接入渠道。
+
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 > **English** — Camel Pool is a DSH plugin that gathers free credits from WorkBuddy, Qoder, Trae and CodeArts into one pool: a unified balance panel, one-click daily check-in with automatic make-up, and a single model picker across all channels. Requests are routed to the cheapest, soonest-expiring channel automatically.
@@ -36,7 +38,7 @@
 | 端点 | 用途 |
 |---|---|
 | `GET /plugins/dsh-pool/status` | 积分池状态：`credits.total`、`pool.routes`、`models`、`pool.order`、`pool.broken`；每条路由另带 `modelCount` / `rawModelCount` / `hiddenModelCount` / `droppedModels`（ux-v29 诊断字段，ux-v31 补齐 `hiddenModelCount`） |
-| `GET /plugins/dsh-connect/status` | 渠道聚合状态（4 渠道 signed-in / credits / checkin.state） |
+| `GET /plugins/dsh-connect/status` | 渠道聚合状态（按实际配置返回登录、额度和签到信息） |
 | `POST /plugins/dsh-connect/checkin` | 一键签到（全部渠道） |
 | `POST /plugins/dsh-connect/checkin/<id>` | 单渠道签到 |
 | `GET/POST /plugins/dsh-connect/settings` | 偏好读写（命名空间 `dsh-camel-pool`） |
@@ -57,7 +59,7 @@
 - 「一键签到」按钮 `POST /plugins/dsh-connect/checkin`，带 busy/done/failed 反馈态；「自动签到」开关直接 `POST /plugins/dsh-connect/settings` 改 `autoCheckin`，`aria-pressed` 显示开关状态；
 - 「复制摘要」把额度/路由/内核指纹写进剪贴板（真实换行）；`prefers-reduced-motion` 下关闭动效。
 
-对应源码是 `lib/client.js` 里的第 5 个独立 IIFE `poolCreditsClient`（纯文本片段 `_tools/pool-credits-client.fragment.js`，同步脚本 `_tools/sync-ux-fragment.mjs`），自带 `react`/`react-dom`、zh/en 文案与 `ctx.locale` / `ctx.slots` 注册，全部 `try/catch` 兜底，挂不上也不影响宿主路由。
+面板源码见 [pool-credits.js](./src/client/contributions/pool-credits.js)。修改后运行 `node scripts/build-client.mjs` 生成 `lib/client.js`。组件通过宿主提供的 React、语言服务和插槽显示。
 
 ### UX v2 交互优化（相对首版）
 
@@ -71,7 +73,7 @@
 | 轮询不看页面可见性 | `visibilitychange` 隐藏暂停 / 可见补刷 |
 | 无一键复制 / 无障碍语义 | 复制摘要、智能定位（视口越界回退）、`aria-controls/expanded/busy` |
 
-自检（离线实证，不依赖浏览器插件）：`node _tools/verify-ux.mjs` → 62/62 PASS（静态契约 25 项 + 真实渲染组件 37 项，含共享单请求、dialog/portal、折叠、复制换行、一键签到 POST、开关 POST）；`node _tools/final-delivery-check.mjs` → 50/50；`node _tools/verify-client-registration.mjs` → 19/19。三者结果分别写入 `_tools/verify-ux.out.txt`、`_tools/final-delivery-check.out.txt`、`_tools/verify-client-registration.out.txt`。
+在插件目录运行 `npm run check` 可检查前端构建、面板注册、路由和账本。首次安装可单独运行 `npm run check:cold`，详见[安装与上线](#安装与上线)。
 
 **自动签到。** 客户端所有 `useHubStatus()` 调用统一带 `?auto=1`（`lib/client.js` 的 `fetch(\`${STATUS_PATH}?auto=1\`)`），宿主 `lib/panel.js` 的 status handler 判 `prefsNow.autoCheckin === true && url.includes("auto=1")`，在扇出 `probeAll(..., { autoCheckin: auto })` 时顺带幂等领取当天可领积分。**没有额外定时器**，重复打开只领一次、不重复扣分。偏好项 `autoCheckin` 默认 `true`，可在设置里关掉（新额度面板的开关也写这个键）。新额度面板**刻意不触发第二次 `?auto=1`**，只读 `/plugins/dsh-pool/status`（首屏不带 refresh，打开弹窗时补一次 `?refresh=1`），避免并发重复 claim。
 
@@ -329,29 +331,51 @@ registerPoolRoute({
 
 ## 安装与上线
 
-```bash
-# 1) 工作区目录即本包；由宿主装载（不要手写 profile 的 package.json / 不要手动 pnpm）
-#    plugin_manager action: install_bundle target="<本包绝对目录>"
-# 2) profile 层挂配置并禁用旧插件（cordis.patch.yml）：
-#    - id: dsh-camel-pool
-#      name: dsh-camel-pool
-#      config: { autoCheckin: true, ..., poolEnabled: true, poolVoucherFirst: false }
-#    - id: dsh-connect
-#      disabled: true
-# 3) 改装载层（cordis.patch.yml）后必须重启 DSH 桌面端；lib/*.js 热加载即可
+1. 准备带模型服务的 dsh。清单声明的宿主范围为 `>=0.1.7 <0.4.0`，Node.js 范围为 `^22.19.0 || >=24.0.0`。图形面板需要 dsh 的 Web 服务、React 和客户端插槽。无需预装渠道中心、独立渠道插件、代金券插件或全局 npm 包。
+2. 下载并解压完整发布包，或检出完整仓库。在 dsh 插件管理器中选择含 `package.json`、`cordis.patch.yml` 和 `lib/` 的目录。支持插件管理工具的环境也可使用 `plugin_manager action: install_bundle target="<插件目录的绝对路径>"`。前端已经构建，无需手工修改 profile 或执行安装脚本。
+3. 按宿主提示重新加载。首次安装或更改装载配置后若未出现入口，重启 dsh 并打开新会话。从侧栏「驼峰积分池」或插件设置进入渠道中心。首次启动显示空账本、未登录状态或「等待渠道就绪」均属正常。
+4. 任选一个渠道登录、导入凭据或添加 OpenAI 兼容路由。实际调用需要可用账号或可访问的匿名端点。添加或删除渠道后按提示重新加载，让宿主重新注册模型。不要把密钥和状态文件放进仓库。
+
+**已有用户升级**　保留原来的 `DSH_HOME` 和设置。只有已经启用旧版 `dsh-connect` 或重复注册同一组路由的整包时才需先停用旧包。若使用专有百炼工作区，升级前将自己的兼容模式基址设为 `ALIYUN_BAILIAN_BASE_URL`。未设置时使用公共基址，不再使用作者的工作区。百炼和七牛的密钥在加载时检查，补配后请重新加载。
+
+### 首次启动与可选配置
+
+宿主默认目录为 `~/.dsh`。自定义 `DSH_HOME` 时，建议使用可写的绝对路径。首次启动创建 `connect-auth/` 和 `connect-channels.json`，默认模式为 `{"version":1,"mode":"defaults"}`，沿用内置槽位和历史 WorkBuddy 凭据发现。管理渠道后使用显式 `channels` 数组，空数组也会保留。已损坏的注册表在读取时回退，修复或备份后再编辑。用量、日志和缓存按需生成。切勿共享整个目录或含令牌的 `.pool-shim.json`。
+
+| 可选变量 | 用途 |
+| --- | --- |
+| `DSH_PORT`、`DSH_WEB_URL` | 通常从当前面板请求取得端口。无请求上下文时可指定端口或回环 HTTP 地址，支持 IPv6（如 `http://[::1]:8123`）。WorkBuddy 登录脚本另支持 `--port` |
+| `DSH_POOL_SHIM_PORT`、`DSH_POOL_SHIM_TOKEN` | 本机池代理默认优先使用 5850，占用时改用动态端口，设 0 可直接分配。默认生成并复用独立随机令牌，设 `DSH_POOL_SHIM_TOKEN=random` 时仅在内存中生成，不写入或更新 `.pool-shim.json`。依赖该文件的外部工具请使用默认模式 |
+| `DSH_POOL_FETCH_RESCUE=0` | 关闭插件安装的全局 fetch 重试包装。默认模式会在最后一个实例卸载时解除包装。渠道自身的直连逻辑仍保留 |
+| `WORKBUDDY<N>_AUTH_FILE`、`QODERCN_PAT` | 可选账户凭据。WorkBuddy 按槽号指定文件，例如 `WORKBUDDY1_AUTH_FILE`，Qoder 也可使用面板导入 |
+| `DSH_TRAE_DATA_ROOT`、`DSH_TRAE_INSTALL_DIR` | Trae 桌面数据目录的父目录、非标准安装目录。导出模型目录优先用内置 SQLite，缺失时尝试 Python，再回退到内置模型 |
+| `DSH_DOUBAO_BROWSER`、`DSH_DOUBAO_PROFILE`、`DSH_DOUBAO_CDP_PORT` | 豆包工作可指定 Edge、Chrome 或 Chromium 可执行文件、专属浏览器目录和调试端口 |
+| `DSH_DUMATE_DIR`、`DSH_DUMATE_PORT`、`DSH_XIAOHUANXIONG_AUTH_FILE` | 分别指定 DuMate 的 `qianfan-desktop-app` 目录、回环端口和小浣熊 `auth.json` |
+| `ALIYUN_BAILIAN_API_KEY`、`ALIYUN_BAILIAN_BASE_URL`、`DSH_VOUCHER_PORT` | 百炼模型密钥、HTTPS 基址（默认 `https://dashscope.aliyuncs.com/compatible-mode/v1`）、可选的本地余额插件端口。余额查询也支持单独配置的阿里云 BSS 凭据 |
+| `QINIU_API_KEY`、`CUSTOM_<ID>_API_KEY` | 七牛和自定义路由的可选环境密钥。自定义 ID 转大写，非字母数字替换为下划线 |
+
+路径按当前系统解析。Windows 的 DPAPI、进程和注册表读取只在对应平台可用。未安装桌面产品或缺少解锁工具时，可使用渠道支持的手工登录或凭据导入方式。缺少设置写入接口时仍可查看状态。缺少核心模型适配器时需要修复宿主安装，普通 Node 进程不能独立提供 dsh 服务。
+
+### 开发与自检
+
+```sh
+npm run check:cold
+npm run check
+npm run check:imports
+node scripts/build-client.mjs --check
 ```
 
-包内 `cordis.patch.yml` 已自带 `- insert: - id: dsh-camel-pool / name: dsh-camel-pool`。校验装载用 `cordis_inspect_query Config.listConfigs`，UI 挂在 Client 的 `Slots.listSubTree` 里查。现有会话保留的是启动时的插件 revision，看新面板要开新会话。
+`check:cold` 在临时用户目录运行，隔离凭据和代理，禁止访问外网。覆盖 10 个场景，包括端口冲突、纯内存令牌和快速卸载重载。WorkBuddy 命令行登录使用本地模拟服务。默认用宿主接口替身，可将 `DSH_HOST_DEPS_DIR` 指向本机 dsh 的实际 `node_modules` 再测。测试不会扫描其它插件或临时解包目录。运行时 `undici` 为可选 peer，缺失时回退到 Node 内置 HTTP 客户端。历史 Gemini 工具不属于安装步骤，旧模块缺失时会提示跳过。
 
 ---
 
 ## 验收清单（规格 8.4）
 
-1. `lib/**/*.js` 与 `scripts/**/*.mjs` 全部 `node --check` 通过；
-2. `GET /plugins/dsh-pool/status` 200，`models=26`（白名单条数）、`pool.broken=[]`、`active=true`；路由条数以实测为准，不再断言固定值；
-3. `?refresh=1` 后 `credits.total ≈ 9318.21`；
-4. `GET /plugins/dsh-connect/status` 4 渠道 `signed-in`、`issues:0`；
-5. 模型选择器出现 `dsh-pool` 分组，含 `hy4flash-free`；
+1. `npm run check` 与 `npm run check:imports` 通过。
+2. `GET /plugins/dsh-pool/status` 返回 200。未接入渠道时允许空路由表和空模型列表。
+3. `GET /plugins/dsh-connect/usage` 在首次启动时返回空历史或零用量。
+4. `GET /plugins/dsh-connect/status` 返回已配置渠道，未登录不会使其它渠道失效。
+5. 登录一个可用渠道后，模型选择器能显示该渠道可供使用的模型。
 6. `poolEnabled` 切换立即生效；
 7. `poolVoucherFirst` 切换改变 `pool.order`；
 8. 真实池请求写 `.pool-route.log`，`tokenLen` 有值、**无任何凭据**；
@@ -376,14 +400,7 @@ registerPoolRoute({
 
 ## 回滚
 
-备份在本地 `_backup/<时间戳>/`（不要把含用户名的绝对路径写进发行版文档）：
-
-- `cordis.patch.yml` / `cordis.yml` = profile 原始配置；
-- `dsh-workbuddy-trae-qoder-connect/` = 源包整包副本。
-
-UX v2 同步前的 `client.js` / `pool-credits-client.fragment.js` / `final-delivery-check.mjs` / `README.md` 另存于 `_backup\ux-v2-pre-sync-20261108-004549\`；只回滚交互改动直接还原这四件即可（改的是 `lib/client.js`，宿主热加载，无需改装载层、无需重启）。
-
-回滚步骤：① profile 把 `- id: dsh-camel-pool` 段删掉、`- id: dsh-connect` 的 `disabled: true` 去掉；② 从 `_backup/<STAMP>/` 还原 `cordis.patch.yml`；③ 重启 DSH 桌面端；④ 若装过本地 bundle，用 `plugin_manager action: remove_bundle target="dsh-camel-pool"`；⑤ 确认 `GET /plugins/dsh-pool/status` 仍由旧包 200 响应。池内核状态机在本包里一字未改（仅挂载层状态快照有现读修复），回滚不会丢额度数据。
+升级前备份现有 profile 和插件配置并妥善保管。需要回滚时，在 dsh 插件管理器里移除当前版本，重新安装原版本并恢复自己的配置。如果原来使用旧版渠道中心，在确认没有重复路由后再启用它。重启 dsh 并检查已登录渠道和模型列表。
 
 ---
 

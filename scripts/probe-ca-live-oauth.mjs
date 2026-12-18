@@ -1,6 +1,8 @@
+import { prepareProbe } from "./probe-config.mjs";
+const probeConfig = prepareProbe({"legacy": ["codeassist.js", "oauth.js"]});
 
 import path from "node:path"; import { pathToFileURL } from "node:url";
-const ROOT=process.argv[2];
+const ROOT=probeConfig.root;
 const cas=await import(pathToFileURL(path.join(ROOT,"lib/providers/gemini/codeassist.js")).href);
 const { readOAuthAccessToken, getCodeAssistProjectId, geminiAuthStatus } = await import(pathToFileURL(path.join(ROOT,"lib/providers/gemini/oauth.js")).href);
 console.log("authStatus", JSON.stringify(geminiAuthStatus()));

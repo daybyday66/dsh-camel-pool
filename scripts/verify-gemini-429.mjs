@@ -5,10 +5,11 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { repoRoot } from './_paths.mjs';
+import { legacyGemini, repoRoot } from './_paths.mjs';
 
 // 仓库根从本文件位置推导：以前用 process.cwd()，在别的目录执行时静默指向错目录。
 const ROOT = repoRoot(process.argv[2]);
+legacyGemini(ROOT, ["codeassist.js"]);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-gemini-verify-'));
 fs.writeFileSync(path.join(tmp, 'gemini-ca-project.json'), JSON.stringify({ projectId: 'test-project-429' }));
 process.env.DSH_HOME = tmp;

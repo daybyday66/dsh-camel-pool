@@ -2,14 +2,13 @@
 /**
  * scripts/gh-push.mjs — 把本地提交同步到 GitHub。
  *
- * 背景：本机 github.com:443 常被阻断（TIMEOUT / Connection reset），而 api.github.com 可用。
  * 策略：
- *   1. 先试原生 git push（清空代理环境变量）；成功即结束。
+ *   1. 先试原生 git push（仅 DSH_SYNC_DIRECT=1 时清空代理环境变量）；成功即结束。
  *   2. 失败则走 GitHub Git Data API：blob -> tree -> commit 链 -> PATCH ref。
  *   3. 提交对象按本地原始字节（git cat-file commit 的 body）重建，因此远端 SHA 与本地一致，
  *      下一次同步可以走增量（rev-list remote..HEAD），不需要强推。
  *
- * token 来源（优先级）：$GH_TOK > ~/.dsh/camel-pool-gh.token（或 $GH_TOKEN_FILE 指定路径）。
+ * token 依次取自 GH_TOK、GH_TOKEN_FILE 或 DSH_HOME 下的 camel-pool-gh.token。
  *
  * 用法：
  *   node scripts/gh-push.mjs            # 正常输出
@@ -38,6 +37,7 @@ const note = (...a) => console.log(stamp() + "  " + a.join(" "));
 
 const git = (args, opts = {}) => execFileSync("git", args, { cwd: ROOT, maxBuffer: 1 << 28, ...opts }).toString();
 
+const direct = process.env.DSH_SYNC_DIRECT === "1";
 function noProxyEnv() {
   const env = { ...process.env };
   for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "NODE_USE_ENV_PROXY"]) delete env[k];
@@ -46,7 +46,7 @@ function noProxyEnv() {
 
 function readToken() {
   if (process.env.GH_TOK) return process.env.GH_TOK.trim();
-  const cands = [process.env.GH_TOKEN_FILE, join(homedir(), ".dsh", "camel-pool-gh.token")].filter(Boolean);
+  const cands = [process.env.GH_TOKEN_FILE, join(process.env.DSH_HOME?.trim() || join(homedir(), ".dsh"), "camel-pool-gh.token")].filter(Boolean);
   for (const p of cands) if (existsSync(p)) return readFileSync(p, "utf8").trim();
   throw new Error("缺少 GitHub token：设置 GH_TOK，或写入 ~/.dsh/camel-pool-gh.token");
 }
@@ -58,24 +58,10 @@ function repoInfo() {
   return { full: m[1] + "/" + m[2] };
 }
 
-/**
- * 直连 api.github.com，**绕开 hosts 文件**。
- *
- * 本机 hosts 被 Steam++（Watt Toolkit）写进了 29 条 `127.0.0.1 api.github.com`
- * 之类的屏蔽项，于是 `fetch("https://api.github.com/...")` 会连到本机 443 ——
- * 表现就是 `同步失败：fetch failed`，看起来像"网络不通"，其实是解析被改写了。
- * Node 的 fetch（undici）没有暴露 custom lookup，所以这里改用手写 https 请求：
- * 用 DNS 服务器重新解析真实 IP，再把它钉进 `lookup`。
- *
- * 解析失败时退回系统解析（等于保持原行为），不会比原来更差。
- */
+// 默认使用系统解析。仅显式选择直连时尝试 DNS IPv4 地址，并保持 TLS 主机名校验。
 const resolvedHosts = new Map();
-/**
- * 拿真实 IP。**必须用 dns.resolve4**：它直接问 DNS 服务器，不读 hosts；
- * dns.lookup 走 getaddrinfo，会被 hosts 里那 29 条 `127.0.0.1 api.github.com`
- * 带偏 —— 那样虽然拿到了 127.x 我们自己会过滤，但退回 lookup 还是 127，白绕。
- */
 function pinAddress(hostname) {
+  if (!direct) return Promise.resolve(undefined);
   if (resolvedHosts.has(hostname)) return resolvedHosts.get(hostname);
   const pending = new Promise((resolve) => {
     resolve4(hostname, (error, addresses) => {
@@ -147,9 +133,9 @@ async function api(path, init, token) {
 function tryGitPush() {
   if (process.env.SKIP_GIT_PUSH === "1") return false;
   try {
-    execFileSync("git", ["-c", "http.proxy=", "-c", "https.proxy=", "push", "origin", "HEAD:main"], {
+    execFileSync("git", [...(direct ? ["-c", "http.proxy=", "-c", "https.proxy="] : []), "push", "origin", "HEAD:main"], {
       cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], timeout: 25000, env: {
-        ...noProxyEnv(),
+        ...(direct ? noProxyEnv() : process.env),
         GIT_TERMINAL_PROMPT: "0",
         GCM_INTERACTIVE: "never",
         GIT_ASKPASS: "echo",

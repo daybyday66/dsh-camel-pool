@@ -2,9 +2,10 @@
 import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { repoRoot, skip } from "./_paths.mjs";
+import { legacyGemini, repoRoot, skip } from "./_paths.mjs";
 // 仓库根从本文件位置推导：以前用 process.cwd()，在别的目录执行时静默指向错目录。
 const ROOT = repoRoot(process.argv[2]);
+legacyGemini(ROOT, ["codeassist.js","oauth.js"]);
 // 活体测试：要真连 Google 换 OAuth token。没网/没凭据时不该伪装成代码失败。
 if (process.env.DSH_LIVE_NET !== "1") {
   skip("verify-uxv12-escape", "活体网络测试，设 DSH_LIVE_NET=1 才跑（需可访问 Google 且本机有 Gemini OAuth 凭据）");

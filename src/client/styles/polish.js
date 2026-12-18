@@ -4,7 +4,7 @@
 		// 在 html[data-dsh-glass] 下自动联动 --dsh-glass-* 材质，不另起一套玻璃。
 		const POLISH_CSS = [
 			/* ① 统一语义 Token（供 pool-credits / panel / codearts 三面共享） */
-			':root,body{',
+			'.dcp-pop,.dcp-side,.dshc-surface,.dshc-config,.dca-wrap{',
 			'--cp-brand:#2563eb;',
 			'--cp-brand-solid:#2563eb;',
 			'--cp-brand-solid-hover:#1d4ed8;',
@@ -35,7 +35,7 @@
 			'--cp-font:var(--dsw-font-family,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif);',
 			'--cp-mono:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace);',
 			'}',
-			'html body[data-ds-dark-theme],:root[data-ds-dark-theme],html[data-ds-dark-theme],html[data-theme="dark"] body,body[data-theme="dark"]{',
+			':is(html[data-ds-dark-theme],body[data-ds-dark-theme],html[data-theme="dark"],body[data-theme="dark"]) :is(.dcp-pop,.dcp-side,.dshc-surface,.dshc-config,.dca-wrap){',
 			'--cp-brand:#7ab3ff;',
 			'--cp-brand-solid:#2f6df0;',
 			'--cp-brand-solid-hover:#407cf6;',
@@ -64,8 +64,15 @@
 			'--cp-text-2:#d1d9e6;',
 			'--cp-text-3:#a0aec0;',
 			'}',
+			'.dshc-config,.dshc-surface,.dca-wrap,.dcp-pop,.dcp-side{',
+			'--cp-gap-sm:4px;--cp-gap-md:8px;--cp-gap-section:10px;--cp-gutter:14px;',
+			'--cp-radius-control:8px;--cp-radius-card:12px;--cp-radius-panel:14px;',
+			'--cp-size-caption:11px;--cp-size-body:12px;--cp-size-title:14px;',
+			'}',
+			'html body .dshc-config-tab:focus-visible,html body .dcp-pop :focus-visible,html body .dcp-side:focus-visible,html body .dshc-surface :focus-visible,html body .dca-wrap :focus-visible{outline:2px solid var(--cp-brand);outline-offset:2px}',
+			'.dcp-pop [aria-busy="true"]:disabled,.dshc-surface [aria-busy="true"]:disabled,.dca-wrap [aria-busy="true"]:disabled{cursor:progress}',
 			/* ② 弹层外壳：14px 圆角 + 宿主投影 + 1px 顶部内高光。 */
-			'html body .dshc-glass{border-radius:14px!important;box-shadow:var(--dsw-shadow-lv2,0 12px 36px rgba(0,0,0,.20)),inset 0 1px 0 rgba(255,255,255,.45)!important;transition:box-shadow .18s ease,border-color .18s ease,background-color .18s ease}',
+			'html body .dshc-glass{border-radius:var(--cp-radius-panel,14px)!important;box-shadow:var(--dsw-shadow-lv2,0 12px 36px rgba(0,0,0,.20)),inset 0 1px 0 rgba(255,255,255,.45)!important;transition:box-shadow .18s ease,border-color .18s ease,background-color .18s ease}',
 			'html body[data-ds-dark-theme] .dshc-glass{box-shadow:var(--dsw-shadow-lv2,0 14px 40px rgba(0,0,0,.42)),inset 0 1px 0 rgba(255,255,255,.08)!important}',
 			'html body[data-ds-dark-theme] .dcp-total{box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 4px 16px rgba(0,0,0,.24)}',
 			/* ③ 平铺卡片与表面：精致内高光 + 轻柔悬停抬升。 */
@@ -89,7 +96,7 @@
 			'html[data-dsh-glass] body .dshc-surface,html[data-dsh-glass] body .dca-acc,html[data-dsh-glass] body .dcp-card,html[data-dsh-glass] body .dcp-lib__opts,html[data-dsh-glass] body .dcp-usage__stat,html[data-dsh-glass] body .dcp-switch,html[data-dsh-glass] body .dshc-card-row{border-color:var(--dsh-glass-rim-soft,var(--cp-border-2));box-shadow:var(--dsh-glass-edge,inset 0 1px 0 rgba(255,255,255,.08))}',
 			'html[data-dsh-glass] body .dcp-total{outline:1px solid var(--dsh-glass-rim-soft,var(--cp-border-2));outline-offset:-1px}',
 			/* ⑦ 尊重系统「减弱动效」。 */
-			'@media (prefers-reduced-motion: reduce){html body [class*="dshc-"],html body [class*="dcp-"],html body [class*="dca-"]{animation:none!important;transition:none!important;scroll-behavior:auto!important}}',
+			'@media (prefers-reduced-motion: reduce){html body .dcp-pop,html body .dcp-pop *,html body .dcp-side,html body .dcp-side *,html body .dshc-surface,html body .dshc-surface *,html body .dshc-config,html body .dshc-config *,html body .dca-wrap,html body .dca-wrap *{animation:none!important;transition:none!important;scroll-behavior:auto!important}}',
 		].join('');
 		function ensurePolishStyle() {
 			if (typeof document === 'undefined' || !document.head) return;

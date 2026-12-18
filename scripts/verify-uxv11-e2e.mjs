@@ -8,10 +8,11 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { repoRoot, skip, installHostDeps } from "./_paths.mjs";
+import { legacyGemini, repoRoot, skip, installHostDeps } from "./_paths.mjs";
 
 // 仓库根从本文件位置推导：以前用 process.cwd()，在别的目录执行时静默指向错目录。
 const ROOT = repoRoot(process.argv[2]);
+legacyGemini(ROOT, ["codeassist.js"]);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-uxv11-"));
 fs.writeFileSync(path.join(tmp, "gemini-ca-project.json"), JSON.stringify({ projectId: "test-project-uxv11" }));
 process.env.DSH_HOME = tmp;
@@ -19,7 +20,8 @@ process.env.GEMINI_NO_PROXY = "1";
 // ux-v12：这两套测的是 OAuth 语义本身，关掉 apikey 逃生通道（否则真实 ~/.dsh key 会兜底成功）。
 process.env.GEMINI_NO_APIKEY_ESCAPE = "1";
 process.env.CODE_ASSIST_API_VERSION = "v1internal";
-process.env.DSH_POOL_SHIM_TOKEN = "hindsight-pool-local-7f3a9c2e1b8d4f6a5c0e9d2b8f4a6c1e";
+process.env.DSH_POOL_SHIM_TOKEN = "random";
+process.env.DSH_POOL_SHIM_PORT = "0";
 // 把 2/4/8/16/24s 阶梯压成 150/300/600/1200/2400ms：只改时长，不改判定与预算逻辑。
 process.env.GEMINI_CA_QUOTA_LADDER = "150,300,600,1200,2400";
 

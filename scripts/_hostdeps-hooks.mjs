@@ -11,24 +11,10 @@
 
 import path from "node:path";
 import fs from "node:fs";
-import os from "node:os";
 import { pathToFileURL } from "node:url";
 
-function candidateRoots() {
-  const roots = [];
-  if (process.env.DSH_HOST_DEPS_DIR) roots.push(process.env.DSH_HOST_DEPS_DIR);
-  // 其它插件的 node_modules（历史插件树里常有宿主包的完整副本）
-  try {
-    const plug = path.join(os.homedir(), ".dsh", "plugins");
-    for (const e of fs.readdirSync(plug)) roots.push(path.join(plug, e, "node_modules"));
-  } catch {}
-  // 当前 profile 的 node_modules（链接完好时就是它）
-  roots.push(path.join(os.homedir(), ".dsh", "profiles", "desktop", "node_modules"));
-  // 宿主解包留下的临时树
-  roots.push(path.join(os.tmpdir(), "asar_pkgs", "node_modules"));
-  return roots;
-}
-const ROOTS = candidateRoots();
+// 测试只接受显式指定的宿主依赖目录，避免误用其它插件或临时解包副本。
+const ROOTS = process.env.DSH_HOST_DEPS_DIR ? [path.resolve(process.env.DSH_HOST_DEPS_DIR)] : [];
 const FOUND = new Map();
 
 function splitName(spec) {

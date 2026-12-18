@@ -7,7 +7,7 @@
  *   node scripts/workbuddy-login.mjs <slot> --url-only # 只输出链接，不轮询（AI 把链接转给用户即可）
  *
  * <slot> 是槽位 id，如 workbuddy1 / workbuddy2 / workbuddy3（面板认证页同款）。
- * 前提：DSH 已在运行（默认 127.0.0.1:19387；可用 --port 覆盖），且该槽位已装载。
+ * 前提：DSH 已在运行（使用 --port、DSH_PORT 或 DSH_WEB_URL），且该槽位已装载。
  *
  * 流程：POST /plugins/dsh-workbuddy-connect/<n>/login/start 拿 {state, authUrl}
  *      → 用户在任意浏览器打开 authUrl 扫码/短信授权
@@ -15,19 +15,33 @@
  *      → signed-in 后凭据已由插件写入，本脚本退出码 0。
  */
 
+import { configuredLoopback } from "../lib/shared/http.js";
 const args = process.argv.slice(2);
-const slot = args.find((a) => !a.startsWith("--"));
-const urlOnly = args.includes("--url-only");
 const portFlag = args.indexOf("--port");
-const port = portFlag !== -1 ? Number(args[portFlag + 1]) : 19387;
-
-if (!slot || !/^workbuddy\d+$/.test(slot)) {
-  console.error("用法: node scripts/workbuddy-login.mjs <workbuddyN> [--url-only] [--port 19387]");
+const slot = args.find((a, index) => !a.startsWith("--") && (portFlag === -1 || index !== portFlag + 1));
+const urlOnly = args.includes("--url-only");
+const origin = portFlag === -1 ? configuredLoopback() : configuredLoopback(args[portFlag + 1] ?? "", "");
+if (!origin) {
+  console.error("请用 --port 指定当前 dsh Web 端口，或设置 DSH_PORT / DSH_WEB_URL");
   process.exit(2);
 }
-const base = `http://127.0.0.1:${port}/plugins/dsh-workbuddy-connect/${slot.replace("workbuddy", "")}`;
 
-const start = await fetch(`${base}/login/start`, { method: "POST", headers: { accept: "application/json" } });
+if (!slot || !/^workbuddy\d+$/.test(slot)) {
+  console.error("用法: node scripts/workbuddy-login.mjs <workbuddyN> [--url-only] [--port <端口>]");
+  process.exit(2);
+}
+const base = `${origin}/plugins/dsh-workbuddy-connect/${slot.replace("workbuddy", "")}`;
+
+async function loginRequest(url, options) {
+  try {
+    return await fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(30000) });
+  } catch {
+    console.error("无法连接当前 dsh 的登录服务，请确认宿主已启动并检查 --port 或 DSH_WEB_URL。");
+    process.exit(1);
+  }
+}
+
+const start = await loginRequest(`${base}/login/start`, { method: "POST", headers: { accept: "application/json" } });
 const startBody = await start.json().catch(() => ({}));
 if (!start.ok || startBody?.ok !== true || typeof startBody.authUrl !== "string") {
   console.error(`发起登录失败: HTTP ${start.status} ${JSON.stringify(startBody)}`);
@@ -43,7 +57,7 @@ console.log("\n轮询中（最长 15 分钟，每 2 秒一次；授权完成后�
 const deadline = Date.now() + 15 * 60 * 1000;
 while (Date.now() < deadline) {
   await new Promise((r) => setTimeout(r, 2000));
-  const poll = await fetch(`${base}/login/poll?state=${encodeURIComponent(startBody.state)}`, { headers: { accept: "application/json" } });
+  const poll = await loginRequest(`${base}/login/poll?state=${encodeURIComponent(startBody.state)}`, { headers: { accept: "application/json" } });
   const body = await poll.json().catch(() => ({}));
   if (body?.status === "signed-in") {
     console.log(`✓ 登录成功${body?.replaced ? `（替换了原账号 ${String(body.replaced.uid ?? "").slice(0, 8)}…）` : ""}`);

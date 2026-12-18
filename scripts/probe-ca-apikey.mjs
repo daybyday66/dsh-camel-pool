@@ -1,7 +1,9 @@
+import { prepareProbe } from "./probe-config.mjs";
+const probeConfig = prepareProbe({"key": true, "proxy": true});
 import fs from "node:fs"; import { createRequire } from "node:module"; import path from "node:path";
-const ROOT=process.argv[2]; const require=createRequire(path.join(ROOT,"package.json")); const undici=require("undici");
-const pa=new undici.ProxyAgent("http://127.0.0.1:7897");
-const key=fs.readFileSync("C:/Users/00/.dsh/gemini-api-key","utf8").trim();
+const ROOT=probeConfig.root; const require=createRequire(path.join(ROOT,"package.json")); const undici=require("undici");
+const pa=new undici.ProxyAgent(probeConfig.proxyUrl);
+const key=fs.readFileSync(probeConfig.file,"utf8").trim();
 const cases=[
   ["openai-chat","https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",{model:"gemini-2.5-flash",messages:[{role:"user",content:"Reply just OK."}],max_tokens:16},{"authorization":"Bearer "+key}],
   ["native-gen","https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",{contents:[{parts:[{text:"Reply just OK."}]}],generationConfig:{maxOutputTokens:16}},{"x-goog-api-key":key}],

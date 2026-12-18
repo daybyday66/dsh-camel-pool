@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const code = readFileSync(new URL("../../lib/client.js", import.meta.url), "utf8");
+const loaderId = "dsh-camel-pool";
+const slots = [
+  ["settings.plugin.item", "workbuddy1"],
+  ["settings.plugin.item", "workbuddy2"],
+  ["settings.plugin.item", loaderId],
+  ["settings.plugins.tab", loaderId],
+  ["sidebar.footer.action", "dsh-camel-pool-credits"],
+  ["conversation.input.right", "dsh-camel-pool-auto-effort"],
+  ["settings.plugin.item", "dsh-camel-pool-codearts"],
+  ["settings.plugins.tab", "dsh-camel-pool-codearts"],
+  ["plugins.bundle.config", loaderId],
+];
+
+function classicScript() {
+  const entries = [], mounts = [], locales = [], errors = [], styles = [];
+  const ctx = {
+    effect: fn => fn(),
+    inject: (_deps, fn) => fn(ctx),
+    slots: {
+      inject: (_name, fn) => fn(),
+      register(meta) { mounts.push([meta.name, meta.key ?? meta.id]); return () => {}; },
+    },
+    locale: {
+      bind: () => key => key,
+      register(name) { locales.push(name); return () => {}; },
+    },
+  };
+  const realm = vm.createContext({
+    __ModuleLoader__: Object.freeze({ load: entry => entries.push(entry) }),
+    document: {
+      head: { querySelector: () => null, appendChild: node => styles.push(node) },
+      createElement: () => ({ setAttribute(name, value) { this[name] = value; } }),
+    },
+    console: { error: (...args) => errors.push(args) },
+  });
+  vm.runInContext("window = self = globalThis", realm);
+  const globals = () => vm.runInContext("Object.getOwnPropertyDescriptors(globalThis)", realm);
+  const before = globals();
+  // Script 语法拒绝静态 import/export、import.meta 及顶层 await。
+  const script = new vm.Script(code, { filename: "lib/client.js" });
+  script.runInContext(realm, { timeout: 2000 });
+  assert.deepEqual(globals(), before, "classic script global leak");
+  assert.deepEqual(entries.map(e => e.id), [loaderId]);
+  const plugin = entries[0].factory(id => {
+    assert.ok(["react", "react-dom", "react/jsx-runtime"].includes(id), id);
+    return { Component: class {}, createElement: () => ({}) };
+  });
+  assert.equal(plugin.name, "dsh-connect-client");
+  assert.deepEqual([...plugin.inject], ["slots", "locale"]);
+  assert.deepEqual(Object.keys(plugin).sort(), ["apply", "inject", "name"]);
+  assert.deepEqual(globals(), before, "factory global leak");
+  plugin.apply(ctx);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(globals(), before, "apply global leak");
+  // 顶层 let/const/class 不出现在 window 的属性里，重复执行可捕捉声明冲突。
+  script.runInContext(realm, { timeout: 2000 });
+  assert.deepEqual(entries.map(e => e.id), [loaderId, loaderId]);
+  assert.deepEqual(mounts, slots);
+  assert.deepEqual(locales, ["settings.workbuddy", "settings.trae", "settings.qoder",
+    loaderId, "dsh-camel-pool-credits", "dsh-camel-pool-codearts"]);
+  assert.equal(styles.length, 1);
+  assert.equal(styles[0]["data-dsh-camel-polish"], "");
+  console.log("[batch1] Classic Script + loader/factory/apply globals, 9 mounts, 6 locales: PASS");
+  return styles[0].textContent;
+}
+
+// 现存全局例外的完整规则指纹（含值）。浅色 29 项、深色 27 项，仅 --cp-*。
+const themes = new Map([
+  [":root,body", "5990525ce7052fde0e7a6da23b671b874c161f35a204912d2efb7ad51b633cc9"],
+  ['html body[data-ds-dark-theme],:root[data-ds-dark-theme],html[data-ds-dark-theme],html[data-theme="dark"] body,body[data-theme="dark"]',
+    "013ebf97f56cd326a6ed2474967a0ea25b0b460bc87a62bb3d831a39c1b90889"],
+]);
+
+// 仅接受这五个实际挂载根。用旧名字校验原始声明指纹，不再允许旧规则出现在产物中。
+const roots = ".dcp-pop,.dcp-side,.dshc-surface,.dshc-config,.dca-wrap";
+const darkRoots = ':is(html[data-ds-dark-theme],body[data-ds-dark-theme],html[data-theme="dark"],body[data-theme="dark"]) :is(.dcp-pop,.dcp-side,.dshc-surface,.dshc-config,.dca-wrap)';
+const scopedThemes = new Map([[roots, [...themes.keys()][0]], [darkRoots, [...themes.keys()][1]]]);
+
+// 仅支持当前合成器输出的平面规则、媒体查询、关键帧。不认识的新语法先报错。
+function audit(css, allowThemes = false) {
+  assert.doesNotMatch(css, /@import\b|url\s*\(\s*["']?\s*(?:https?:)?\/\//i, "external CSS resource");
+  const stack = [], found = [];
+  const parts = css.replace(/\/\*[\s\S]*?\*\//g, "").split(/([{}])/);
+  for (let i = 0; i < parts.length - 1; i += 2) {
+    const text = parts[i].trim();
+    if (parts[i + 1] === "}") {
+      const rule = stack.pop();
+      assert.ok(rule, "unmatched CSS brace");
+      if (rule.type === "theme") {
+        const hash = createHash("sha256").update(rule.name + "{" + text + "}").digest("hex");
+        assert.equal(hash, themes.get(rule.name), "global theme changed: " + rule.name);
+        found.push(rule.name);
+      }
+      if (rule.type === "group" || rule.type === "frames") assert.equal(text, "");
+      continue;
+    }
+    const parent = stack.at(-1)?.type;
+    assert.ok(!parent || parent === "group" || parent === "frames", "unexpected CSS nesting");
+    let type = "local";
+    if (parent === "frames") assert.match(text, /^(?:from|to|\d+%(?:,\d+%)*)$/);
+    else if (/^@media [^;]+$/.test(text)) type = "group";
+    else if (/^@keyframes (?:dshc|dcp|dca)-[\w-]+$/.test(text)) type = "frames";
+    else if (!parent && allowThemes && scopedThemes.has(text)) type = "theme";
+    else {
+      for (const item of text.split(",")) {
+        const selector = item.trim().replace(/^html(?:\[data-dsh-glass\]|:not\(\[data-dsh-glass\]\))? body(?:\[data-ds-dark-theme\])? /, "");
+        assert.match(selector, /^\.(?:dshc|dcp|dca)-[\w-]+/, item);
+        assert.doesNotMatch(selector, /[;~+]/, "unscoped sibling or statement: " + item);
+      }
+    }
+    stack.push({ name: type === "theme" ? scopedThemes.get(text) : text, type });
+  }
+  assert.deepEqual(stack, []);
+  assert.equal(parts.at(-1).trim(), "");
+  assert.deepEqual(found, allowThemes ? [...themes.keys()] : []);
+}
+
+function clientPaths() {
+  const paths = new Set([...code.matchAll(/["'\x60]\/plugins\/([^"'\x60\s]+)["'\x60]/g)].map(m => m[1]));
+  const workbuddy = [1, 2, 3].flatMap(n => ["status", "probe"].map(s => "dsh-workbuddy-connect/" + n + "/" + s));
+  assert.deepEqual([...paths].sort(), [
+    ...workbuddy, "dsh-workbuddy-connect/", "dsh-trae-connect", "dsh-trae-connect/status", "dsh-trae-connect/checkin",
+    "dsh-qoder-connect/status", "dsh-qoder-connect/checkin",
+    "dsh-qoder-connect/${n}/status", "dsh-qoder-connect/${n}/checkin",
+    "dsh-connect/status", "dsh-connect/checkin", "dsh-connect/settings", "dsh-connect/models",
+    "dsh-connect/usage", "dsh-connect/auth", "dsh-connect/doubao/login", "dsh-connect/doubao/status",
+    "dsh-pool/status", "dsh-pool/breakers", "dsh-pool/codearts-oauth", "dsh-pool/codearts-queue",
+  ].sort());
+}
+
+function offlineClient(source) {
+  assert.doesNotMatch(source, /\bimport\s*\(|\bcreateElement\s*\(\s*['"](?:script|link|iframe)['"]/i);
+  assert.doesNotMatch(source, /(?:\bsrc\b|\.href)\s*[:=]\s*["'\x60](?:https?:)?\/\//i);
+  for (const [, id] of source.matchAll(/\brequire\s*\(([^)]*)\)/g)) {
+    assert.match(id, /^\s*(["'])react(?:-dom|\/jsx-runtime)?\1\s*$/, "unexpected client dependency");
+  }
+}
+
+export function check() {
+  offlineClient(code);
+  for (const bad of ["import('remote')", "require('new-ui')", "document.createElement('script')",
+    "node.src='https://example.invalid/asset'"]) assert.throws(() => offlineClient(bad));
+  clientPaths();
+  const polish = classicScript();
+  // 其余三份样式在组件挂载时才注入，直接读取构建产物中的完整数组。
+  const arrays = [...code.matchAll(/const (\w*CSS) = (\[[\s\S]*?\]\.join\(['"]{2}\))/g)];
+  assert.deepEqual(arrays.map(m => m[1]), ["HUB_CSS", "PCSS", "CSS", "POLISH_CSS"]);
+  const assignments = [...code.matchAll(/\.textContent\s*=\s*([^=;][^;]*);/g)].map(m => m[1]);
+  assert.deepEqual(assignments, arrays.flatMap(([, name]) => [name, name]));
+  assert.doesNotMatch(code, /\.(?:insertRule|addRule|adoptedStyleSheets)\b/);
+  assert.equal(code.match(/createElement\(\s*["']style["']/g)?.length, arrays.length);
+  assert.deepEqual([...code.matchAll(/const (?:STYLE_ID|POOL_PANEL_ID) = ['"]([^'"]+)/g)].map(m => m[1]),
+    ["dsh-camel-pool-hub-style", "dsh-camel-pool-credits-panel", "dsh-camel-pool-credits-style",
+      "dsh-camel-pool-codearts-style"]);
+  for (const [, name, source] of arrays) {
+    const css = vm.runInNewContext(source, {}, { timeout: 1000 });
+    assert.ok(css.length > 0);
+    if (name === "POLISH_CSS") assert.equal(css, polish);
+    audit(css, name === "POLISH_CSS");
+  }
+  for (const bad of ["body{}", ".dcp-card,button{}", "@media print{*{}}", ".dcp-side + div{}",
+    ".dcp-card{background:url(//example.invalid/image.png)}", "@import 'https://example.invalid/style.css';"]) {
+    assert.throws(() => audit(bad));
+  }
+  for (const [selector, legacy] of scopedThemes) {
+    assert.throws(() => audit(polish.replace(selector + "{", selector + "{color:red;"), true));
+    assert.throws(() => audit(polish.replace(selector + "{", legacy + "{"), true));
+    assert.throws(() => audit(polish + legacy + "{}", true));
+  }
+  assert.throws(() => audit(polish + ":root,body{color:red;}", true));
+  assert.throws(() => audit('[class*="dcp-"]{color:red;}'));
+  console.log("[batch1] CSS scope: 4 sheets, 2 pinned local themes, no global rules, negative cases PASS");
+}

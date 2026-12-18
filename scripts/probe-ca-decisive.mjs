@@ -1,14 +1,16 @@
+import { prepareProbe } from "./probe-config.mjs";
+const probeConfig = prepareProbe({"legacy": ["codeassist.js", "proxy.js"], "oauth": true, "proxy": true});
 
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
-const ROOT = process.argv[2];
+const ROOT = probeConfig.root;
 const require = createRequire(path.join(ROOT, "package.json"));
 const undici = require("undici");
-const pa = new undici.ProxyAgent("http://127.0.0.1:7897");
-const token = JSON.parse(fs.readFileSync("C:/Users/00/.dsh/gemini-oauth.json", "utf8")).access_token;
+const pa = new undici.ProxyAgent(probeConfig.proxyUrl);
+const token = JSON.parse(fs.readFileSync(probeConfig.file, "utf8")).access_token;
 const UA = "antigravity/hub/2.24.0 (aidev_client; os_type=darwin; arch=arm64; cl=1000335682)";
 const DAILY = "https://daily-cloudcode-pa.googleapis.com";
 const CA = await import(pathToFileURL(path.join(ROOT, "lib/providers/gemini/codeassist.js")).href);

@@ -31,7 +31,8 @@
   "icon": "./icon.svg",
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
-    "check": "node scripts/check-all.mjs && node scripts/check-imports.mjs && node scripts/check-pool-core.mjs && node scripts/check-hardening.mjs && node scripts/check-qoder-vault.mjs && node scripts/check-qoder-refresh.mjs && node scripts/check-checkin-device.mjs && node scripts/check-checkin-claim.mjs && node scripts/check-panel-claims.mjs && node scripts/check-doubao.mjs && node scripts/check-index-fresh.mjs && node scripts/check-codearts-refresh.mjs && node scripts/check-plugin-structure.mjs && node scripts/usage-selftest.mjs && node scripts/usage-credit-selftest.mjs && node scripts/check-membership-gating.mjs",
+    "check": "node scripts/check-all.mjs && node scripts/check-imports.mjs && node scripts/check-pool-core.mjs && node scripts/check-hardening.mjs && node scripts/check-qoder-vault.mjs && node scripts/check-qoder-refresh.mjs && node scripts/check-checkin-device.mjs && node scripts/check-checkin-claim.mjs && node scripts/check-panel-claims.mjs && node scripts/check-doubao.mjs && node scripts/check-index-fresh.mjs && node scripts/check-codearts-refresh.mjs && node scripts/check-plugin-structure.mjs && node scripts/usage-selftest.mjs && node scripts/usage-credit-selftest.mjs && node scripts/check-membership-gating.mjs && node scripts/check-batch1.mjs && node scripts/check-cold-start.mjs",
+    "check:batch1": "node scripts/check-batch1.mjs",
     "check:syntax": "node scripts/check-all.mjs",
     "check:imports": "node scripts/check-imports.mjs && node scripts/check-imports.mjs --selftest",
     "check:core": "node scripts/check-pool-core.mjs",
@@ -44,7 +45,8 @@
     "verify:net": "node scripts/verify-uxv12-escape.mjs",
     "verify:live": "node scripts/verify-uxv14-live.mjs",
     "sync": "node scripts/gh-push.mjs",
-    "sync:quiet": "node scripts/gh-push.mjs --quiet"
+    "sync:quiet": "node scripts/gh-push.mjs --quiet",
+    "check:cold": "node scripts/check-cold-start.mjs"
   },
   "exports": {
     ".": {
@@ -57,6 +59,8 @@
   },
   "files": [
     "lib",
+    "!lib/**/*.bak*",
+    "src/client",
     "scripts",
     "!scripts/reverse-verify-bugfix.mjs",
     "!scripts/sync-to-profile.mjs",
@@ -119,7 +123,8 @@
     "@deepseek-ai/schemastery": "^3.18.2",
     "@earendil-works/pi-ai": "^0.85.1 || ^1.0.0",
     "react": "^18.2.0 || ^19.0.0",
-    "react-dom": "^18.2.0 || ^19.0.0"
+    "react-dom": "^18.2.0 || ^19.0.0",
+    "undici": "^6.0.0 || ^7.0.0 || ^8.0.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -156,6 +161,9 @@
       "optional": true
     },
     "react-dom": {
+      "optional": true
+    },
+    "undici": {
       "optional": true
     }
   }

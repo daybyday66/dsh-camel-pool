@@ -6,12 +6,10 @@
 #   2. 挂统一面板：/plugins/dsh-connect/{status,checkin,checkin/<id>,settings}
 #      与池状态 /plugins/dsh-pool/status。
 #
-# 凭据仍走各自的老约定，插件本身不读任何密文：
-#   WorkBuddy : 环境变量 WORKBUDDY1/2/3_AUTH_FILE（宿主导出的明文快照）
-#   Trae      : $DSH_HOME/connect-auth/trae.json（模型目录按产品分：
-#               trae-cn/models.json = Trae CN，trae/models.json = TRAE SOLO CN；
-#               用哪个产品由凭据里的 product 字段决定，见 providers/trae/index.js）
-#   Qoder     : $DSH_HOME/qoder/pat 或 QODERCN_PAT
+# 渠道均为可选。首次启动创建 $DSH_HOME/connect-auth 和默认注册表。
+# WorkBuddy 可设置 WORKBUDDY<N>_AUTH_FILE，Trae 使用 connect-auth/<id>.json，
+# Qoder 使用 connect-auth/<id>.pat、<id>-session.json 或 QODERCN_PAT。
+# 详细的安装、升级和可选环境变量见 README.md。
 - insert:
     # id = 运行时插件标识（路由 /plugins/dsh-connect/* 与用户设置段的键，保持稳定）；
     # name = npm 包名，loader 按它加载模块，必须与 package.json name 一致。

@@ -21,7 +21,8 @@ import { repoRoot, skip, installHostDeps } from "./_paths.mjs";
 const ROOT = repoRoot(process.argv[2]);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-authless-"));
 process.env.DSH_HOME = tmp;
-process.env.DSH_POOL_SHIM_TOKEN = "hindsight-pool-local-7f3a9c2e1b8d4f6a5c0e9d2b8f4a6c1e";
+process.env.DSH_POOL_SHIM_TOKEN = "random";
+process.env.DSH_POOL_SHIM_PORT = "0";
 
 const AUTH_ROUTE = "mock-authless";
 const AUTH_MODEL = "mock-authless/free";

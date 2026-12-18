@@ -69,3 +69,12 @@ export function skip(script, reason) {
   console.log("SKIP " + script + " —— " + reason);
   process.exit(0);
 }
+
+/** 历史工具只能随可选的旧版 Gemini 源码运行，启动监听前先检查入口。 */
+export function legacyGemini(root, files) {
+  const dir = path.join(root, "lib", "providers", "gemini");
+  if (!files.every(file => fs.existsSync(path.join(dir, file)))) {
+    skip("Gemini", "当前发行版不含旧版 Gemini 模块，驼峰运行不需要它");
+  }
+  return dir;
+}

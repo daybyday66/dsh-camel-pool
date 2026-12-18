@@ -22,7 +22,7 @@
  *     ~/.dsh/trae-cn/{credential.json,models.json}   ← cn 产品（默认，也是唯一在用的）
  *     ~/.dsh/trae/{credential.json,models.json}      ← solo 产品（历史路径，逐字不变）
  *     ~/.dsh/connect-auth/trae.json                  ← 插件真正读的凭据（两种产品都镜像一份）
- *   （`~/.dsh` 已 bind mount 成 `/root/.dsh`）；插件只读这几份快照，绝不碰桌面 App 的目录。
+ *   设置 DSH_HOME 时，上述输出均改用该目录。
  *
  * 与 WorkBuddy 的差异：
  *   WorkBuddy 的信封密钥握在 App 自己的 Electron 原生绑定里，必须宿主解密；
@@ -40,6 +40,8 @@
  * 不做任何写入。
  */
 import fs from 'node:fs';
+import { dshHomeDir } from '../lib/shared/dsh-home.js';
+import { appSupportDir } from '../lib/providers/trae/vault.js';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -92,7 +94,7 @@ const APPS = {
   },
   /**
    * TRAE SOLO CN 作为**独立客户端已被并入 Trae CN IDE**（2026-10-11 本机实测：注册表里
-   * `TRAE SOLO CN` 那条已消失，只剩 `TRAE CN`，且安装位置是 `D:\TRAE SOLO CN\Trae CN\`
+   * `TRAE SOLO CN` 那条已消失，只剩 `TRAE CN`，安装位置也可能嵌套在旧目录
    * 这个历史目录名；独立客户端的 exe 已不在）。这个条目留着只为两件事：
    *   1. 老用户手里那份 SOLO 快照（`~/.dsh/trae/`）继续能跑，不用重导；
    *   2. 尚未迁移的机器（独立客户端还在）照旧可导。
@@ -159,12 +161,6 @@ function log(...a) { process.stdout.write(a.join(' ') + '\n'); }
  * 不依赖钥匙串，所以只需换根，不需要第二份脚本。
  * （2026-10-06 在 Trae SOLO CN Windows 版实测导出成功；2026-10-07 加 Trae CN。）
  */
-function appSupportDir(dirName) {
-  if (process.platform === 'win32') {
-    return path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), dirName);
-  }
-  return path.join(os.homedir(), 'Library', 'Application Support', dirName);
-}
 
 /** 该数据目录里是否有可导的登录态（有才导得出来）。 */
 function installed(app) {
@@ -179,10 +175,7 @@ function installed(app) {
  * 找不到时（例如装在非默认位置且注册表没有 InstallLocation）退回表里的值，
  * 并在日志里点名这一点。
  *
- * ⚠️ 必须按 `packageType` **核对**再采纳：实测本机的 Trae CN 就装在
- * `D:\TRAE SOLO CN\Trae CN` 这种嵌套位置（并入后沿用了旧目录名），只按路径猜会把
- * 别的 product.json 当成 CN 的，buildId 立刻张冠李戴。代码里那几条 `D:\` 候选
- * 就是为了覆盖这种「非系统盘 / 嵌套安装」，不是特定机器专属。
+ * 用 packageType 区分同一安装根下的不同版本。
  */
 function readProductJson(app) {
   /**
@@ -196,17 +189,18 @@ function readProductJson(app) {
     candidates.push(path.join(root, 'resources', 'app', 'product.json'));
     candidates.push(path.join(root, app.dir, 'resources', 'app', 'product.json'));
   };
-  // 1) 注册表卸载信息（Windows 最可靠：装在哪由安装器说了算）
-  for (const loc of registryInstallLocations()) add(loc);
-  // 2) 常规安装位置
-  add(path.join(process.env.LOCALAPPDATA ?? '', 'Programs', app.dir));
-  add(path.join(process.env['ProgramFiles'] ?? '', app.dir));
-  add(path.join('C:\\Program Files', app.dir));
-  add('D:\\');
-  add(path.join('D:\\', app.dir));
-  // 3) macOS：.app/Contents 下就是 resources/app/product.json
-  add(path.join(os.homedir(), 'Applications', `${app.dir}.app`, 'Contents'));
-  add(path.join('/Applications', `${app.dir}.app`, 'Contents'));
+  add(process.env.DSH_TRAE_INSTALL_DIR);
+  if (process.platform === 'win32') {
+    for (const loc of registryInstallLocations()) add(loc);
+    if (process.env.LOCALAPPDATA) add(path.join(process.env.LOCALAPPDATA, 'Programs', app.dir));
+    for (const base of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean)) add(path.join(base, app.dir));
+  } else if (process.platform === 'darwin') {
+    for (const base of [path.join(os.homedir(), 'Applications'), '/Applications']) {
+      candidates.push(path.join(base, app.dir + '.app', 'Contents', 'Resources', 'app', 'product.json'));
+    }
+  } else {
+    for (const base of ['/opt', '/usr/share', path.join(os.homedir(), '.local', 'share')]) add(path.join(base, app.dir));
+  }
 
   for (const c of candidates) {
     let doc;
@@ -243,7 +237,10 @@ Get-ItemProperty $keys -ErrorAction SilentlyContinue |
   Where-Object { $_.DisplayName -match 'Trae' -and $_.InstallLocation } |
   ForEach-Object { $_.InstallLocation } | Sort-Object -Unique | ConvertTo-Json -Compress
 `;
-  const r = spawnSync('pwsh', ['-NoProfile', '-Command', ps], { encoding: 'utf8', timeout: 20000 });
+  const args = ['-NoProfile', '-NonInteractive', '-Command', ps];
+  const options = { encoding: 'utf8', windowsHide: true, timeout: 5000 };
+  let r = spawnSync('pwsh', args, options);
+  if (r.error?.code === 'ENOENT') r = spawnSync('powershell.exe', args, options);
   if (r.status !== 0 || !r.stdout?.trim()) return [];
   try {
     const parsed = JSON.parse(r.stdout.trim());
@@ -303,8 +300,7 @@ function jwtPayload(token) {
 /**
  * 从 state.vscdb 读 model_list_map。
  *
- * 该文件是普通 SQLite（非 SQLCipher），但 Node 读页头 + 扫描不可靠 —— 这里
- * 改用 python 的 sqlite3；不可用时退化为「无目录」，插件仍能靠内置兜底模型工作。
+ * 首选 Node 内置 SQLite。无法读取时保留 Python 回退，再不行就用内置模型。
  *
  * ## 键的分隔符，以及 2026-10-11 之后必须精确匹配的原因
  *
@@ -343,6 +339,19 @@ function readModelGroups(app, uid) {
    * `DeepSeek-V4-Flash ʽ`，而且**一路写进 models.json、显示进 DSH 的模型选择器**。
    * `PYTHONIOENCODING=utf-8` 有时被宿主策略覆盖，所以直接把字节写到 fd 1 最稳。
    */
+  // 部分 Electron 版本未开放 node:sqlite。仅在内置模块不可用或无法读取时再试 Python。
+  try {
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+    const db = new DatabaseSync(vscdb, { readOnly: true });
+    try {
+      const lookup = db.prepare('SELECT value FROM ItemTable WHERE key = ?');
+      for (const key of candidateKeys) {
+        const value = lookup.get(key)?.value;
+        if (value) return JSON.parse(typeof value === 'string' ? value : Buffer.from(value).toString('utf8'));
+      }
+      return undefined;
+    } finally { db.close(); }
+  } catch { /* 保留旧版目录读取方式 */ }
   const py = String.raw`
 import sqlite3, json, sys, urllib.parse, os
 con = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(sys.argv[1]), uri=True)
@@ -358,7 +367,7 @@ sys.stdout.buffer.write(json.dumps({"hit": hit, "value": value}).encode("utf-8")
 `;
   // Python 可执行名按平台：macOS/Linux 通常是 python3，Windows 上通常只有 python。
   const python = process.platform === 'win32' ? 'python' : 'python3';
-  const r = spawnSync(python, ['-c', py, vscdb, JSON.stringify(candidateKeys)], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+  const r = spawnSync(python, ['-c', py, vscdb, JSON.stringify(candidateKeys)], { encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
   if (r.status !== 0 || !r.stdout?.trim()) {
     if (r.stderr?.trim()) log('  ⚠ python 报错:', r.stderr.trim().split('\n').pop());
     return undefined;
@@ -695,7 +704,7 @@ if (pj === undefined) {
   log(`  packageType  : ${pj.packageType ?? '?'}  nameLong=${pj.nameLong ?? '?'}  appId=${target.appId}  buildId=${target.appVersionCode}  appVersion=${target.appVersion}`);
 }
 
-const defaultOutDir = path.join(os.homedir(), '.dsh', target.outSubdir);
+const defaultOutDir = path.join(dshHomeDir(), target.outSubdir);
 const outDir = outIdx !== -1 && args[outIdx + 1] ? path.resolve(args[outIdx + 1]) : defaultOutDir;
 
 log('Trae 凭据快照导出');
@@ -794,7 +803,7 @@ log('已写入 (0600):', modelsPath);
  * 出现「CN 的 token 配 SOLO 的 function」。想看当前生效的是哪个，读这个文件的 `product`，
  * 或看 `$DSH_HOME/.trae-connect-state.json` 的 `product` / `productLabel`。
  */
-const pluginCredentialPath = path.join(os.homedir(), '.dsh', 'connect-auth', 'trae.json');
+const pluginCredentialPath = path.join(dshHomeDir(), 'connect-auth', 'trae.json');
 if (path.resolve(outDir) === path.resolve(defaultOutDir)) {
   fs.mkdirSync(path.dirname(pluginCredentialPath), { recursive: true, mode: 0o700 });
   fs.writeFileSync(pluginCredentialPath, JSON.stringify(credential, null, 1), { mode: 0o600 });
@@ -806,5 +815,5 @@ if (path.resolve(outDir) === path.resolve(defaultOutDir)) {
 log('');
 log('生效说明:');
 log('  插件按 30 秒一轮巡检重读凭据与目录，**不用重启 DSH**。');
-log(`  模型目录: ~/.dsh/${target.outSubdir}/models.json（产品 ${target.id}）`);
-log('  容器内路径: /root/.dsh/ 下同构；当前产品切换状态可在 ~/.dsh/.trae-connect-state.json 里核对。');
+log('  模型目录:', path.join(defaultOutDir, 'models.json'));
+log('  插件凭据:', pluginCredentialPath);

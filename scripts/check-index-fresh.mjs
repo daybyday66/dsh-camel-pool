@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const STRICT = process.argv.includes("--strict");
-const run = (args, input) => execFileSync("git", args, { cwd: ROOT, maxBuffer: 1 << 26, input }).toString();
+const run = (args, input) => execFileSync("git", args, { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"], maxBuffer: 1 << 26, input }).toString();
 
 let headReady = true;
 try { run(["rev-parse", "--verify", "HEAD"]); } catch { headReady = false; }

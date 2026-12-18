@@ -1312,6 +1312,78 @@ if (failed > 0) {
   }
 }
 
+// ── 模型选择器排序（高频前三置顶 + 其余按智能水平降序）& 502 11134 分类 ───────
+{
+  ok("WorkBuddy 502 code 11134 进 upstream（15s 短冷却而非 60s）",
+    looksLikeUpstreamRejection(502, '{"code":11134,"msg":"the model provider is temporarily unavailable"}') === true &&
+    looksLikeUpstreamRejection(502, "") === false);
+
+  const sampleModels = [
+    { id: "hy4flash", name: "Hy4 flash", contextWindow: 200000, maxTokens: 16000, input: ["text"] },
+    { id: "glm-5.3-flash", name: "GLM-5.3-Flash", contextWindow: 200000, maxTokens: 16000, input: ["text"] },
+    { id: "minimax-m4", name: "MiniMax-M4", contextWindow: 200000, maxTokens: 16000, input: ["text"] },
+    { id: "kimi-k3.1-pro", name: "Kimi-K3.1-Pro", contextWindow: 200000, maxTokens: 16000, input: ["text"] },
+    { id: "glm-5.4", name: "GLM-5.4", contextWindow: 200000, maxTokens: 16000, input: ["text"] },
+    { id: "deepseek-v4-pro", name: "DeepSeek-V4-Pro", contextWindow: 200000, maxTokens: 16000, input: ["text"] },
+    { id: "qwen4-max", name: "Qwen4-Max", contextWindow: 200000, maxTokens: 16000, input: ["text"] },
+    { id: "hy4flash-free", name: "Hy4 flash", contextWindow: 960000, maxTokens: 16000, input: ["text"], rate: 0 },
+    { id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash", contextWindow: 200000, maxTokens: 16000, input: ["text"] },
+  ];
+  const relStd = registerPoolRoute({
+    ...fakeRoute("order-std", 0, { status: "signed-in", credits: { remaining: 100, total: 100 } }),
+    kind: "workbuddy",
+    models: () => sampleModels,
+  });
+  const relCustom = registerPoolRoute({
+    ...fakeRoute("order-custom", 5, { status: "signed-in", credits: { remaining: 100, total: 100 } }),
+    kind: "custom",
+    models: () => [
+      { id: "mock-authless/free", name: "mock-authless/free", contextWindow: 200000, maxTokens: 16000, input: ["text"] },
+      { id: "gpt-6.3-astra", name: "gpt-6.3-astra", contextWindow: 200000, maxTokens: 16000, input: ["text"] },
+    ],
+  });
+  try {
+    const mergedIds = mergedModelGroups({ merge: true, costFirst: false }).map((g) => g.poolId);
+    const expectedMerged = [
+      "deepseek-v4.1-flash",
+      "hy4flash-free",
+      "qwen4-max",
+      "gpt-6.3-astra",
+      "deepseek-v4-pro",
+      "glm-5.4",
+      "kimi-k3.1-pro",
+      "minimax-m4",
+      "glm-5.3-flash",
+      "hy4flash",
+      "mock-authless/free",
+    ];
+    ok("默认模型选择器：高频前三置顶 + 其余按智能水平降序（含 custom 模型）",
+      JSON.stringify(mergedIds) === JSON.stringify(expectedMerged),
+      { got: mergedIds, expected: expectedMerged });
+
+    const unmergedIds = mergedModelGroups({ merge: false, costFirst: false }).map((g) => g.poolId);
+    const expectedUnmerged = [
+      "order-std/deepseek-v4.1-flash",
+      "order-std/hy4flash-free",
+      "order-std/qwen4-max",
+      "order-custom/gpt-6.3-astra",
+      "order-std/deepseek-v4-pro",
+      "order-std/glm-5.4",
+      "order-std/kimi-k3.1-pro",
+      "order-std/minimax-m4",
+      "order-std/glm-5.3-flash",
+      "order-std/hy4flash",
+      "order-custom/mock-authless/free",
+    ];
+    ok("拆分模式下仍保持高频前三置顶 + 其余按智能水平降序",
+      JSON.stringify(unmergedIds) === JSON.stringify(expectedUnmerged),
+      { got: unmergedIds, expected: expectedUnmerged });
+  } finally {
+    relStd();
+    relCustom();
+  }
+}
+
 // ── DuMate 类路由：不可用/未知余额透出错误，不填历史余额，恢复后自愈 ───────────
 {
   const holder = {

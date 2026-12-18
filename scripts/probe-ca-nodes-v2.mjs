@@ -1,28 +1,30 @@
+import { prepareProbe } from "./probe-config.mjs";
+const probeConfig = prepareProbe({"oauth": true, "proxy": true, "controller": true, "nodes": 1, "refresh": true});
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
-const ROOT=process.argv[2], OA="C:/Users/00/.dsh/gemini-oauth.json", NL=String.fromCharCode(10);
+const ROOT=probeConfig.root, OA=probeConfig.file, NL=String.fromCharCode(10);
 const WS=new RegExp(String.fromCharCode(92)+"s+","g");
 const require=createRequire(path.join(ROOT,"package.json"));
 const undici=require("undici");
-const pa=new undici.ProxyAgent("http://127.0.0.1:7897");
+const pa=new undici.ProxyAgent(probeConfig.proxyUrl);
 const UA="antigravity/hub/2.24.0 (aidev_client; os_type=darwin; arch=arm64; cl=1000335682)";
 const DAILY="https://daily-cloudcode-pa.googleapis.com", CLOUD="https://cloudcode-pa.googleapis.com";
 const SAFE=["HARM_CATEGORY_HARASSMENT","HARM_CATEGORY_HATE_SPEECH","HARM_CATEGORY_SEXUALLY_EXPLICIT","HARM_CATEGORY_DANGEROUS_CONTENT","HARM_CATEGORY_CIVIC_INTEGRITY"].map(category=>({category,threshold:"OFF"}));
 function env(model){return {project:"aicode-consumers",model,request:{model,contents:[{role:"user",parts:[{text:"Reply just OK."}]}],generationConfig:{maxOutputTokens:16,thinkingConfig:{includeThoughts:true}},safetySettings:SAFE},requestType:"agent",userAgent:"antigravity",requestId:"agent-"+randomUUID(),user_prompt_id:randomUUID(),enabled_credit_types:["GOOGLE_ONE_AI"]};}
 function brief(txt){try{const j=JSON.parse(txt);if(j&&j.error&&j.error.message)return j.error.message;if(j&&j.error&&j.error.status)return j.error.status;}catch(e){}return String(txt).replace(WS," ").slice(0,50);}
 async function gen(token,host,model){const t=Date.now();try{const r=await undici.fetch(host+"/v1internal:streamGenerateContent?alt=sse",{method:"POST",dispatcher:pa,headers:{"content-type":"application/json",accept:"text/event-stream",authorization:"Bearer "+token,"user-agent":UA},body:JSON.stringify(env(model)),signal:AbortSignal.timeout(14000)});const txt=await r.text();return {s:r.status,ms:Date.now()-t,code:(r.status===200?"OK":brief(txt)).slice(0,46)};}catch(e){return {s:-1,ms:Date.now()-t,code:e.name};}}
-async function setNode(g,node){try{const r=await undici.request("http://127.0.0.1:9097/proxies/"+encodeURIComponent(g),{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({name:node}),signal:AbortSignal.timeout(6000)});await r.body.dump();return r.statusCode;}catch(e){return -1;}}
-async function getNode(g){try{const r=await undici.fetch("http://127.0.0.1:9097/proxies/"+encodeURIComponent(g),{signal:AbortSignal.timeout(6000)});return (await r.json()).now;}catch(e){return "ERR";}}
+async function setNode(g,node){try{const r=await undici.request(probeConfig.controlUrl + "/proxies/"+encodeURIComponent(g),{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({name:node}),signal:AbortSignal.timeout(6000)});await r.body.dump();return r.statusCode;}catch(e){return -1;}}
+async function getNode(g){try{const r=await undici.fetch(probeConfig.controlUrl + "/proxies/"+encodeURIComponent(g),{signal:AbortSignal.timeout(6000)});return (await r.json()).now;}catch(e){return "ERR";}}
 const fmt=r=>r.s+" "+r.ms+"ms "+r.code;
-const G="一元机场.VIP", GG="GLOBAL";
+const G=probeConfig.group, GG="GLOBAL";
 const origG=await getNode(G), origGG=await getNode(GG);
 console.log("@ "+new Date().toISOString()+"  orig "+G+"="+origG+"  "+GG+"="+origGG);
 // 1) force refresh to get a VALID token (disk token expired)
 const before=JSON.parse(fs.readFileSync(OA,"utf8"));
 console.log("disk token exp="+new Date(before.expiry_date).toISOString()+" expired="+(before.expiry_date<=Date.now()));
-const CID="1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com", CSEC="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";
+const CID=probeConfig.clientId, CSEC=probeConfig.clientSecret;
 const rbody=new URLSearchParams({client_id:CID,client_secret:CSEC,refresh_token:before.refresh_token,grant_type:"refresh_token"}).toString();
 let fresh=null;
 const rr=await undici.fetch("https://oauth2.googleapis.com/token",{method:"POST",dispatcher:pa,headers:{"content-type":"application/x-www-form-urlencoded",accept:"application/json"},body:rbody,signal:AbortSignal.timeout(30000)});
@@ -33,11 +35,7 @@ if(!fresh){console.log("ABORT: no valid token");process.exit(0);}
 const TK=fresh.access_token;
 console.log("sanity daily/gemini-3-flash with NEW token => "+fmt(await gen(TK,DAILY,"gemini-3-flash")));
 // 2) node x endpoint scan with VALID token
-const NODES=[
-  "美国LisaLAX-rl(主力D)","美国LisaSFO-rl(主力B)","新加坡Lisa-hy2hop-gemini","新加坡Lisa-rl-gemini",
-  "美国-DAL大带宽-rl(主力)gemini","美国-LA大带宽-rl(禁联通)gemini","美国-LA极速ccs-rl(主力)gemini",
-  "美国-美西极速-rl(主力)gemini","美国极速05-hy2hop-gemini","美国极速05-rl-gemini","越南河内MAX-rl(移动优选)gemini"
-];
+const NODES = probeConfig.nodes;
 console.log("=== NODE x ENDPOINT scan (VALID token, model=gemini-3-flash) ===");
 let wins=[];
 for(const n of NODES){

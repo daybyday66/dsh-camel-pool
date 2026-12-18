@@ -26,7 +26,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const PLUGIN_DIR = "C:/Users/00/Documents/the coding assistant/驼峰插件/dsh-camel-pool/lib/providers/gemini";
+import { pathToFileURL } from "node:url";
+import { legacyGemini, repoRoot } from "./_paths.mjs";
+const PLUGIN_DIR = legacyGemini(repoRoot(), ["index.js", "oauth.js"]);
 const {
   startGeminiLogin,
   submitGeminiLoginCode,
@@ -34,8 +36,8 @@ const {
   waitForGeminiLogin,
   geminiAuthStatus,
   readOAuthAccessToken,
-} = await import("file:///" + PLUGIN_DIR + "/index.js");
-const { getCodeAssistProjectId } = await import("file:///" + PLUGIN_DIR + "/oauth.js");
+} = await import(pathToFileURL(path.join(PLUGIN_DIR, "index.js")).href);
+const { getCodeAssistProjectId } = await import(pathToFileURL(path.join(PLUGIN_DIR, "oauth.js")).href);
 
 const args = process.argv.slice(2);
 const noBrowser = args.includes("--no-browser");

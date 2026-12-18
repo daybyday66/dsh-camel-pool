@@ -453,7 +453,7 @@ if (invokedDirectly) {
   if (process.argv.includes("--selftest")) {
     // 跨模块闸的自测：把 ux-v16 那次真实事故（池内核用 str 却没定义）在内存里复原。
     const poolFile = path.join(root, "lib/providers/pool/classifier.js");
-    const poolSrc = fs.readFileSync(poolFile, "utf8");
+    const poolSrc = fs.readFileSync(poolFile, "utf8").replaceAll("\r\n", "\n");
     const poolBroken = poolSrc.replace(/(?:export )?function str\(value\) \{\n  return typeof value === "string" \? value : "";\n\}\n\n/, "");
     if (poolBroken === poolSrc) {
       console.error("[selftest] 构造不出跨模块破例（池内核的 str 定义不在预期位置）—— 自测失效");
@@ -471,7 +471,7 @@ if (invokedDirectly) {
 
     // 自测：把已修好的那次真实事故在内存里复现，扫描器必须重新抓到。
     const victim = path.join(root, "lib/providers/codearts/index.js");
-    const original = fs.readFileSync(victim, "utf8");
+    const original = fs.readFileSync(victim, "utf8").replaceAll("\r\n", "\n");
     const broken = original.replace(/\n\s*isIamTokenError,\n/, "\n");
     if (broken === original) {
       console.error("[selftest] 构造不出破例（导入行不在预期位置）—— 自测失效");

@@ -9,7 +9,9 @@
 		Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 
 		const react = require('react');
-		const reactDom = require('react-dom');
+		let reactDom;
+		try { reactDom = require('react-dom'); } catch { /* 旧宿主允许面板就地渲染 */ }
+		const portal = typeof reactDom?.createPortal === 'function' ? reactDom.createPortal : node => node;
 
 		const POOL_STATUS_PATH = '/plugins/dsh-pool/status';
 		const POOL_BREAKERS_PATH = '/plugins/dsh-pool/breakers';
@@ -60,6 +62,15 @@
 		triggerHint: '查看积分池剩余额度、渠道路由与套餐明细',
 		remaining: '积分池可用余额',
 		loading: '读取中…',
+		prefReadFailed: '设置暂时无法读取',
+		prefSaving: '正在保存设置…',
+		prefSaved: '设置已保存',
+		keptSnapshot: '保留上次结果',
+		badStatus: '返回的数据不完整，请重试',
+		addInvalidId: '渠道 ID 须以小写字母开头，限 32 位小写字母、数字或短横线',
+		addInvalidUrl: '请填写有效的 http 或 https 地址',
+		addInvalidModels: '请填写至少一个有效模型名，多个名称用逗号或换行分隔',
+		addPartial: '渠道 {id} 已创建，后续保存失败。请在渠道中心补全，勿重复创建',
 		unavailable: '额度暂不可用',
 		stale: '数据可能已过期，建议刷新',
 		refresh: '刷新',
@@ -334,6 +345,15 @@
 		triggerHint: 'Show pooled credits, routes and package details',
 		remaining: 'Available Pool Credits',
 		loading: 'Loading…',
+		prefReadFailed: 'Settings unavailable',
+		prefSaving: 'Saving settings…',
+		prefSaved: 'Settings saved',
+		keptSnapshot: 'Showing last results',
+		badStatus: 'Incomplete response. Please retry.',
+		addInvalidId: 'Start with a lowercase letter. Use up to 32 lowercase letters, digits or hyphens.',
+		addInvalidUrl: 'Enter a valid http or https address.',
+		addInvalidModels: 'Enter at least one model name. Separate names with commas or new lines.',
+		addPartial: 'Channel {id} created. Finish setup in the channel center without creating it again.',
 		unavailable: 'Credits unavailable',
 		stale: 'Data may be stale, refresh recommended',
 		refresh: 'Refresh',
@@ -648,7 +668,7 @@
 		}
 
 		function ensureStyle() {
-		try { ensurePolishStyle(); } catch (error) {}
+		try { ensurePolishStyle(); } catch (error) { console.warn('[dsh-camel-pool] theme unavailable, using panel defaults', error?.name); }
 		if (typeof document === 'undefined' || !document.head) return;
 		const existing = document.getElementById(STYLE_ID);
 		if (existing !== null) {
@@ -670,11 +690,11 @@
 
 		/** 只认我们自己那份状态文档，脏数据一律不进 state。 */
 		function isPoolDoc(v) {
-		return v !== null && typeof v === 'object' && v.provider === 'dsh-pool' && v.credits !== undefined && typeof v.credits === 'object';
+		return v !== null && typeof v === 'object' && v.provider === 'dsh-pool' && v.credits != null && typeof v.credits === 'object' && !Array.isArray(v.credits);
 		}
 
 		// ---- 共享状态：侧栏与弹窗共用一份请求，避免双 fetch 与数字互相打架 ----
-		let shared = { doc: undefined, at: 0, busy: false, error: '', prefs: undefined, prefsBusy: false, prefError: '' };
+		let shared = { doc: undefined, at: 0, busy: false, error: '', prefs: undefined, prefsBusy: false, prefError: '', prefReadError: '', prefSaved: false };
 		const listeners = new Set();
 		const storeTimers = new Set();
 		function storeLater(fn, ms) {
@@ -687,7 +707,11 @@
 
 		let inFlight = null;
 		let forcePending = false;
+		let statusRead = null;
+		let prefsRead = null;
 		let readers = 0;
+		let prefWatchers = 0;
+		let prefRevision = 0;
 		// 冷却属于共享快照。切页或仅剩侧栏时，最近一次到期仍需从宿主取回新的尝试顺序。
 		let breakerDeadline = 0;
 		let breakerTimer = null;
@@ -726,63 +750,105 @@
 			// 概览倒计时可先通知，同一批到期只消费一次。没有挂载倒计时时由超时兜底。
 			breakerTimer = setTimeout(refreshDueBreakers, Math.max(0, breakerDeadline - Date.now()) + 800);
 		}
+		// 侧栏、弹窗可同时挂载。只有最后一个读者离开才取消共享读取，写入仍等待服务端结果。
+		function releaseReader() {
+			if (--readers > 0) return;
+			cancelBreakerRefresh();
+			forcePending = false;
+			statusRead?.abort();
+			statusRead = null;
+			inFlight = null;
+			for (const id of storeTimers) clearTimeout(id);
+			storeTimers.clear();
+			if (!prefWatchers) {
+				prefsRead?.abort();
+				prefsRead = null;
+			}
+			patch({ busy: false, prefError: '', prefSaved: false });
+		}
 		function loadPool(force) {
-		if (inFlight !== null) {
-		if (force === true) forcePending = true;
-		return inFlight;
+			if (inFlight !== null) {
+				if (force === true) forcePending = true;
+				return inFlight;
+			}
+			const ctrl = new AbortController();
+			statusRead = ctrl;
+			const to = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+			const url = POOL_STATUS_PATH + (force === true ? '?refresh=1' : '');
+			inFlight = Promise.resolve().then(async () => {
+				if (statusRead !== ctrl) return;
+				const r = await fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal });
+				if (!r.ok) throw new Error('HTTP ' + r.status);
+				const v = await r.json();
+				if (!isPoolDoc(v)) throw new Error('unexpected payload');
+				if (statusRead === ctrl) {
+					patch({ doc: v, at: Date.now(), error: '' });
+					scheduleBreakerRefresh();
+				}
+			}).catch((e) => {
+				if (statusRead === ctrl) patch({ error: errMsg(e, null, REQUEST_TIMEOUT_MS) });
+			}).finally(() => {
+				clearTimeout(to);
+				if (statusRead !== ctrl) return;
+				statusRead = null;
+				inFlight = null;
+				if (forcePending) { forcePending = false; return loadPool(true); }
+				patch({ busy: false });
+			});
+			patch({ busy: true, error: '' });
+			return inFlight;
 		}
-		patch({ busy: true, error: '' });
-		const ctrl = new AbortController();
-		const to = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
-		const url = POOL_STATUS_PATH + (force === true ? '?refresh=1' : '');
-		inFlight = fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal })
-		.then(async (r) => {
-		if (!r.ok) throw new Error('HTTP ' + r.status);
-		const v = await r.json().catch(() => undefined);
-		if (!isPoolDoc(v)) throw new Error('unexpected payload');
-		patch({ doc: v, at: Date.now(), error: '' });
-		scheduleBreakerRefresh();
-		})
-		.catch((e) => { patch({ error: errMsg(e, null, REQUEST_TIMEOUT_MS) }); })
-		.finally(() => {
-		clearTimeout(to);
-		inFlight = null;
-		patch({ busy: false });
-		if (forcePending) { forcePending = false; void loadPool(true); }
-		});
-		return inFlight;
+		async function loadPrefs() {
+			if (prefsRead || shared.prefsBusy) return;
+			const ctrl = new AbortController();
+			prefsRead = ctrl;
+			const to = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+			try {
+				const r = await fetch(POOL_SETTINGS_PATH, { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal });
+				if (!r.ok) throw new Error('HTTP ' + r.status);
+				const v = await r.json();
+				if (!v || typeof v.autoCheckin !== 'boolean') throw new Error('unexpected payload');
+				if (prefsRead === ctrl) patch({ prefs: v, prefReadError: '' });
+			} catch (e) {
+				if (prefsRead === ctrl) patch({ prefReadError: errMsg(e, null, REQUEST_TIMEOUT_MS) });
+			} finally {
+				clearTimeout(to);
+				if (prefsRead === ctrl) prefsRead = null;
+			}
 		}
-		function loadPrefs() {
-		const ctrl = new AbortController();
-		const to = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
-		return fetch(POOL_SETTINGS_PATH, { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal })
-		.then((r) => (r.ok ? r.json().catch(() => undefined) : undefined))
-		.then((v) => { if (v !== null && typeof v === 'object' && 'autoCheckin' in v) patch({ prefs: v }); })
-		.catch(() => { /* 设置读不到时开关保持禁用态 */ })
-		.finally(() => { clearTimeout(to); });
-		}
-		function updatePrefField(body, reloadAfter) {
-		patch({ prefsBusy: true, prefError: '' });
-		const ctrl = new AbortController();
-		const to = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
-		return fetch(POOL_SETTINGS_PATH, {
-		method: 'POST', credentials: 'same-origin',
-		headers: { 'content-type': 'application/json', accept: 'application/json' },
-		body: JSON.stringify(body),
-		signal: ctrl.signal,
-		})
-		.then(async (r) => {
-		const v = await r.json().catch(() => undefined);
-		if (!r.ok) throw new Error(String((v && (v.message || v.error)) || ('HTTP ' + r.status)));
-		const next = (v !== null && typeof v === 'object' && 'autoCheckin' in v) ? v : Object.assign({}, shared.prefs, body);
-		patch({ prefs: next, prefError: '' });
-		if (reloadAfter) storeLater(() => { void loadPool(false); }, 350);
-		})
-		.catch((e) => {
-		patch({ prefError: errMsg(e, null, REQUEST_TIMEOUT_MS) });
-		storeLater(() => { if (shared.prefError) patch({ prefError: '' }); }, 4000);
-		})
-		.finally(() => { clearTimeout(to); patch({ prefsBusy: false }); });
+		async function updatePrefField(body, reloadAfter) {
+			if (shared.prefsBusy || !shared.prefs) return;
+			prefsRead?.abort();
+			prefsRead = null;
+			const revision = ++prefRevision;
+			patch({ prefsBusy: true, prefError: '', prefReadError: '', prefSaved: false });
+			const ctrl = new AbortController();
+			const to = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+			try {
+				const r = await fetch(POOL_SETTINGS_PATH, {
+					method: 'POST', credentials: 'same-origin',
+					headers: { 'content-type': 'application/json', accept: 'application/json' },
+					body: JSON.stringify(body), signal: ctrl.signal,
+				});
+				const v = await r.json().catch(() => undefined);
+				if (!r.ok) throw new Error(String((v && (v.message || v.error)) || ('HTTP ' + r.status)));
+				const next = (v && typeof v.autoCheckin === 'boolean') ? v : Object.assign({}, shared.prefs, body);
+				patch({ prefs: next, prefError: '', prefSaved: readers > 0 });
+				if (readers) storeLater(() => {
+					if (revision === prefRevision && shared.prefSaved) patch({ prefSaved: false });
+				}, 2200);
+				if (reloadAfter && readers) storeLater(() => { void loadPool(false); }, 350);
+			} catch (e) {
+				if (readers) {
+					patch({ prefError: errMsg(e, null, REQUEST_TIMEOUT_MS) });
+					storeLater(() => { if (revision === prefRevision && shared.prefError) patch({ prefError: '' }); }, 4000);
+				} else {
+					patch({ prefs: undefined }); // 下次打开时重新读取实际值。
+				}
+			} finally {
+				clearTimeout(to);
+				patch({ prefsBusy: false });
+			}
 		}
 		function setAutoCheckin(on) {
 		return updatePrefField({ autoCheckin: on === true }, false);
@@ -799,7 +865,7 @@
 		.then(async (r) => {
 		const body = await r.json().catch(() => undefined);
 		if (!r.ok) throw new Error(String((body && (body.message || body.error)) || ('HTTP ' + r.status)));
-		await loadPool(true);
+		if (readers) await loadPool(true);
 		return body;
 		})
 		.finally(() => { clearTimeout(to); });
@@ -832,15 +898,17 @@
 		if (diff <= 0) return '';
 		return { d: Math.floor(diff / 86400000), h: Math.floor((diff % 86400000) / 3600000) };
 		}
-		async function doCheckin() {
-		const ctrl = new AbortController();
+		async function doCheckin(ctrl) {
 		const to = setTimeout(() => ctrl.abort(), 30000);
+		const stop = () => clearTimeout(to);
+		ctrl.signal.addEventListener('abort', stop, { once: true });
 		try {
 		const r = await fetch(POOL_CHECKIN_PATH, { method: 'POST', credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal });
 		const body = await r.json().catch(() => undefined);
 		return { ok: r.ok, status: r.status, body };
 		} finally {
-		clearTimeout(to);
+		ctrl.signal.removeEventListener('abort', stop);
+		stop();
 		}
 		}
 		// 部分渠道失败时仍返回数字占位。过期但明确标记为上次有效的读数保留展示。
@@ -894,27 +962,37 @@
 		lines.push('  ' + String(li + 1) + '. ' + ln + lt);
 		}
 		lines.push(t('patch', { patch: String(s.patch || '-') }) + ' · ' + t('fetchedAt', { time: clock(shared.at) }));
-		const text = lines.join('\n');
-		try {
-		if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-		await navigator.clipboard.writeText(text);
-		return true;
+		return copyText(lines.join('\n'));
 		}
-		} catch { /* 回退 execCommand */ }
-		try {
-		if (typeof document !== 'undefined' && document.body) {
-		const ta = document.createElement('textarea');
-		ta.value = text;
-		ta.setAttribute('readonly', '');
-		ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0';
-		document.body.appendChild(ta);
-		ta.select();
-		const ok = document.execCommand('copy');
-		document.body.removeChild(ta);
-		return ok === true;
+
+		async function copyText(text) {
+			try {
+				if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+					await navigator.clipboard.writeText(text);
+					return true;
+				}
+			} catch {
+				return copyWithSelection(text);
+			}
+			return copyWithSelection(text);
 		}
-		} catch {}
-		return false;
+
+		function copyWithSelection(text) {
+			if (typeof document === 'undefined' || !document.body) return false;
+			let field;
+			try {
+				field = document.createElement('textarea');
+				field.value = text;
+				field.setAttribute('readonly', '');
+				field.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0';
+				document.body.appendChild(field);
+				field.select();
+				return document.execCommand('copy') === true;
+			} catch {
+				return false; // 两条复制路径均不可用，由调用方显示失败提示。
+			} finally {
+				if (field?.parentNode) field.parentNode.removeChild(field);
+			}
 		}
 
 		const subscribeShared = (fn) => {
@@ -934,10 +1012,10 @@
 		react.useEffect(() => {
 		readers += 1;
 		if (readers === 1 && shared.doc) scheduleBreakerRefresh();
-		if (shared.doc === undefined && !shared.busy) void loadPool(false);
+		if (!live && shared.doc === undefined && !shared.busy) void loadPool(false);
 		if (shared.prefs === undefined) void loadPrefs();
 		ensureStyle();
-		return () => { if (--readers === 0) cancelBreakerRefresh(); };
+		return releaseReader;
 		}, []);
 		react.useEffect(() => {
 		if (live !== true) return undefined;
@@ -955,12 +1033,10 @@
 		document.addEventListener('visibilitychange', onVis);
 		return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVis); };
 		}, [live]);
-		return Object.assign({}, snap, { reload: () => loadPool(true) });
-		}
-
-		function tokenTotal(obj) {
-		const t = obj && obj.tokens ? obj.tokens : {};
-		return Number(t.total) || (Number(t.input || 0) + Number(t.output || 0));
+		return Object.assign({}, snap, { reload: () => {
+			void loadPrefs();
+			return loadPool(true);
+		} });
 		}
 
 		function useUsage(live) {
@@ -984,7 +1060,7 @@
 		const response = await fetch(POOL_USAGE_PATH, { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal });
 		if (!response.ok) throw new Error(String(response.status));
 		const value = await response.json();
-		if (alive && value && value.ok === true && value.windows) { setDoc(value); setFailed(false); }
+		if (alive && value?.ok === true && value.windows?.day && typeof value.windows.day === 'object') { setDoc(value); setFailed(false); }
 		else if (alive) { setFailed(true); }
 		} catch { if (alive) setFailed(true); }
 		finally { clearTimeout(to); if (activeCtrl === ctrl) activeCtrl = null; inFlight = false; if (alive) setBusy(false); }
@@ -995,7 +1071,7 @@
 		void load();
 		const timer = window.setInterval(safeLoad, POLL_MS);
 		document.addEventListener('visibilitychange', onVis);
-		return () => { alive = false; if (activeCtrl) { try { activeCtrl.abort(); } catch {} } window.clearInterval(timer); document.removeEventListener('visibilitychange', onVis); loadRef.current = undefined; };
+		return () => { alive = false; if (activeCtrl) activeCtrl.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', onVis); loadRef.current = undefined; };
 		}, [live]);
 		const reload = react.useCallback(() => { const fn = loadRef.current; if (fn !== undefined) void fn(); }, []);
 		return { doc, failed, busy, reload };
@@ -1189,8 +1265,18 @@
 		const [libOpenId, setLibOpenId] = react.useState('');
 		const [brkBusy, setBrkBusy] = react.useState('');
 		const [caBusy, setCaBusy] = react.useState(false);
+		const panelAlive = react.useRef(true);
+		const claimLock = react.useRef(null);
+		const caCtrlRef = react.useRef(null);
+		const breakerLock = react.useRef(false);
+		const listRevision = react.useRef(0);
 		const panelTimersRef = react.useRef(new Set());
+		const cancelLater = (id) => {
+			clearTimeout(id);
+			panelTimersRef.current.delete(id);
+		};
 		const later = (fn, ms) => {
+			if (!panelAlive.current) return null;
 			const id = setTimeout(() => { panelTimersRef.current.delete(id); fn(); }, ms);
 			panelTimersRef.current.add(id);
 			return id;
@@ -1198,14 +1284,18 @@
 		const clearLater = () => {
 			for (const id of Array.from(panelTimersRef.current)) clearTimeout(id);
 			panelTimersRef.current.clear();
+			toastTimerRef.current = null;
+			claimTimerRef.current = null;
+			copiedTimerRef.current = null;
 		};
-		react.useEffect(() => () => clearLater(), []);
 		const toastTimerRef = react.useRef(null);
 		const claimTimerRef = react.useRef(null);
 		const copiedTimerRef = react.useRef(null);
 		const loginRunIdRef = react.useRef(0);
+		react.useEffect(() => () => clearLater(), []);
 		const showToast = (next, ms = 4000) => {
-			if (toastTimerRef.current !== null) { clearTimeout(toastTimerRef.current); toastTimerRef.current = null; }
+			if (!panelAlive.current) return;
+			if (toastTimerRef.current !== null) { cancelLater(toastTimerRef.current); toastTimerRef.current = null; }
 			setToast(next);
 			if (next !== null && ms > 0) {
 				toastTimerRef.current = later(() => { toastTimerRef.current = null; setToast(null); }, ms);
@@ -1224,24 +1314,31 @@
 		const [addDraft, setAddDraft] = react.useState({});
 		const [addPat, setAddPat] = react.useState({});
 		const [addCustom, setAddCustom] = react.useState({ id: '', baseUrl: '', apiPath: '/chat/completions', models: '', key: '' });
-		const addAlive = react.useRef(true);
 		react.useEffect(() => {
-			addAlive.current = true;
-			return () => { addAlive.current = false; loginRunIdRef.current += 1; };
+			panelAlive.current = true;
+			return () => {
+				panelAlive.current = false;
+				claimLock.current?.abort();
+				caCtrlRef.current?.abort();
+				caCtrlRef.current = null;
+				loginRunIdRef.current += 1;
+			};
 		}, []);
-		const addSay = (ok, text) => { if (addAlive.current === true) setAddNote({ ok: ok === true, text: String(text) }); };
+		const addSay = (ok, text) => { if (panelAlive.current === true) setAddNote({ ok: ok === true, text: String(text) }); };
 		const addReload = () => {
+			const revision = ++listRevision.current;
+			const current = () => panelAlive.current && revision === listRevision.current;
 			setAddListBusy(true);
 			return getJson(AUTH_PATH)
-				.then((v) => { if (addAlive.current === true && v && Array.isArray(v.channels)) setAddList(v); })
-				.catch((e) => addSay(false, errMsg(e, t, 15000)))
-				.finally(() => { if (addAlive.current === true) setAddListBusy(false); });
+				.then((v) => { if (current() && v && Array.isArray(v.channels)) setAddList(v); })
+				.catch((e) => { if (current()) addSay(false, errMsg(e, t, 15000)); })
+				.finally(() => { if (current()) setAddListBusy(false); });
 		};
 		const addToggle = () => {
 			const next = addOpen !== true;
 			setAddOpen(next);
 			setAddNote(undefined);
-			if (!next) { loginRunIdRef.current += 1; setAddBusy(''); }
+			if (!next) { setFieldError(''); loginRunIdRef.current += 1; listRevision.current += 1; setAddListBusy(false); setAddBusy(''); }
 			if (next === true) void addReload();
 		};
 		const addLogin = (channel, options) => {
@@ -1252,27 +1349,27 @@
 			setAddBusy(busyKey);
 			addSay(true, t('addWaiting'));
 			spec.start().then((sess) => {
-				if (addAlive.current !== true || loginRunIdRef.current !== runId) return;
+				if (panelAlive.current !== true || loginRunIdRef.current !== runId) return;
 				if (sess && sess.skipWindowOpen !== true && typeof sess.url === 'string' && sess.url !== '') {
 					try { window.open(sess.url, '_blank', 'noopener'); } catch (e) {}
 				}
 				const deadline = Date.now() + LOGIN_GIVE_UP_MS;
 				const tick = () => {
-					if (addAlive.current !== true || loginRunIdRef.current !== runId) return;
+					if (panelAlive.current !== true || loginRunIdRef.current !== runId) return;
 					if (Date.now() > deadline) { setAddBusy(''); addSay(false, t('addTimeout')); return; }
 					spec.poll(sess).then((r) => {
-						if (addAlive.current !== true || loginRunIdRef.current !== runId) return;
+						if (panelAlive.current !== true || loginRunIdRef.current !== runId) return;
 						if (r.done !== true) { later(tick, LOGIN_POLL_MS); return; }
 						setAddBusy('');
 						if (r.error !== undefined && r.error !== '') { addSay(false, t('addLoginFailed', { error: String(r.error) })); void addReload(); return; }
 						addSay(true, t('addLoginDone', { name: String(r.account || channel.id) }));
 						void st.reload();
 						void addReload();
-						[1500, 5000].forEach((ms) => later(() => { if (addAlive.current === true) void st.reload(); }, ms));
-					}, () => { if (addAlive.current === true && loginRunIdRef.current === runId) later(tick, LOGIN_POLL_MS); });
+						[1500, 5000].forEach((ms) => later(() => { if (panelAlive.current === true) void st.reload(); }, ms));
+					}, () => { if (panelAlive.current === true && loginRunIdRef.current === runId) later(tick, LOGIN_POLL_MS); });
 				};
 				later(tick, LOGIN_POLL_MS);
-			}).catch((e) => { if (addAlive.current === true && loginRunIdRef.current === runId) { setAddBusy(''); addSay(false, errMsg(e, t, 30000)); } });
+			}).catch((e) => { if (panelAlive.current === true && loginRunIdRef.current === runId) { setAddBusy(''); addSay(false, errMsg(e, t, 30000)); } });
 		};
 		const addCreateSlot = (kind) => {
 			const raw = addDraft[kind] === undefined ? addNextId(kind) : addDraft[kind];
@@ -1280,8 +1377,8 @@
 			if (id === '') { addSay(false, t('addNeedId')); return; }
 			setAddBusy('create:' + kind);
 			postJson(AUTH_PATH, { op: 'create', kind, id, displayName: id })
-				.then(() => { if (!addAlive.current) return; setAddBusy(''); addSay(true, t('addRestartHint', { id })); void addReload(); })
-				.catch((e) => { if (!addAlive.current) return; setAddBusy(''); addSay(false, errMsg(e, t, 30000)); });
+				.then(() => { if (!panelAlive.current) return; setAddBusy(''); addSay(true, t('addRestartHint', { id })); void addReload(); })
+				.catch((e) => { if (!panelAlive.current) return; setAddBusy(''); addSay(false, errMsg(e, t, 30000)); });
 		};
 		const addSavePat = (channel) => {
 			const value = String(addPat[channel.id] === undefined ? '' : addPat[channel.id]).trim();
@@ -1289,34 +1386,62 @@
 			setAddBusy('pat:' + String(channel.id));
 			postJson(AUTH_PATH, { channel: String(channel.id), secret: value })
 				.then(() => {
-					if (!addAlive.current) return;
+					if (!panelAlive.current) return;
 					setAddBusy('');
 					addSay(true, t('addPatSaved'));
 					setAddPat((prev) => Object.assign({}, prev, { [channel.id]: '' }));
 					void st.reload();
 					void addReload();
 				})
-				.catch((e) => { if (!addAlive.current) return; setAddBusy(''); addSay(false, errMsg(e, t, 30000)); });
+				.catch((e) => { if (!panelAlive.current) return; setAddBusy(''); addSay(false, errMsg(e, t, 30000)); });
 		};
+		const customLock = react.useRef(false);
+		const [fieldError, setFieldError] = react.useState('');
+		function customProblem(field, message) {
+			setFieldError(field);
+			addSay(false, t(message));
+		}
 		const addSubmitCustom = () => {
+			if (customLock.current) return;
 			const id = String(addCustom.id || '').trim();
 			const baseUrl = String(addCustom.baseUrl || '').trim();
 			const models = String(addCustom.models || '').trim();
 			const key = String(addCustom.key || '').trim();
-			if (id === '' || baseUrl === '' || models === '') { addSay(false, t('addNeedCustom')); return; }
+			if (!id || !baseUrl || !models) return customProblem(!id ? 'id' : (!baseUrl ? 'baseUrl' : 'models'), 'addNeedCustom');
+			if (!/^[a-z][a-z0-9-]{0,31}$/.test(id)) return customProblem('id', 'addInvalidId');
+			const url = baseUrl.replace(/\/+$/, '');
+			if (!/^https?:\/\/[^\s]+$/.test(url) || url.length > 500) return customProblem('baseUrl', 'addInvalidUrl');
+			try {
+				if (!new URL(url).hostname) return customProblem('baseUrl', 'addInvalidUrl');
+			} catch {
+				return customProblem('baseUrl', 'addInvalidUrl');
+			}
+			if (!models.split(/[,\n;，、]+/).some(m => /^\S{1,200}$/.test(m.trim()))) return customProblem('models', 'addInvalidModels');
+			setFieldError('');
+			setAddNote(undefined);
+			customLock.current = true;
+			let created = false;
 			setAddBusy('custom');
 			postJson(AUTH_PATH, { op: 'create', kind: 'custom', id, displayName: id, baseUrl, apiPath: String(addCustom.apiPath || ''), models })
-				.then(() => (key === '' ? undefined : postJson(AUTH_PATH, { channel: id, secret: key })))
 				.then(() => {
-					if (!addAlive.current) return;
+					created = true;
+					return key === '' ? undefined : postJson(AUTH_PATH, { channel: id, secret: key });
+				})
+				.then(() => {
+					if (!panelAlive.current) return;
 					setAddBusy('');
 					addSay(true, t('addCustomDone', { id }));
 					setAddCustom({ id: '', baseUrl: '', apiPath: '/chat/completions', models: '', key: '' });
 					void addReload();
 				})
-				.catch((e) => { if (!addAlive.current) return; setAddBusy(''); addSay(false, errMsg(e, t, 30000)); });
+				.catch((e) => {
+					if (!panelAlive.current) return;
+					setAddBusy('');
+					addSay(false, created ? t('addPartial', { id }) : errMsg(e, t, 30000));
+					if (created) void addReload();
+				})
+				.finally(() => { customLock.current = false; });
 		};
-		react.useEffect(() => () => { clearLater(); }, []);
 
 		const total = doc === undefined ? undefined : Number(doc.credits && doc.credits.total);
 		const accounts = doc === undefined ? [] : (Array.isArray(doc.credits && doc.credits.accounts) ? doc.credits.accounts : []);
@@ -1419,7 +1544,7 @@
 		function auxSwitchRow(labelKey, shortKey, hintKey, on, onToggle, spanFull) {
 		return react.createElement('button', {
 		type: 'button', className: 'dcp-switch dcp-switch--aux' + (spanFull ? ' dcp-switch--span' : ''), onClick: onToggle,
-		disabled: !prefsReady, 'aria-pressed': on ? 'true' : 'false',
+		disabled: !prefsReady, 'aria-busy': st.prefsBusy ? 'true' : 'false', 'aria-pressed': on ? 'true' : 'false',
 		title: t(hintKey),
 		'aria-label': t(labelKey) + ': ' + (on ? t('autoCheckinOn') : t('autoCheckinOff')),
 		},
@@ -1440,7 +1565,8 @@
 
 		const onResetBreaker = async (routeKey) => {
 		const busyKey = routeKey || '*';
-		if (brkBusy !== '') return;
+		if (breakerLock.current) return;
+		breakerLock.current = true;
 		setBrkBusy(busyKey);
 		try {
 		const res = await clearBreaker(routeKey || '');
@@ -1449,16 +1575,19 @@
 		} catch (e) {
 		showToast({ ok: false, text: t('breakerClearFail', { error: errMsg(e, t, REQUEST_TIMEOUT_MS) }) }, 5000);
 		} finally {
-		setBrkBusy('');
+		breakerLock.current = false;
+		if (panelAlive.current) setBrkBusy('');
 		}
 		};
 
 		const onCheckin = async () => {
-		if (claim === 'busy') return;
-		if (claimTimerRef.current !== null) { clearTimeout(claimTimerRef.current); claimTimerRef.current = null; }
+		if (claimLock.current) return;
+		claimLock.current = new AbortController();
+		if (claimTimerRef.current !== null) { cancelLater(claimTimerRef.current); claimTimerRef.current = null; }
 		setClaim('busy');
 		try {
-		const r = await doCheckin();
+		const r = await doCheckin(claimLock.current);
+		if (!panelAlive.current) return;
 		setClaim(r.ok ? 'done' : 'failed');
 		const sum = r && r.body && r.body.summary ? r.body.summary : null;
 		const resRows = r && r.body && Array.isArray(r.body.results) ? r.body.results : [];
@@ -1471,42 +1600,25 @@
 		}
 		later(() => { void loadPool(true); }, 1500);
 		} catch (e) {
+		if (!panelAlive.current) return;
 		setClaim('failed');
 		showToast({ ok: false, text: t('checkinFailed') + ': ' + errMsg(e, t, 30000) }, 6000);
+		} finally {
+		claimLock.current = null;
 		}
 		claimTimerRef.current = later(() => { claimTimerRef.current = null; setClaim('idle'); }, 5000);
 		};
-		const onCopyText = async (text) => {
-			try {
-				if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-					await navigator.clipboard.writeText(text);
-					return true;
-				}
-			} catch {}
-			try {
-				if (typeof document !== 'undefined' && document.body) {
-					const ta = document.createElement('textarea');
-					ta.value = text;
-					ta.setAttribute('readonly', '');
-					ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0';
-					document.body.appendChild(ta);
-					ta.select();
-					const ok = document.execCommand('copy');
-					document.body.removeChild(ta);
-					return ok === true;
-				}
-			} catch {}
-			return false;
-		};
 		const onCopyModelId = (mId) => {
-			void onCopyText(mId).then((ok) => {
+			void copyText(mId).then((ok) => {
+				if (!panelAlive.current) return;
 				if (ok === true) showToast({ ok: true, text: t('modelIdCopied', { id: mId }) }, 2600);
 				else showToast({ ok: false, text: t('copyFailed') }, 3000);
 			});
 		};
 		const onCopy = () => {
 		void copySummary(t).then((ok) => {
-		if (copiedTimerRef.current !== null) { clearTimeout(copiedTimerRef.current); copiedTimerRef.current = null; }
+		if (!panelAlive.current) return;
+		if (copiedTimerRef.current !== null) { cancelLater(copiedTimerRef.current); copiedTimerRef.current = null; }
 		setCopied(ok === true);
 		if (ok === true) showToast({ ok: true, text: t('summaryCopied') }, 3000);
 		else showToast({ ok: false, text: t('copyFailed') }, 4000);
@@ -1564,7 +1676,9 @@
 			: (caStale ? qt('caStale') : (caLoggedIn ? qt('caNoCredits') : qt('caSignedOut')));
 		function caLogin() {
 			setCaBusy(true);
+			caCtrlRef.current?.abort();
 			const ctrl = new AbortController();
+			caCtrlRef.current = ctrl;
 			const to = setTimeout(() => ctrl.abort(), 15000);
 			fetch('/plugins/dsh-pool/codearts-oauth', {
 			method: 'POST', credentials: 'same-origin',
@@ -1574,16 +1688,19 @@
 			})
 			.then((r) => r.json().catch(() => undefined).then((b) => ({ ok: r.ok, status: r.status, b })))
 			.then(({ ok, status, b }) => {
+			if (!panelAlive.current) return;
 			if (!ok || (b && b.ok === false)) throw new Error(String((b && b.error) || ('HTTP ' + status)));
 			if (b && b.url) { try { window.open(b.url, '_blank', 'noopener'); } catch (e) {} }
 			[1200, 4000, 10000].forEach((ms) => later(() => { void st.reload(); }, ms));
 			})
-			.catch((e) => { showToast({ ok: false, text: qt('caLoginFailed', { error: errMsg(e, qt, 15000) }) }, 5000); })
-			.finally(() => { clearTimeout(to); setCaBusy(false); });
+			.catch((e) => { if (panelAlive.current) showToast({ ok: false, text: qt('caLoginFailed', { error: errMsg(e, qt, 15000) }) }, 5000); })
+			.finally(() => { clearTimeout(to); if (caCtrlRef.current === ctrl) caCtrlRef.current = null; if (panelAlive.current) setCaBusy(false); });
 		}
 		async function caRetry() {
 			setCaBusy(true);
+			caCtrlRef.current?.abort();
 			const ctrl = new AbortController();
+			caCtrlRef.current = ctrl;
 			const to = setTimeout(() => ctrl.abort(), 15000);
 			try {
 				const r = await fetch('/plugins/dsh-pool/codearts-oauth', {
@@ -1596,12 +1713,13 @@
 					const b = await r.json().catch(() => undefined);
 					throw new Error(String((b && b.error) || ('HTTP ' + r.status)));
 				}
-				await st.reload();
+				if (panelAlive.current) await st.reload();
 			} catch (e) {
-				showToast({ ok: false, text: qt('caRetryFailed', { error: errMsg(e, qt, 15000) }) }, 5000);
+				if (panelAlive.current) showToast({ ok: false, text: qt('caRetryFailed', { error: errMsg(e, qt, 15000) }) }, 5000);
 			} finally {
 				clearTimeout(to);
-				setCaBusy(false);
+				if (caCtrlRef.current === ctrl) caCtrlRef.current = null;
+				if (panelAlive.current) setCaBusy(false);
 			}
 		}
 		const codeartsBar = (doc === undefined || caHealthy) ? null : react.createElement('div', {
@@ -1649,11 +1767,12 @@
 		onClick: () => setView(k),
 		}, t(label), (k === 'overview' && overviewAlert) ? react.createElement('span', { className: 'dcp-tab__dot', 'aria-hidden': 'true' }) : null)));
 		const showAlertLive = hasError || isStale;
+		const statusError = st.error === 'unexpected payload' ? t('badStatus') : st.error;
 		const live = react.createElement('div', {
 		className: hasError ? 'dcp-live dcp-live--err' : (showAlertLive ? 'dcp-live' : 'dcp-live dcp-live--sr'),
 		role: 'status', 'aria-live': 'polite',
 		},
-		react.createElement('span', null, hasError ? (t('errorTitle') + ' · ' + st.error) : (doc === undefined ? t('loading') : (isStale ? t('stale') : (st.busy ? t('refreshing') : t('updatedLive'))))),
+		react.createElement('span', null, hasError ? (t('errorTitle') + ' · ' + statusError + (doc ? ' · ' + t('keptSnapshot') : '')) : (doc === undefined ? t('loading') : (isStale ? t('stale') : (st.busy ? t('refreshing') : t('updatedLive'))))),
 		hasError ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => void st.reload() }, t('retry')) : null,
 		);
 		const activeToast = st.prefError ? { ok: false, text: t('prefSaveFailed', { error: st.prefError }) } : toast;
@@ -1962,10 +2081,16 @@
 			}),
 			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: addBusy === 'create:' + kind, onClick: () => addCreateSlot(kind) }, addBusy === 'create:' + kind ? t('addCreating') : t('addNewSlot')),
 		);
-		const addField = (key, placeholder, extraProps) => react.createElement('input', Object.assign({
-			className: 'dcp-input', placeholder,
+		const addField = (key, placeholder, extraProps) => react.createElement(key === 'models' ? 'textarea' : 'input', Object.assign({
+			className: key === 'models' ? 'dcp-input dcp-model-list' : 'dcp-input', placeholder,
+			'aria-label': placeholder, 'aria-invalid': fieldError === key ? 'true' : undefined,
+			disabled: addBusy === 'custom',
 			value: addCustom[key] === undefined ? '' : addCustom[key],
-			onChange: (e) => setAddCustom(Object.assign({}, addCustom, { [key]: e.target.value })),
+			onChange: (e) => {
+				const value = e.target.value;
+				if (fieldError === key) { setFieldError(''); setAddNote(undefined); }
+				setAddCustom(prev => Object.assign({}, prev, { [key]: value }));
+			},
 		}, extraProps || {}));
 		const addCustomForm = react.createElement('div', { className: 'dcp-add__form' },
 			addField('id', t('addCustomId')),
@@ -2003,11 +2128,11 @@
 				addPlatforms.map(([pk, pl]) => react.createElement('button', {
 					key: pk, type: 'button', role: 'tab', 'aria-selected': addTab === pk ? 'true' : 'false',
 					className: addTab === pk ? 'dcp-add__tab dcp-add__tab--on' : 'dcp-add__tab',
-					onClick: () => setAddTab(pk),
+					onClick: () => { setAddTab(pk); setFieldError(''); setAddNote(undefined); },
 				}, pl)),
 			),
 			addListBusy === true && addList === undefined ? react.createElement('div', { className: 'dcp-add__hint' }, t('addLoading')) : addBodyByTab(),
-			addNote === undefined ? null : react.createElement('div', { className: 'dcp-add__msg' + (addNote.ok === true ? ' dcp-add__msg--ok' : ' dcp-add__msg--err') }, addNote.text),
+			addNote === undefined ? null : react.createElement('div', { role: addNote.ok ? 'status' : 'alert', className: 'dcp-add__msg' + (addNote.ok === true ? ' dcp-add__msg--ok' : ' dcp-add__msg--err') }, addNote.text),
 		);
 
 		const hasBurnFirst = Array.isArray(doc && doc.pool && doc.pool.burnFirst) && doc.pool.burnFirst.length > 0;
@@ -2018,7 +2143,7 @@
 		hiddenRouteCount > 0 ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => setShowAllRoutes((v) => !v) }, showAllRoutes ? t('showLess') : t('showAll', { count: routes.length })) : null,
 		),
 		addSec,
-		routesSecEmpty(routes.length, t),
+		doc ? routesSecEmpty(routes.length, t) : null,
 		routes.length > 0 ? react.createElement('div', { className: 'dcp-routes-list' }, routeRows) : null,
 		);
 
@@ -2055,7 +2180,7 @@
 		onClick: () => setLibFilter(fk),
 		}, t(fl))))) : null,
 		libModels.length === 0
-		? react.createElement('div', { className: 'dcp-empty' }, doc === undefined ? t('loading') : t('noRoutes'))
+		? react.createElement('div', { className: 'dcp-empty' }, doc === undefined ? (hasError ? t('unavailable') : t('loading')) : t('noRoutes'))
 		: (libFiltered.length === 0
 		? react.createElement('div', { className: 'dcp-empty' }, t('noMatch'))
 		: react.createElement('div', { className: 'dcp-lib__list' }, libFiltered.map((m, i) => {
@@ -2128,6 +2253,11 @@
 		onClick: () => void onCheckin(), disabled: claim === 'busy', 'aria-busy': claim === 'busy' ? 'true' : 'false',
 		}, claim === 'busy' ? t('checkinBusy') : claim === 'done' ? t('checkinDone') : claim === 'failed' ? t('checkinFailed') : t('checkinAll')),
 		),
+		st.prefReadError ? react.createElement('div', { className: 'dcp-pref-feedback dcp-pref-feedback--err', role: 'alert' },
+			react.createElement('span', { title: st.prefReadError }, t('prefReadFailed')),
+			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => void loadPrefs() }, t('retry')))
+		: (st.prefsBusy || st.prefSaved || !st.prefs) ? react.createElement('div', { className: 'dcp-pref-feedback', role: 'status' },
+			st.prefsBusy ? t('prefSaving') : (st.prefSaved ? t('prefSaved') : t('loading'))) : null,
 		react.createElement('div', { className: 'dcp-lib__opts' },
 		auxPool, auxAutoCheckin, auxBurn, auxVoucher, auxCost, auxMerge, auxShowRoutes, auxBoost,
 		),
@@ -2167,7 +2297,8 @@
 		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: onCopy, disabled: doc === undefined }, copied ? t('copied') : t('copy')),
 		);
 
-		const overview = react.createElement(react.Fragment, null, totalCard, breakerBar, expiryBar, routesSec);
+		const overview = doc === undefined && !hasError ? poolPendingRows(t)
+			: react.createElement(react.Fragment, null, totalCard, breakerBar, expiryBar, routesSec);
 		const detail = react.createElement(react.Fragment, null, prefsAndCheckinSec, accountsSec, note);
 		const body = inUsage
 		? react.createElement(PoolUsageSection, { t, fmt, pct, doc: usagePane.doc, failed: usagePane.failed, busy: usagePane.busy,
@@ -2176,6 +2307,12 @@
 		: (view === 'models' ? librarySec : (view === 'detail' ? detail : overview));
 		const onPanelKeyDown = (e) => {
 			if (!e || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
+			if (e.key === 'Escape' && addOpen && view === 'overview') {
+				e.preventDefault();
+				e.stopPropagation();
+				addToggle();
+				return;
+			}
 			if (e.key !== 'r' && e.key !== 'R') return;
 			const tag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
 			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -2185,7 +2322,7 @@
 		};
 		return react.createElement('div', { className: 'dcp-pop-inner', onKeyDown: onPanelKeyDown, style: { display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%' } },
 		head, tabs, codeartsBar, toastBar, inUsage ? null : live,
-		react.createElement('div', { className: 'dcp-body', id: 'dcp-tabpanel', role: 'tabpanel', 'aria-labelledby': 'dcp-tab-' + view }, body),
+		react.createElement('div', { key: view, className: 'dcp-body', id: 'dcp-tabpanel', role: 'tabpanel', 'aria-busy': (inUsage ? usagePane.busy : st.busy) ? 'true' : 'false', 'aria-labelledby': 'dcp-tab-' + view }, body),
 		);
 		}
 		function routesSecEmpty(len, t) {
@@ -2201,6 +2338,7 @@
 		    lastKeyRef.current = null;
 		    attemptedRef.current = null;
 		    if (!scope || !scope.modelDirectories || typeof sessionId !== 'string') return undefined;
+		    prefWatchers += 1;
 		    if (shared.prefs === undefined) void loadPrefs();
 		    let directory = null;
 		    let unsubscribe = null;
@@ -2259,6 +2397,7 @@
 		    return () => {
 		      disposed = true;
 		      listeners.delete(applyHighest);
+		      if (--prefWatchers === 0 && !readers) { prefsRead?.abort(); prefsRead = null; }
 		      if (unsubscribe) { try { unsubscribe(); } catch {} }
 		    };
 		  }, [scope, sessionId]);
@@ -2321,7 +2460,7 @@
 		};
 		const onKey = (e) => {
 			if (!e || e.isComposing || e.keyCode === 229) return;
-			if (e.key === 'Escape') { closeReasonRef.current = 'escape'; setOpen(false); }
+			if (e.key === 'Escape' && !e.defaultPrevented) { closeReasonRef.current = 'escape'; setOpen(false); }
 		};
 		const onScroll = (e) => {
 		if (panel.current !== null && panel.current !== undefined && e && e.target instanceof Node && panel.current.contains(e.target)) return;
@@ -2368,7 +2507,7 @@
 		wide ? react.createElement('span', { className: hasError || isOff ? 'dcp-side__value dcp-side__value--off' : (doc === undefined ? 'dcp-side__value dcp-side__value--warn' : 'dcp-side__value') }, badge) : null,
 		react.createElement('span', { className: 'dcp-side__dot dcp-side__dot--' + (tone === 'warn' ? 'warn' : (tone === 'off' ? 'off' : 'ok')) }),
 		),
-		open ? reactDom.createPortal(
+		open ? portal(
 		react.createElement('div', {
 		ref: panel, id: POOL_PANEL_ID, className: 'dcp-pop dshc-glass', role: 'dialog', 'aria-modal': 'false',
 		'aria-labelledby': 'dcp-title', 'aria-label': t('dialogLabel'), tabIndex: -1, onKeyDown: onPanelKey,
@@ -2406,7 +2545,8 @@
 		console.error('[dsh-camel-pool] 积分池额度面板注册失败（其余贡献与宿主不受影响）：', error);
 		}
 		try {
-		ctx.inject(['slots', 'sessions', 'modelDirectories', 'remote', 'remote.session'], (scope) => {
+		ctx.inject?.(['slots', 'sessions', 'modelDirectories', 'remote', 'remote.session'], (scope) => {
+		if (typeof scope?.slots?.inject !== 'function') return;
 		scope.slots.inject('conversation.input.right', () => {
 		try {
 		return scope.slots.register({

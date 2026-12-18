@@ -1,12 +1,14 @@
+import { prepareProbe } from "./probe-config.mjs";
+const probeConfig = prepareProbe({"oauth": true, "proxy": true});
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
-const ROOT = process.argv[2];
+const ROOT = probeConfig.root;
 const require = createRequire(path.join(ROOT, "package.json"));
 const undici = require("undici");
-const pa = new undici.ProxyAgent("http://127.0.0.1:7897");
-const token = JSON.parse(fs.readFileSync("C:/Users/00/.dsh/gemini-oauth.json", "utf8")).access_token;
+const pa = new undici.ProxyAgent(probeConfig.proxyUrl);
+const token = JSON.parse(fs.readFileSync(probeConfig.file, "utf8")).access_token;
 const UA = "antigravity/hub/2.24.0 (aidev_client; os_type=darwin; arch=arm64; cl=1000335682)";
 function env(model, ua, credits, thinking) {
   const gc = { maxOutputTokens: 16 }; if (thinking) gc.thinkingConfig = { includeThoughts: true };

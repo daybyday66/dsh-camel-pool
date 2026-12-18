@@ -5,6 +5,8 @@
 import { registerHooks } from "node:module";
 
 const STUBS = {
+  "@deepseek-ai/dsh-atomic-write":
+    "export async function withFileLock(path, fn){return fn();}export {writeFile as writeFileAtomic} from 'node:fs/promises';",
   "@deepseek-ai/dsh-home-paths":
     "export function getDshHomeDir(){return process.env.DSH_HOME||process.cwd();}export function resolveDshHome(){return process.env.DSH_HOME||process.cwd();}",
   "@deepseek-ai/schemastery":
@@ -21,20 +23,19 @@ const STUBS = {
 
 let installed = false;
 
-export function installHostDepsStub() {
+export function installHostDepsStub({ force = false } = {}) {
   if (installed) return;
   installed = true;
   registerHooks({
     resolve(specifier, context, nextResolve) {
       if (Object.hasOwn(STUBS, specifier)) {
-        try {
-          return nextResolve(specifier, context);
-        } catch {
-          return {
-            url: `data:text/javascript,${encodeURIComponent(STUBS[specifier])}`,
-            shortCircuit: true,
-          };
+        if (!force) {
+          try { return nextResolve(specifier, context); } catch { /* 本机没有宿主包 */ }
         }
+        return {
+          url: `data:text/javascript,${encodeURIComponent(STUBS[specifier])}`,
+          shortCircuit: true,
+        };
       }
       return nextResolve(specifier, context);
     },
