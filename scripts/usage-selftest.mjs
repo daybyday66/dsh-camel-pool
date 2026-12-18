@@ -170,6 +170,18 @@ check("SSE delta.content 含伪 usage 字面量不误记账", () => {
   assert.equal(fakeInDelta, undefined);
 });
 
+const malformed = Buffer.from('data: {"usage":{"prompt_tokens":999}\r\n\r\ndata: {"usage":{"prompt_tokens":4,"completion_tokens":3}}');
+const seenAfterError = [];
+const recovering = m.createUsageTap(u => seenAfterError.push(u));
+recovering.end(malformed);
+const forwarded = [];
+for await (const part of recovering) forwarded.push(part);
+check("畸形帧原样透传，末帧无换行仍单次记账", () => {
+  assert.deepEqual(Buffer.concat(forwarded), malformed);
+  assert.equal(seenAfterError.length, 1);
+  assert.equal(seenAfterError[0].total, 7);
+});
+
 const nonStreamJson = await new Promise((resolve, reject) => {
   let seen;
   const tap = m.createUsageTap((u) => { seen = u; });

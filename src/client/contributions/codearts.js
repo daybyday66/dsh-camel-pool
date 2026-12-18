@@ -69,7 +69,7 @@
 		  }
 
 		  const CSS = [
-		    '.dca-wrap{box-sizing:border-box;padding:12px 14px;border-radius:12px;border:1px solid var(--cp-border-1,rgba(127,127,127,.22));background:var(--cp-bg-1,#fff);color:var(--cp-text-1,#222);font-family:var(--cp-font);font-size:12.5px}',
+		    '.dca-wrap{box-sizing:border-box;padding:12px var(--cp-gutter,14px);border-radius:var(--cp-radius-card,12px);border:1px solid var(--cp-border-1,rgba(127,127,127,.22));background:var(--cp-bg-1,#fff);color:var(--cp-text-1,#222);font-family:var(--cp-font);font-size:12.5px}',
 		    '.dca-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;margin-bottom:10px}',
 		    '.dca-kpi{padding:7px 9px;border-radius:9px;border:1px solid var(--cp-border-2,rgba(127,127,127,.14));background:var(--cp-bg-2,rgba(127,127,127,.07))}',
 		    '.dca-kpi__label{font-size:10.5px;color:var(--cp-text-3,#888)}',
@@ -93,8 +93,8 @@
 		    '.dca-bar{height:4px;border-radius:999px;background:color-mix(in srgb,var(--cp-text-3) 20%,transparent);overflow:hidden;margin:6px 0}',
 		    '.dca-bar__in{height:100%;border-radius:999px;background:var(--cp-brand-solid,#2f6df0)}',
 		    '.dca-row{display:flex;align-items:center;gap:7px;margin:8px 0;flex-wrap:wrap}',
-		    '.dca-input{flex:1;min-width:0;padding:5.5px 9px;border:1px solid var(--cp-border-1);border-radius:7px;background:var(--cp-bg-1);color:var(--cp-text-1);font-size:12px}',
-		    '.dca-note{color:var(--cp-text-3);font-size:11px;margin:4px 0 8px;line-height:1.45}',
+		    '.dca-input{flex:1;min-width:0;padding:5.5px 9px;border:1px solid var(--cp-border-1);border-radius:7px;background:var(--cp-bg-1);color:var(--cp-text-1);font-size:var(--cp-size-body,12px)}',
+		    '.dca-note{color:var(--cp-text-3);font-size:var(--cp-size-caption,11px);margin:4px 0 8px;line-height:1.45}',
 		    '.dca-note--err{padding:5px 8px;border-radius:7px;background:var(--cp-err-soft);color:var(--cp-err);margin-top:5px}',
 		    '.dca-queue{padding:7px 10px;border-radius:9px;border:1px solid var(--cp-border-2);background:var(--cp-bg-2);font-size:11.5px;color:var(--cp-text-2);margin-top:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}',
 		  ].join('');

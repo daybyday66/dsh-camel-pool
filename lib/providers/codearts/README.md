@@ -45,7 +45,7 @@ CodeArts 用 APIG `SDK-HMAC-SHA256` 对**请求体原文**签名。本实现让�
 - `lib/channel-registry.js`：`CHANNEL_KINDS` 增 `codearts`（`multi:false`），默认注册表补一条；
   `channelOf()` 派生 `statusPath=/plugins/dsh-connect/codearts/status`、
   `checkinPath=/plugins/dsh-connect/codearts/checkin`、`credentialHint='.codearts-accounts.json'`。
-  profile `C:/Users/00/.dsh/connect-channels.json:27-30` 里早已存在的 `{"id":"codearts",...}`
+  profile `$DSH_HOME/connect-channels.json` 里早已存在的 `{"id":"codearts",...}`
   因此被正确接纳，`allChannels()` 实测 7 行。
 - `lib/panel.js`：`creditsOf()` 加 codearts 分支、`KIND_ADAPTERS` 加 codearts 适配器
   （`HUB_SETTINGS_NS` 仍是 `dsh-camel-pool`）。底部信息行的两个显示开关已随该行一起移除。

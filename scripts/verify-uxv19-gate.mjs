@@ -15,7 +15,8 @@ import { repoRoot, skip, installHostDeps } from "./_paths.mjs";
 const ROOT = repoRoot(process.argv[2]);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-uxv19-"));
 process.env.DSH_HOME = tmp;
-process.env.DSH_POOL_SHIM_TOKEN = "hindsight-pool-local-7f3a9c2e1b8d4f6a5c0e9d2b8f4a6c1e";
+process.env.DSH_POOL_SHIM_TOKEN = "random";
+process.env.DSH_POOL_SHIM_PORT = "0";
 
 // ── 假上游：OpenAI 兼容 SSE，回一句 OK ──────────────────────────────
 const upstream = http.createServer((req, res) => {

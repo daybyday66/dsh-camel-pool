@@ -4,10 +4,11 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { repoRoot, skip, installHostDeps } from "./_paths.mjs";
+import { legacyGemini, repoRoot, skip, installHostDeps } from "./_paths.mjs";
 
 // 仓库根从本文件位置推导：以前默认 undefined，不带参数直接跑就崩在 path.join(undefined)。
 const ROOT = repoRoot(process.argv[2]);
+legacyGemini(ROOT, ["codeassist.js"]);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-gemini-e2e-"));
 fs.writeFileSync(path.join(tmp, "gemini-ca-project.json"), JSON.stringify({ projectId: "test-project-429" }));
 process.env.DSH_HOME = tmp;
@@ -17,7 +18,8 @@ process.env.GEMINI_NO_APIKEY_ESCAPE = "1";
 // 压缩 429 阶梯（2+4+8+16+24+32s → 只有几百毫秒），只改时长不改判定。
 process.env.GEMINI_CA_QUOTA_LADDER = "150,300,600,1200,2400";
 process.env.CODE_ASSIST_API_VERSION = "v1internal";
-process.env.DSH_POOL_SHIM_TOKEN = "hindsight-pool-local-7f3a9c2e1b8d4f6a5c0e9d2b8f4a6c1e";
+process.env.DSH_POOL_SHIM_TOKEN = "random";
+process.env.DSH_POOL_SHIM_PORT = "0";
 
 const QUOTA = JSON.stringify({ error: { code: 429, message: "Resource has been exhausted (e.g. check quota).", status: "RESOURCE_EXHAUSTED" } });
 const OK = JSON.stringify({ response: { candidates: [{ content: { parts: [{ text: "OK" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 1, totalTokenCount: 6 } } });

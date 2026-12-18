@@ -3,6 +3,15 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 未发布 · 安装与兼容性（2026-12-18）
+
+- 首次启动创建凭据目录和默认注册表。已有渠道、显式空表及历史 WorkBuddy 槽位继续沿用。
+- 统一 DSH_HOME，隔离不可用的渠道与宿主钩子。无密钥时跳过百炼和七牛，未安装桌面应用时跳过相应的自动探测。
+- 百炼默认使用公共兼容端点。专有工作区请设置 ALIYUN_BAILIAN_BASE_URL。可选服务改用宿主端口或显式端口。详见 README 的安装说明。
+- 增加 npm run check:cold，覆盖空目录、重启、损坏文件、单路由、空表、部分宿主能力、缺少宿主包、端口冲突、纯内存令牌与快速重载。
+- 修复回环端口选择和 IPv6 连接。WorkBuddy 登录脚本允许端口选项写在槽位前。
+- 修复 `DSH_POOL_SHIM_TOKEN=random` 仍将令牌写入文件的问题。卸载时释放全局 fetch 包装，保留其他插件的后续修改。
+
 ## ux-v72 维护更新 · 积分可用时间预测（2026-12-17）
 
 - 在驼峰「用量」页查看可计量的剩余积分、今日消耗、日均消耗、可用天数和上海时间的预计耗尽日期。展开分渠道预测可查看各钱包的结果。日、周、月和累计筛选不改变预测。
@@ -1398,7 +1407,7 @@ ux-v38 挡住了「自动 adopt 换号」，但漏了一条更隐蔽的掉线路
   `hideZero` 默认开（0 余额套餐默认折叠）。第一屏路由行从 9-10 行压到 3-5 行。
 - **瘦身发布包**（`package.json` / `scripts/`）：删掉 25 个一次性 `probe-*.mjs`、
   `verify-gemini-429*.mjs`、`gemini-oauth-login.mjs`（其中多份 probe 脚本还硬编码了
-  `C:\Users\00\.dsh\gemini-oauth.json` 绝对路径）；`package.json` 的 `files` 显式排除
+  `$DSH_HOME/gemini-oauth.json` 绝对路径）；`package.json` 的 `files` 显式排除
   `probe-*` / `verify-gemini-*` / `gemini-oauth-login.mjs`，以后再加 probe 脚本也不会
   跟着发版。`lib/providers/gemini/**` 本体保留（`verify-uxv10.mjs` 仍在用它做回归）。
 - **版本与文档统一**：`package.json` 1.0.2 → 1.0.3，`patch` ux-v28 → ux-v29；
@@ -1692,7 +1701,7 @@ ux-v38 挡住了「自动 adopt 换号」，但漏了一条更隐蔽的掉线路
 ### 修复：网络一抖，十个渠道余额全变 0 / 到期时间全空
 
 - 现象：宿主重启后 `GET /plugins/dsh-pool/status` 十条路由里九条 `fetch failed`、`credits.total=0`，CodeArts 卡片同样 `积分统计接口失败 (0): ... fetch failed`，面板上余额与到期时间同时消失。
-- 根因一：宿主进程按 `HTTP(S)_PROXY` 装过全局 dispatcher；本机代理（127.0.0.1:7897）当时返回 502 / TLS 握手失败，而同一时刻子进程直连 `https://api.trae.cn`、`https://snap-access.cn-north-4.myhuaweicloud.com` 全部可达 —— 坏的是代理链路，不是上游或 DNS。
+- 根因一：宿主进程按 `HTTP(S)_PROXY` 装过全局 dispatcher；本机代理当时返回 502 / TLS 握手失败，而同一时刻子进程直连 `https://api.trae.cn`、`https://snap-access.cn-north-4.myhuaweicloud.com` 全部可达 —— 坏的是代理链路，不是上游或 DNS。
 - 根因二：`refreshPoolCredits()` 的 catch 直接把缓存覆盖成 `{accounts: [], signedOut: true}`，一次瞬时失败就把已显示的余额清零，且没有 `stale` 语义区分「真的没额度」与「这次没读到」。
 - 修复：新增 `lib/shared/net-rescue.js` —— 主 `fetch` 只在网络型错误（`fetch failed` / `UND_ERR_*` / `ECONNRESET` / 超时 / 代理隧道失败）时，用 undici 显式 `Agent`（不读 env proxy）重试一次；成功路径与流式 body 形状完全不变。`lib/index.js` 在渠道首次打上游之前安装。
 - 修复：`refreshPoolCredits()` 失败时保留上一份好数据，只加 `stale` / `error` / `lastGoodAt`；`pool.routes[]` 新增 `stale` 与 `lastGoodAt`；面板路由行显示「离线 · 上次 {time}」，余额继续显示而不是「—」。

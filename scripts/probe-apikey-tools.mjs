@@ -1,10 +1,12 @@
+import { prepareProbe } from "./probe-config.mjs";
+const probeConfig = prepareProbe({"key": true, "proxy": true});
 
 import fs from "node:fs"; import path from "node:path"; import { createRequire } from "node:module";
-const ROOT=process.argv[2];
+const ROOT=probeConfig.root;
 const require=createRequire(path.join(ROOT,"package.json"));
 const undici=require("undici");
-const key=fs.readFileSync("C:/Users/00/.dsh/gemini-api-key","utf8").trim();
-const pa=new undici.ProxyAgent("http://127.0.0.1:7897");
+const key=fs.readFileSync(probeConfig.file,"utf8").trim();
+const pa=new undici.ProxyAgent(probeConfig.proxyUrl);
 const base="https://generativelanguage.googleapis.com/v1beta/openai";
 const H={"content-type":"application/json",authorization:"Bearer "+key,"x-goog-api-key":key};
 const tools=[{type:"function",function:{name:"list_files",description:"list files",parameters:{type:"object",properties:{path:{type:"string"}}}}}];

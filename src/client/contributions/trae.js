@@ -334,9 +334,11 @@
 		function apply(ctx, options) {
 			const namespace = "settings.trae";
 			guard("copy", () => {
-				ctx.effect(() => ctx.locale.register(namespace, { zh, en }), "dsh-trae-connect: copy");
+				ctx.effect?.(() => ctx.locale?.register?.(namespace, { zh, en }), "dsh-trae-connect: copy");
 			});
-			const t = ctx.locale.bind(namespace);
+			let t;
+			try { t = ctx.locale?.bind?.(namespace); } catch { /* 使用内置文案 */ }
+			if (typeof t !== "function") t = key => zh[key] ?? key;
 
 			/* [dsh-connect 2026-09-24] 三合一后「渠道 · 倍率 · 积分余量 · 签到」这些信息
 			 * 已并进统一面板的按钮里，由 lib/index.js 传 options.skipDock 拦掉，

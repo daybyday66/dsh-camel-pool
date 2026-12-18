@@ -1,11 +1,13 @@
+import { prepareProbe } from "./probe-config.mjs";
+const probeConfig = prepareProbe({"legacy": ["codeassist.js"], "oauth": true, "proxy": true});
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
-const ROOT = process.argv[2];
+const ROOT = probeConfig.root;
 const require = createRequire(path.join(ROOT, "package.json"));
 const undici = require("undici");
-const agent = new undici.ProxyAgent("http://127.0.0.1:7897");
+const agent = new undici.ProxyAgent(probeConfig.proxyUrl);
 const real = globalThis.fetch;
 globalThis.fetch = async (url, init = {}) => {
   const t = Date.now();
@@ -19,7 +21,7 @@ globalThis.fetch = async (url, init = {}) => {
 };
 process.env.GEMINI_NO_PROXY = "1";
 const CA = await import(pathToFileURL(path.join(ROOT, "lib", "providers", "gemini", "codeassist.js")).href);
-const token = JSON.parse(fs.readFileSync("C:/Users/00/.dsh/gemini-oauth.json", "utf8")).access_token;
+const token = JSON.parse(fs.readFileSync(probeConfig.file, "utf8")).access_token;
 function mkBody(big) {
   const sys = big ? ("You are a coding agent. ".repeat(1200)) : "You are a helpful assistant.";
   return { model: "gemini-3.8-flash", messages: [{ role: "system", content: sys }, { role: "user", content: "Reply with just OK." }], stream: true, max_tokens: 32, reasoning_effort: "high" };

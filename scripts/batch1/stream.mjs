@@ -1,0 +1,419 @@
+/** @import { CamelTokens } from "../../lib/shared/pool-contracts.js" */
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { request } from "node:http";
+import { join } from "node:path";
+import { setImmediate, setTimeout as sleep } from "node:timers/promises";
+import { mock } from "node:test";
+import { flushUsage } from "../../lib/shared/usage.js";
+import { structuredFailureKind } from "../../lib/providers/pool/classifier.js";
+import { loopbackServer, MODEL, route } from "./host.mjs";
+
+const first = Buffer.from('data: {"choices":[{"delta":{"content":"首"}}]}\n\n');
+const done = Buffer.from("data: [DONE]\n\n");
+const messages = [{ role: "developer", content: "workspace root" }];
+
+async function post(shim, path = "/v1/chat/completions", options = {}) {
+  const req = request({ host: "127.0.0.1", port: shim.port, agent: false, path, method: "POST",
+    signal: AbortSignal.timeout(5000), headers: {
+      authorization: "Bearer " + shim.token, "content-type": "application/json",
+    } });
+  const response = once(req, "response");
+  req.end(JSON.stringify({ model: MODEL, stream: true, messages, ...options }));
+  const [res] = await response;
+  return res;
+}
+
+async function open(shim, core, key, path) {
+  let stream, signal, body;
+  const release = core.registerPoolRoute({
+    ...route(key), maxInflight: 1,
+    fetch(_url, init) {
+      signal = init.signal;
+      body = JSON.parse(init.body);
+      return new Response(new ReadableStream({
+        start(controller) {
+          stream = controller;
+          signal.addEventListener("abort", () => stream.error(signal.reason), { once: true });
+          stream.enqueue(first);
+        },
+      }), { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  try {
+    const res = await post(shim, path);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.headers["content-type"], "text/event-stream");
+    // 未读到首帧就绝不发送下一块。缓冲到 EOF 的回归会被请求超时捕获。
+    const chunks = res[Symbol.asyncIterator]();
+    const head = await chunks.next();
+    assert.deepEqual(head.value, first);
+    assert.equal(core.inflightCountOf(key), 1);
+    assert.equal(core.acquireRouteInflight(key, 1), null);
+    assert.deepEqual(body.messages, [{ role: "system", content: "workspace directory" }]);
+    return { stream, chunks, res, signal, release };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+async function complete(shim, core, home) {
+  const { stream, chunks, release } = await open(shim, core, "stream");
+  try {
+    const tail = Buffer.from(
+      'data: {broken}\r\n\r\n: ping\n\n' +
+      'data: {"choices":[{"delta":{"content":"驼峰🐪"}}],"usage":{"prompt_tokens":11,"cached_tokens":3}}\r\n\r\n' +
+      'data: {"message":{"usage":{"output_tokens":7,"total_tokens":18,"reasoning_tokens":2}}}\n\n' +
+      'data: {"usage":{"prompt_tokens":1,"completion_tokens":2}}\n\n' +
+      'data: [DONE]\n\n');
+    // 每字节一块，强制切开中文、四字节字符、CRLF、usage 键和值。
+    for (const byte of tail) stream.enqueue(Uint8Array.of(byte));
+    stream.close();
+    const received = [];
+    for await (const part of chunks) received.push(part);
+    assert.deepEqual(Buffer.concat(received), tail);
+    assert.equal(core.inflightCountOf("stream"), 0);
+    flushUsage();
+    const ledger = JSON.parse(readFileSync(join(home, ".dsh-pool-usage.json"), "utf8"));
+    const rows = Object.values(ledger.days).map(day => day.platforms.stream).filter(Boolean);
+    const usage = rows.find(row => row.tokens.total > 0);
+    /** @type {CamelTokens} */
+    const tokens = { input: 11, output: 7, total: 18, cacheRead: 3, cacheWrite: 0, reasoning: 2 };
+    assert.equal(rows.reduce((sum, row) => sum + row.served, 0), 1);
+    assert.deepEqual(usage.tokens, tokens);
+    assert.deepEqual(usage.models[MODEL].tokens, tokens);
+  } finally {
+    release();
+  }
+}
+
+async function disconnect(shim, core, terminal) {
+  const key = terminal ? "after-done" : "interrupted";
+  const { res, stream, signal, release, chunks } = await open(shim, core, key, "/chat/completions");
+  // 截获断连的回收计时器，检验延时区间，显式推进回调，不等待真实的 15–30 秒。
+  const pending = [];
+  const nativeTimer = globalThis.setTimeout;
+  const clock = mock.method(globalThis, "setTimeout", (fn, delay, ...args) => {
+    if (delay >= 15000 && delay < 30000) {
+      pending.push(fn);
+      return { unref() {} };
+    }
+    return nativeTimer(fn, delay, ...args);
+  });
+  try {
+    if (terminal) {
+      stream.enqueue(done);
+      assert.deepEqual((await chunks.next()).value, done);
+    }
+    res.destroy();
+    for (let i = 0; !signal.aborted && i < 200; i++) await sleep(5);
+    assert.ok(signal.aborted, "disconnect must abort upstream");
+    await setImmediate();
+    assert.equal(pending.length, terminal ? 0 : 1);
+    if (!terminal) {
+      assert.equal(core.inflightCountOf(key), 1);
+      assert.equal(core.acquireRouteInflight(key, 1), null);
+      pending[0]();
+    }
+    assert.equal(core.inflightCountOf(key), 0);
+    const next = core.acquireRouteInflight(key, 1);
+    assert.equal(typeof next, "function");
+    next();
+  } finally {
+    clock.mock.restore();
+    release();
+  }
+}
+
+// 只让本次响应的第一次写返回 false。下游明确发出 drain 前，上游不应再被读取。
+async function backpressure(shim, core) {
+  let output, pulls = 0;
+  const hold = (_req, res) => {
+    output = res;
+    const write = res.write;
+    res.write = function (...args) {
+      this.write = write;
+      write.apply(this, args);
+      return false;
+    };
+  };
+  loopbackServer.prependOnceListener("request", hold);
+  const release = core.registerPoolRoute({
+    ...route("slow-client"),
+    fetch: () => new Response(new ReadableStream({
+      pull(controller) {
+        controller.enqueue(++pulls === 1 ? first : done);
+        if (pulls === 2) controller.close();
+      },
+    }, { highWaterMark: 0 })),
+  });
+  try {
+    const res = await post(shim);
+    const chunks = res[Symbol.asyncIterator]();
+    assert.deepEqual((await chunks.next()).value, first);
+    await setImmediate();
+    assert.equal(pulls, 1);
+    assert.equal(output.listenerCount("drain"), 1);
+    output.emit("drain");
+    assert.deepEqual((await chunks.next()).value, done);
+    assert.equal((await chunks.next()).done, true);
+    assert.equal(pulls, 2);
+    assert.equal(output.listenerCount("drain"), 0);
+  } finally {
+    loopbackServer.off("request", hold);
+    output?.emit("drain");
+    release();
+  }
+}
+
+async function switchTiming(shim, core, started) {
+  const quota = Buffer.from('data: {"error":{"kind":"quota","message":"quota exceeded"}}\n\n');
+  const calls = [], bodies = [];
+  const releases = ["primary", "reserve"].map(key => core.registerPoolRoute({
+    ...route(key),
+    fetch() {
+      calls.push(key);
+      const parts = key === "reserve" ? [first, done] : started ? [first, quota, done] : [quota];
+      const body = new ReadableStream({
+        start(c) { for (const part of parts) c.enqueue(part); c.close(); },
+      });
+      bodies.push(body);
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    },
+  }));
+  try {
+    const res = await post(shim);
+    assert.equal(res.statusCode, 200);
+    const received = [];
+    for await (const chunk of res) received.push(chunk);
+    assert.deepEqual(calls, started ? ["primary"] : ["primary", "reserve"]);
+    assert.deepEqual(Buffer.concat(received), Buffer.concat(started ? [first, quota, done] : [first, done]));
+    assert.ok(bodies.every(body => !body.locked), "release every reader, even on pre-header quota");
+    assert.equal(core.breakerSnapshot().find(r => r.key === "primary")?.kind, "quota");
+    assert.equal(core.orderedRoutesFor(MODEL, { mutate: false })[0].routeKey, "reserve");
+  } finally {
+    core.clearBreakers("primary");
+    for (const release of releases) release();
+  }
+}
+
+async function nonStreaming(shim, core) {
+  let upstream;
+  const usage = { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 };
+  const release = core.registerPoolRoute({
+    ...route("aggregate"),
+    fetch(_url, init) {
+      upstream = JSON.parse(init.body);
+      const final = { choices: [{ delta: { content: "尾" }, finish_reason: "stop" }], usage };
+      return new Response(first.toString() + "data: " + JSON.stringify(final) + "\n\n" + done.toString());
+    },
+  });
+  try {
+    const res = await post(shim, "/v1/chat/completions", { model: "hindsight-auto", stream: false });
+    const chunks = [];
+    for await (const part of res) chunks.push(part);
+    assert.equal(upstream.stream, true);
+    assert.equal(upstream.model, MODEL);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.headers["content-type"], "application/json");
+    const result = JSON.parse(Buffer.concat(chunks).toString());
+    assert.equal(result.model, "hindsight-auto");
+    assert.equal(result.object, "chat.completion");
+    assert.equal(result.choices[0].message.content, "首尾");
+    assert.deepEqual(result.usage, usage);
+  } finally {
+    release();
+  }
+}
+
+// 上游故意不监听 fetch 的 signal。代理必须自行结束读取并释放锁。
+async function streamLifecycle(shim, core, phase) {
+  const probe = phase === "probe";
+  const aggregate = phase === "aggregate";
+  const primary = "lifecycle-" + phase, backup = primary + "-backup";
+  let cancelled = 0, fired = 0, body;
+  const calls = [];
+  const nativeTimer = globalThis.setTimeout;
+  const clock = mock.method(globalThis, "setTimeout", (fn, ms, ...args) => {
+    if (ms === (probe ? 6000 : 600000) && !fired && phase !== "error") {
+      return nativeTimer(() => { fired++; fn(...args); }, 5);
+    }
+    return nativeTimer(fn, ms, ...args);
+  });
+  const releases = [primary, backup].map(key => core.registerPoolRoute({
+    ...route(key),
+    fetch() {
+      calls.push(key);
+      if (key === backup) return new Response(Buffer.concat([first, done]));
+      body = new ReadableStream({
+        start(c) { if (!probe) c.enqueue(first); },
+        pull(c) { if (phase === "error") c.error(Error("fixture read interrupted")); },
+        cancel() {
+          cancelled++;
+          if (probe) return Promise.reject(Error("fixture timeout cancellation failed"));
+        },
+      }, { highWaterMark: 0 });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    },
+  }));
+  try {
+    const res = await post(shim, "/v1/chat/completions", aggregate ? { model: "hindsight-auto", stream: false } : {});
+    const parts = [];
+    for await (const part of res) parts.push(part);
+    const received = Buffer.concat(parts);
+    assert.deepEqual(calls, probe ? [primary, backup] : [primary], phase);
+    assert.equal(res.statusCode, aggregate ? 502 : 200);
+    if (aggregate) assert.equal(JSON.parse(received.toString()).error.type, "pool_stream_error");
+    else assert.deepEqual(received, probe ? Buffer.concat([first, done]) : first);
+    assert.equal(fired, phase === "error" ? 0 : 1);
+    assert.equal(cancelled, phase === "error" ? 0 : 1);
+    assert.equal(body.locked, false, phase);
+  } finally {
+    clock.mock.restore();
+    core.clearBreakers(primary);
+    for (const release of releases) release();
+  }
+}
+
+async function disconnectWithoutUpstreamSignal(shim, core, home) {
+  let body, cancelled = 0;
+  const key = "detached";
+  const frame = Buffer.from('data: {"choices":[{"delta":{"content":"x"}}],"usage":{"prompt_tokens":5,"completion_tokens":2}}\n\n');
+  const release = core.registerPoolRoute({
+    ...route(key),
+    fetch() {
+      body = new ReadableStream({
+        start(controller) { controller.enqueue(frame); },
+        cancel() { cancelled++; return Promise.reject(Error("fixture cancellation failed")); },
+      });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  try {
+    const res = await post(shim);
+    const received = await res[Symbol.asyncIterator]().next();
+    assert.deepEqual(received.value, frame, "deliver usage without waiting for EOF");
+    res.destroy();
+    for (let i = 0; body.locked && i < 150; i++) await sleep(5);
+    assert.equal(cancelled, 1);
+    assert.equal(body.locked, false);
+    flushUsage();
+    const ledger = JSON.parse(readFileSync(join(home, ".dsh-pool-usage.json"), "utf8"));
+    const rows = Object.values(ledger.days).map(day => day.platforms[key]).filter(Boolean);
+    assert.equal(rows.reduce((total, row) => total + row.tokens.total, 0), 7);
+  } finally {
+    release();
+  }
+}
+
+async function refusalScope(shim, core) {
+  const sample = route("scope");
+  const other = "qwen4-max";
+  let sends = 0, failure;
+  const release = core.registerPoolRoute({
+    ...sample, kind: "xiaohuanxiong",
+    models: () => [...sample.models(), { ...sample.models()[0], id: other, name: other }],
+    fetch(_, init) {
+      sends++;
+      if (JSON.parse(init.body).model === other) return new Response(Buffer.concat([first, done]));
+      return new Response(JSON.stringify({ error: failure.error }), { status: failure.status, headers: failure.headers });
+    },
+  });
+  async function run(model = MODEL) {
+    const res = await post(shim, "/v1/chat/completions", { model });
+    let body = "";
+    for await (const part of res) body += part;
+    return { status: res.statusCode, body };
+  }
+  try {
+    failure = { status: 403, error: { code: "model_access_denied", type: "invalid_request_error" } };
+    await run();
+    assert.equal(core.breakerSnapshot().length, 0, "模型权限错误不得熔断整个渠道");
+    assert.equal((await run(other)).status, 200);
+    assert.match((await run()).body, /无权/);
+    assert.equal(sends, 2, "同渠道其他模型成功不能清除单模型限制");
+    core.clearBreakers("scope");
+    failure = { status: 403, error: { code: "forbidden" } };
+    await run();
+    assert.equal(core.breakerSnapshot()[0]?.kind, "auth");
+    core.clearBreakers();
+    failure = { status: 429, error: { code: 200109, type: "rate_limit_error" } };
+    const before = sends;
+    await run();
+    const restricted = core.breakerSnapshot()[0];
+    assert.equal(restricted.reason, "account-restricted");
+    assert.ok(restricted.leftMs > 2 * 3600_000);
+    await run();
+    assert.equal(sends, before + 1, "所有路由冷却也不得提前探测受限账号");
+    core.clearBreakers();
+    failure = { status: 429, headers: { "retry-after": "180" }, error: { type: "rate_limit_error" } };
+    await run();
+    const limit = core.breakerSnapshot()[0];
+    assert.equal(limit.reason, "rate-limit");
+    assert.ok(limit.leftMs > 179000 && limit.leftMs <= 180000);
+    core.clearBreakers();
+    const prior = sends;
+    await run("hindsight-auto");
+    assert.equal(sends, prior + 1, "跨模型转发不能在同一次请求里反复打已限流渠道");
+  } finally {
+    release();
+  }
+}
+
+export async function check({ home, core }) {
+  const limited = "trae upstream (http 502): We're sorry, your requests have exceeded the rate limit. Please wait and try again later.";
+  const upstreamKind = (message, type = "upstream", code = 502) =>
+    structuredFailureKind(code, JSON.stringify({ error: { message, type, code: type } }));
+  assert.equal(upstreamKind(limited), "quota");
+  assert.equal(upstreamKind("trae upstream (http 502): no events"), "upstream");
+  assert.equal(upstreamKind("another service: exceeded the rate limit"), "upstream");
+  assert.equal(upstreamKind(limited, "capacity"), "capacity");
+  assert.equal(upstreamKind(limited, "iam_stale"), "auth");
+  assert.equal(upstreamKind(limited, "upstream", 503), "upstream");
+  const shim = JSON.parse(readFileSync(join(home, ".pool-shim.json"), "utf8"));
+  await refusalScope(shim, core);
+  console.log("[batch1] model permission, ordinary 403, account restriction, retry-after, automatic fallback: PASS");
+  await complete(shim, core, home);
+  await disconnect(shim, core, false);
+  await disconnect(shim, core, true);
+  await disconnectWithoutUpstreamSignal(shim, core, home);
+  console.log("[batch1] downstream disconnect with independent upstream, rejected cancel and partial usage: PASS");
+  await backpressure(shim, core);
+  await switchTiming(shim, core, false);
+  await switchTiming(shim, core, true);
+  await nonStreaming(shim, core);
+  for (const phase of ["probe", "idle", "error", "aggregate"]) await streamLifecycle(shim, core, phase);
+  console.log("[batch1] reader release on early switch, probe timeout, idle, read error and aggregate timeout: PASS");
+  console.log("[batch1] drain, quota before/after first frame, hindsight-auto JSON: PASS");
+  console.log("[batch1] SSE first byte, UTF-8, malformed frames, usage, disconnect before/after DONE: PASS");
+
+  const release = core.registerPoolRoute({
+    ...route("log"),
+    fetch() { throw new Error("test ?token=fixture-query&code=fixture-code"); },
+  });
+  try {
+    const res = await post(shim);
+    assert.equal(res.statusCode, 502);
+    res.resume();
+    await once(res, "end");
+    const text = readFileSync(join(home, ".pool-route.log"), "utf8");
+    assert.doesNotMatch(text, /fixture-only|fixture-query|fixture-code|workspace root/);
+    assert.ok(!text.includes(shim.token));
+    const events = text.trim().split("\n").map(line => JSON.parse(line));
+    for (const key of ["lifecycle-probe", "detached"]) {
+      const errors = events.filter(r => r.route === key && r.ev === "stream-error" && r.stage === "cancel");
+      assert.equal(errors.length, 1, "report rejected cancellation once per reader");
+      assert.match(errors[0].error, /cancellation failed/);
+    }
+    const records = events.filter(row => row.route === "log");
+    const attempt = records.find(r => r.ev === "attempt");
+    assert.equal(attempt.tokenLen, "fixture-only".length);
+    assert.deepEqual(attempt.scrub, { developer: 1, identity: 0, workspaceRoot: 1, vendor: 0 });
+    assert.equal(records.find(r => r.ev === "route-fail").error, "test ?token=[redacted]&code=[redacted]");
+  } finally {
+    release();
+  }
+  console.log("[batch1] route log attempt + transport failure: PASS");
+}

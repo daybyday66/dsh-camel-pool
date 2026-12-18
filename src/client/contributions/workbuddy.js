@@ -1735,12 +1735,14 @@
 		function apply(ctx, options) {
 			const namespace = "settings.workbuddy";
 			guardClientContribution("settings copy", () => {
-				ctx.effect(() => ctx.locale.register(namespace, {
+				ctx.effect?.(() => ctx.locale?.register?.(namespace, {
 					zh,
 					en
 				}), "dsh-workbuddy-connect: settings copy");
 			});
-			const t = ctx.locale.bind(namespace);
+			let t;
+			try { t = ctx.locale?.bind?.(namespace); } catch { /* 使用内置文案 */ }
+			if (typeof t !== "function") t = key => zh[key] ?? key;
 			for (const [index, variant] of CARD_VARIANTS.entries()) {
 				const label = `settings.plugin.item card "${variant.id}"`;
 				guardClientContribution(label, () => {

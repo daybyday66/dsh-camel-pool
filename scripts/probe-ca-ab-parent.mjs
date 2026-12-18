@@ -1,5 +1,7 @@
+import { prepareProbe } from "./probe-config.mjs";
+const probeConfig = prepareProbe({ legacy: ["codeassist.js"] });
 import { execFileSync } from "node:child_process";
-const ROOT = process.argv[2];
+const ROOT = probeConfig.root;
 const exe = process.execPath;
 const f = ROOT + "/scripts/probe-ca-ab-child.mjs";
 for (let i = 1; i <= 4; i++) {

@@ -1,14 +1,16 @@
+import { prepareProbe } from "./probe-config.mjs";
+const probeConfig = prepareProbe({"oauth": true, "proxy": true, "controller": true, "nodes": 3, "refresh": true});
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
-const ROOT = process.argv[2];
-const OA = "C:/Users/00/.dsh/gemini-oauth.json";
+const ROOT = probeConfig.root;
+const OA = probeConfig.file;
 const NL = String.fromCharCode(10);
 const WS = new RegExp(String.fromCharCode(92) + "s+", "g");
 const require = createRequire(path.join(ROOT, "package.json"));
 const undici = require("undici");
-const pa = new undici.ProxyAgent("http://127.0.0.1:7897");
+const pa = new undici.ProxyAgent(probeConfig.proxyUrl);
 const UA = "antigravity/hub/2.24.0 (aidev_client; os_type=darwin; arch=arm64; cl=1000335682)";
 const DAILY = "https://daily-cloudcode-pa.googleapis.com";
 const CLOUD = "https://cloudcode-pa.googleapis.com";
@@ -24,17 +26,17 @@ async function gen(token,host,model){
   }catch(e){return {s:-1,ms:Date.now()-t,code:e.name};}
 }
 async function setNode(node){
-  try{const r=await undici.request("http://127.0.0.1:9097/proxies/"+encodeURIComponent("一元机场.VIP"),{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({name:node}),signal:AbortSignal.timeout(6000)});await r.body.dump();return r.statusCode;}catch(e){return -1;}
+  try{const r=await undici.request(probeConfig.controlUrl + "/proxies/"+encodeURIComponent(probeConfig.group),{method:"PUT",headers:{"content-type":"application/json"},body:JSON.stringify({name:node}),signal:AbortSignal.timeout(6000)});await r.body.dump();return r.statusCode;}catch(e){return -1;}
 }
 async function getNode(){
-  try{const r=await undici.fetch("http://127.0.0.1:9097/proxies/"+encodeURIComponent("一元机场.VIP"),{signal:AbortSignal.timeout(6000)});return (await r.json()).now;}catch(e){return "ERR";}
+  try{const r=await undici.fetch(probeConfig.controlUrl + "/proxies/"+encodeURIComponent(probeConfig.group),{signal:AbortSignal.timeout(6000)});return (await r.json()).now;}catch(e){return "ERR";}
 }
 const tok=()=>JSON.parse(fs.readFileSync(OA,"utf8"));
 const fmt=(r)=>r.s+" "+r.ms+"ms "+r.code;
 const ORIG=await getNode();
 console.log("@ "+new Date().toISOString()+"  ORIG node="+ORIG+"  token.exp="+new Date(tok().expiry_date).toISOString());
 console.log("=== PHASE1 节点单变量交错 3 轮 x4 (daily/sse, gemini-3-flash) ===");
-const A="美国LisaLAX-rl(主力D)", B="新加坡Lisa-rl-gemini", C="美国-LA极速ccs-rl(主力)gemini";
+const [A,B,C] = probeConfig.nodes;
 for(let i=0;i<3;i++){
   for(const n of [A,B,C,A]){
     await setNode(n); await new Promise(x=>setTimeout(x,250));
@@ -46,8 +48,8 @@ await setNode(ORIG);
 console.log("=== PHASE2 强制刷新 token 前后交错对照 ===");
 const before=tok();
 console.log("  BEFORE exp="+new Date(before.expiry_date).toISOString());
-const CID="1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
-const CSEC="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";
+const CID=probeConfig.clientId;
+const CSEC=probeConfig.clientSecret;
 const body=new URLSearchParams({client_id:CID,client_secret:CSEC,refresh_token:before.refresh_token,grant_type:"refresh_token"}).toString();
 let fresh=null,rs=-1,rtxt="";
 try{

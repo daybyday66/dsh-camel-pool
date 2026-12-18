@@ -15,3 +15,14 @@ _pool-live-backup.js
 .backup-*/
 .codearts-stability-backup/
 lib/providers/pool/*.bak-*
+
+# 本地发布产物和误放在项目内的运行状态
+*.tgz
+.env
+.env.local
+.dsh/
+connect-auth/
+.pool-shim.json
+.dsh-pool-usage.json
+connect-channels.json
+camel-pool-gh.token

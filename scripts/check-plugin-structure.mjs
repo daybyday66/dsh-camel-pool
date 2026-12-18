@@ -380,6 +380,12 @@ try {
   ok("旧宿主失败附带的零值不计作可用读数", textOf(byClass(sidebar(), "dcp-side__value")) === "—");
   fixture.pool.routes = [{ key: "free", syntheticBalance: true, includedInTotal: false }];
   ok("免费无限量渠道不显示缺少读数", textOf(byClass(sidebar(), "dcp-side__value")) === "不限额");
+  const { checkPanelActions } = await import("./panel-actions.mjs");
+  await checkPanelActions({
+    sandbox, reactMock, nodes, textOf, byClass, ok,
+    renderSidebar: renderComponent(slot.comp({ wide: true, t: (key) => key }).children[0]),
+    render: renderComponent(nodes(sidebar()).find((n) => n.props?.role === "dialog").children[0]),
+  });
   ok("no :hover rule sets outline:2px", !/:hover[^{]*\{[^}]*outline\s*:\s*2px/.test(clientJs));
 } catch (error) {
   ok("client VM sandbox execution", false, error instanceof Error ? error.stack || error.message : String(error));

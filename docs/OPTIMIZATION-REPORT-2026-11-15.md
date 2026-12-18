@@ -1,6 +1,6 @@
 # 驼峰插件全方位优化与自检报告
 
-日期：2026-11-15　对象：`dsh-camel-pool` v1.0.2（`C:\Users\00\Documents\the coding assistant\驼峰插件\dsh-camel-pool`）
+日期：2026-11-15　对象：`dsh-camel-pool` v1.0.2
 
 ## 一、结论
 

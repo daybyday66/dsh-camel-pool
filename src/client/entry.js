@@ -8,11 +8,11 @@
 		];
 
 		const name = "dsh-connect-client";
-		/** 并集：四份贡献分别用到 slots / locale；modelDirectories 由各自的 inject 处理。 */
+		/** 并集：各贡献按需使用 slots / locale；modelDirectories 由各自的 inject 处理。 */
 		const inject = ["slots", "locale"];
 
 		/**
-		 * 逐份 apply。**一份失败不连累其余** —— 面板挂了，三个渠道的信息行照旧。
+		 * 逐份 apply。**一份失败不连累其余** —— 面板挂了，其他渠道的信息行照旧。
 		 */
 		const BundleConfigBoundary = createContributionBoundary(react);
 		function CamelPoolBundleConfig(props) {
@@ -21,7 +21,7 @@
 			if (view === "summary") {
 				return react.createElement(
 					"div",
-					{ style: { fontSize: "12px", color: "var(--cp-text-2, #57606a)", padding: "4px 0" } },
+					{ className: "dshc-config", style: { fontSize: "var(--cp-size-body,12px)", color: "var(--cp-text-2, #57606a)", padding: "4px 0" } },
 					"驼峰渠道池 · 渠道中心 / CodeArts / WorkBuddy",
 				);
 			}
@@ -37,7 +37,7 @@
 					: (panelClient && panelClient.HubSettingsCard ? react.createElement(panelClient.HubSettingsCard, props) : null));
 			return react.createElement(
 				"div",
-				{ style: { display: "flex", flexDirection: "column", gap: "10px", fontFamily: "var(--cp-font, sans-serif)" } },
+				{ className: "dshc-config", style: { display: "flex", flexDirection: "column", gap: "var(--cp-gap-section,10px)", fontFamily: "var(--cp-font, sans-serif)" } },
 				react.createElement(
 					"div",
 					{ role: "tablist", style: { display: "inline-flex", gap: "4px", padding: "3px", borderRadius: "9px", background: "var(--cp-bg-2, rgba(127,127,127,.08))", alignSelf: "flex-start" } },
@@ -48,6 +48,7 @@
 								key: id,
 								type: "button",
 								role: "tab",
+								className: "dshc-config-tab",
 								"aria-selected": tab === id ? "true" : "false",
 								onClick: () => setTab(id),
 								style: {
@@ -71,6 +72,7 @@
 		}
 
 		function apply(ctx) {
+			if (typeof ctx?.slots?.inject !== "function" || typeof ctx.slots.register !== "function") return;
 			try { ensurePolishStyle(); } catch (error) { console.error('[dsh-camel-pool] 质感样式注入失败（不影响功能）：', error); }
 			for (const [label, contribution] of CONTRIBUTIONS) {
 				try {
