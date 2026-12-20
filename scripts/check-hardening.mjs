@@ -9,10 +9,18 @@
  *      一旦出现顶层 import/export，宿主 combo bundle 会整批抛 SyntaxError 且报错指向无辜插件。
  *   3. 本轮修复的落盘 / 并发 / 路由锚点，防止回退。
  */
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import { installFetchRescue, fetchRescueInfo } from "../lib/shared/net-rescue.js";
+import { configureDshHome } from "../lib/shared/dsh-home.js";
+import { registerHubRoutes, HUB_AUTH_ROUTE, HUB_DEFAULTS } from "../lib/panel.js";
+import { readRegistry, writeRegistry } from "../lib/channel-registry.js";
+import { dumateRoute, setExternalHidden as setDumateHidden } from "../lib/providers/dumate/index.js";
+import { xiaohuanxiongRoute, setExternalHidden as setXiaohuanxiongHidden } from "../lib/providers/xiaohuanxiong/index.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let failed = 0;
@@ -154,6 +162,171 @@ mustContain("lib/providers/pool/custom-routes.js", "entry.authless === true ? as
 mustContain("lib/providers/pool/custom-routes.js", "if (entry.authless === true) {", "authless 线路跳过「无 key 不注册」闸门");
 mustContain("lib/providers/pool/index.js", "if (typeof token === \"string\" && token !== \"\")", "空 token 不发 Authorization 头");
 mustContain("lib/panel.js", "if (target?.authless === true) return true;", "authless 空槽位视为已配置");
+
+// ④ 面板残留凭据拦截 + 原子删除回滚（隔离临时 DSH_HOME）
+{
+  const tmpHome = mkdtempSync(join(tmpdir(), "camel-hardening-"));
+  const authDir = join(tmpHome, "connect-auth");
+  mkdirSync(authDir, { recursive: true });
+  configureDshHome(tmpHome);
+  try {
+    writeRegistry([]);
+    const registered = new Map();
+    const mockCtx = {
+      effect: (fn) => fn(),
+      webServer: {
+        register: ({ kind, path, handler }) => {
+          registered.set(`${kind}:${path}`, handler);
+          return () => {};
+        },
+      },
+    };
+    let failSettingsUpdate = false;
+    let prefsState = { ...HUB_DEFAULTS };
+    registerHubRoutes(mockCtx, {
+      prefs: () => prefsState,
+      channels: () => [],
+      settingsApi: () => ({
+        update: async (_ns, patch) => {
+          if (failSettingsUpdate) throw new Error("mock-settings-write-failed");
+          prefsState = { ...prefsState, ...patch };
+        },
+      }),
+    });
+    const authHandler = registered.get(`exact:${HUB_AUTH_ROUTE}`);
+    const postAuth = async (payload) => {
+      const req = Readable.from([Buffer.from(JSON.stringify(payload))]);
+      Object.assign(req, {
+        method: "POST",
+        url: HUB_AUTH_ROUTE,
+        headers: { host: "127.0.0.1:3079", "content-type": "application/json" },
+        socket: { remoteAddress: "127.0.0.1", localAddress: "127.0.0.1", localPort: 3079 },
+      });
+      let status = 0;
+      let raw = "";
+      const res = {
+        writableEnded: false,
+        destroyed: false,
+        writeHead(code) { status = code; },
+        end(body) { raw = String(body ?? ""); this.writableEnded = true; },
+      };
+      await authHandler(req, res);
+      return { status, body: raw ? JSON.parse(raw) : undefined };
+    };
+
+    writeFileSync(join(authDir, "trae9.json"), '{"token":"old"}');
+    const traeStray = await postAuth({ op: "create", kind: "trae", id: "trae9", displayName: "Trae 9" });
+    ok("create 拦截未注册 trae 残留凭据", traeStray.status === 409 && traeStray.body?.error === "stray-credential", traeStray);
+
+    writeFileSync(join(authDir, "my-custom.key"), "sk-old\n");
+    const customStray = await postAuth({ op: "create", kind: "custom", id: "my-custom", baseUrl: "https://example.com/v1", models: "m1" });
+    ok("create 拦截未注册 custom 残留凭据", customStray.status === 409 && customStray.body?.error === "stray-credential", customStray);
+
+    writeFileSync(join(authDir, "workbuddy9.json"), '{"auth":{"accessToken":"tok"}}');
+    const wbStray = await postAuth({ op: "create", kind: "workbuddy", id: "workbuddy9", displayName: "WB 9" });
+    ok("create 拦截未注册 workbuddy 残留凭据", wbStray.status === 409 && wbStray.body?.error === "stray-credential", wbStray);
+
+    // 原子删除回滚：settingsApi.update 失败时，注册表与凭据文件必须恢复原状
+    const delKey = join(authDir, "rollback-api.key");
+    writeRegistry([{ id: "rollback-api", kind: "custom", displayName: "Rollback", baseUrl: "https://example.com/v1", apiPath: "/chat/completions", models: ["m1"] }]);
+    writeFileSync(delKey, "sk-keep\n");
+    failSettingsUpdate = true;
+    const failedDel = await postAuth({ op: "delete", channel: "rollback-api" });
+    ok("delete 在设置写入失败时返回 500 并完整回滚凭据与注册表",
+      failedDel.status === 500
+      && existsSync(delKey)
+      && readRegistry().channels.some((c) => c.id === "rollback-api"),
+      { failedDel, keyExists: existsSync(delKey), channels: readRegistry().channels });
+
+    failSettingsUpdate = false;
+    const okDel = await postAuth({ op: "delete", channel: "rollback-api" });
+    ok("delete 正常完成后同时清理凭据文件与注册表条目",
+      okDel.status === 200
+      && !existsSync(delKey)
+      && !readRegistry().channels.some((c) => c.id === "rollback-api"),
+      { okDel, keyExists: existsSync(delKey) });
+  } finally {
+    configureDshHome("");
+    rmSync(tmpHome, { recursive: true, force: true });
+  }
+}
+
+// ⑤ dumate 与 xiaohuanxiong 池路由隐藏钩子生效
+{
+  const dRoute = dumateRoute();
+  const xRoute = xiaohuanxiongRoute();
+  try {
+    setDumateHidden(() => ["__all__"]);
+    setXiaohuanxiongHidden(() => ["m1"]);
+    ok("dumateRoute().hidden 透出 externalHidden 黑名单",
+      typeof dRoute.hidden === "function" && JSON.stringify(dRoute.hidden()) === '["__all__"]',
+      dRoute.hidden?.());
+    ok("xiaohuanxiongRoute().hidden 透出 externalHidden 黑名单",
+      typeof xRoute.hidden === "function" && JSON.stringify(xRoute.hidden()) === '["m1"]',
+      xRoute.hidden?.());
+  } finally {
+    setDumateHidden(() => []);
+    setXiaohuanxiongHidden(() => []);
+    dRoute._release?.();
+    xRoute._release?.();
+  }
+}
+
+// ⑥ 客户端缺少 react/jsx-runtime、useSyncExternalStore 与 useMemo 时的降级兼容
+{
+  const clientCode = readFileSync(join(ROOT, "lib/client.js"), "utf8");
+  let loaded = null;
+  const slots = [];
+  class MockComp {
+    constructor(props) { this.props = props; }
+  }
+  const react17Mock = {
+    Component: MockComp,
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    Fragment: Symbol.for("react.fragment"),
+    useState: (init) => [typeof init === "function" ? init() : init, () => {}],
+    useRef: (init) => ({ current: init }),
+    useEffect: () => {},
+    useCallback: (fn) => fn,
+  };
+  const sandbox = {
+    window: { __ModuleLoader__: { load: (entry) => { loaded = entry; } }, setInterval, clearInterval, setTimeout, clearTimeout },
+    document: { head: { querySelector: () => null, appendChild: () => {} }, createElement: () => ({ setAttribute: () => {}, style: {}, textContent: "" }), addEventListener: () => {}, removeEventListener: () => {}, visibilityState: "visible" },
+    navigator: { language: "zh-CN" },
+    console: { log: () => {}, warn: () => {}, error: () => {} },
+    setTimeout, clearTimeout, setInterval, clearInterval, AbortController, URL, Symbol, Object, Array, Map, Set, Math, Number, String, Promise, Error, Date, JSON,
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(clientCode, sandbox, { filename: "lib/client.js" });
+  const mod = loaded.factory((id) => {
+    if (id === "react") return react17Mock;
+    if (id === "react-dom") return { createPortal: (n) => n };
+    if (id === "react/jsx-runtime") throw new Error("Cannot find module 'react/jsx-runtime'");
+    return {};
+  });
+  const makeSlots = () => ({
+    inject: (_name, cb) => cb(),
+    register: (meta, comp) => { slots.push({ meta, comp }); return () => {}; },
+  });
+  mod.apply({
+    slots: makeSlots(),
+    locale: { register: () => () => {}, bind: () => (k) => k },
+    effect: (fn) => { try { return fn(); } catch { return () => {}; } },
+    inject: (_deps, cb) => cb({
+      slots: makeSlots(),
+      sessions: {},
+      modelDirectories: { directoryFor: () => ({ store: { getSnapshot: () => ({ current: null }), subscribe: () => () => {} } }) },
+      remote: {},
+    }),
+  });
+  const caSlot = slots.find((s) => s.meta?.id === "dsh-camel-pool-codearts");
+  const wbSlot = slots.find((s) => s.meta?.key === "workbuddy1");
+  const caRendered = caSlot?.comp?.({ t: (k) => k });
+  const wbRendered = wbSlot?.comp?.({ t: (k) => k });
+  ok("客户端缺失 react/jsx-runtime 与 React 18 API 时仍正常加载并渲染核心槽位",
+    Boolean(caRendered) && Boolean(wbRendered),
+    { slots: slots.length, hasCa: Boolean(caRendered), hasWb: Boolean(wbRendered) });
+}
 
 if (failed > 0) {
   console.error("[hardening] FAILED " + failed + " assertion(s)");

@@ -1065,8 +1065,15 @@
 		} catch { if (alive) setFailed(true); }
 		finally { clearTimeout(to); if (activeCtrl === ctrl) activeCtrl = null; inFlight = false; if (alive) setBusy(false); }
 		};
+		let lastVisAt = 0;
 		const safeLoad = () => { if (document.visibilityState !== 'hidden') void load(); };
-		const onVis = () => { if (document.visibilityState === 'visible') void load(); };
+		const onVis = () => {
+		if (document.visibilityState !== 'visible') return;
+		const now = Date.now();
+		if (now - lastVisAt < 15000) return;
+		lastVisAt = now;
+		void load();
+		};
 		loadRef.current = load;
 		void load();
 		const timer = window.setInterval(safeLoad, POLL_MS);
@@ -1351,14 +1358,18 @@
 			spec.start().then((sess) => {
 				if (panelAlive.current !== true || loginRunIdRef.current !== runId) return;
 				if (sess && sess.skipWindowOpen !== true && typeof sess.url === 'string' && sess.url !== '') {
-					try { window.open(sess.url, '_blank', 'noopener'); } catch (e) {}
+					let opened = null;
+					try { opened = window.open(sess.url, '_blank', 'noopener'); } catch (e) {}
+					if (!opened) addSay(false, '浏览器拦截了登录弹窗，请允许弹窗或手动打开：' + sess.url);
 				}
 				const deadline = Date.now() + LOGIN_GIVE_UP_MS;
+				let pollFails = 0;
 				const tick = () => {
 					if (panelAlive.current !== true || loginRunIdRef.current !== runId) return;
 					if (Date.now() > deadline) { setAddBusy(''); addSay(false, t('addTimeout')); return; }
 					spec.poll(sess).then((r) => {
 						if (panelAlive.current !== true || loginRunIdRef.current !== runId) return;
+						pollFails = 0;
 						if (r.done !== true) { later(tick, LOGIN_POLL_MS); return; }
 						setAddBusy('');
 						if (r.error !== undefined && r.error !== '') { addSay(false, t('addLoginFailed', { error: String(r.error) })); void addReload(); return; }
@@ -1366,7 +1377,17 @@
 						void st.reload();
 						void addReload();
 						[1500, 5000].forEach((ms) => later(() => { if (panelAlive.current === true) void st.reload(); }, ms));
-					}, () => { if (panelAlive.current === true && loginRunIdRef.current === runId) later(tick, LOGIN_POLL_MS); });
+					}, (err) => {
+						if (panelAlive.current !== true || loginRunIdRef.current !== runId) return;
+						pollFails += 1;
+						const msg = String((err && err.message) || err || '');
+						if (/\bHTTP (?:401|403|404)\b/.test(msg) || pollFails >= 8) {
+							setAddBusy('');
+							addSay(false, t('addLoginFailed', { error: errMsg(err, t, 15000) }));
+							return;
+						}
+						later(tick, LOGIN_POLL_MS);
+					});
 				};
 				later(tick, LOGIN_POLL_MS);
 			}).catch((e) => { if (panelAlive.current === true && loginRunIdRef.current === runId) { setAddBusy(''); addSay(false, errMsg(e, t, 30000)); } });
@@ -1403,20 +1424,13 @@
 		}
 		const addSubmitCustom = () => {
 			if (customLock.current) return;
-			const id = String(addCustom.id || '').trim();
-			const baseUrl = String(addCustom.baseUrl || '').trim();
-			const models = String(addCustom.models || '').trim();
-			const key = String(addCustom.key || '').trim();
-			if (!id || !baseUrl || !models) return customProblem(!id ? 'id' : (!baseUrl ? 'baseUrl' : 'models'), 'addNeedCustom');
-			if (!/^[a-z][a-z0-9-]{0,31}$/.test(id)) return customProblem('id', 'addInvalidId');
-			const url = baseUrl.replace(/\/+$/, '');
-			if (!/^https?:\/\/[^\s]+$/.test(url) || url.length > 500) return customProblem('baseUrl', 'addInvalidUrl');
-			try {
-				if (!new URL(url).hostname) return customProblem('baseUrl', 'addInvalidUrl');
-			} catch {
-				return customProblem('baseUrl', 'addInvalidUrl');
+			const check = validateCustomRouteInput(addCustom);
+			if (!check.ok) {
+				const msgMap = { missing: 'addNeedCustom', 'invalid-id': 'addInvalidId', 'invalid-url': 'addInvalidUrl', 'invalid-models': 'addInvalidModels' };
+				return customProblem(check.field, msgMap[check.code] || 'addNeedCustom');
 			}
-			if (!models.split(/[,\n;，、]+/).some(m => /^\S{1,200}$/.test(m.trim()))) return customProblem('models', 'addInvalidModels');
+			const { id, baseUrl, models } = check;
+			const key = String(addCustom.key || '').trim();
 			setFieldError('');
 			setAddNote(undefined);
 			customLock.current = true;
@@ -1690,7 +1704,11 @@
 			.then(({ ok, status, b }) => {
 			if (!panelAlive.current) return;
 			if (!ok || (b && b.ok === false)) throw new Error(String((b && b.error) || ('HTTP ' + status)));
-			if (b && b.url) { try { window.open(b.url, '_blank', 'noopener'); } catch (e) {} }
+			if (b && b.url) {
+				let opened = null;
+				try { opened = window.open(b.url, '_blank', 'noopener'); } catch (e) {}
+				if (!opened) showToast({ ok: false, text: '登录弹窗被拦截，请允许弹窗或手动打开：' + b.url }, 8000);
+			}
 			[1200, 4000, 10000].forEach((ms) => later(() => { void st.reload(); }, ms));
 			})
 			.catch((e) => { if (panelAlive.current) showToast({ ok: false, text: qt('caLoginFailed', { error: errMsg(e, qt, 15000) }) }, 5000); })

@@ -798,6 +798,11 @@
 			const [formNote, setFormNote] = react.useState(undefined);
 			const [renames, setRenames] = react.useState({});
 			const [renaming, setRenaming] = react.useState(undefined);
+			const aliveRef = react.useRef(true);
+			react.useEffect(() => {
+				aliveRef.current = true;
+				return () => { aliveRef.current = false; };
+			}, []);
 
 			const customFormBlocked =
 				newId === "" ||
@@ -807,8 +812,10 @@
 			const load = react.useCallback(async () => {
 				try {
 					const response = await fetchWithTimeout(AUTH_PATH, { headers: { accept: "application/json" } });
+					if (!aliveRef.current) return;
 					if (!response.ok) { setLoadError(`HTTP ${response.status}`); return; }
 					const body = await response.json().catch(() => undefined);
+					if (!aliveRef.current) return;
 					if (body !== undefined && Array.isArray(body.channels)) {
 						setRows(body.channels);
 						setLoadError("");
@@ -817,7 +824,7 @@
 						setLoadError("Invalid response");
 					}
 				} catch (error) {
-					setLoadError(String((error && error.message) || error || "load failed"));
+					if (aliveRef.current) setLoadError(String((error && error.message) || error || "load failed"));
 				}
 			}, []);
 			react.useEffect(() => { void load(); }, [load]);
@@ -836,6 +843,7 @@
 						body: JSON.stringify({ channel: row.id, secret }),
 					});
 					const body = await response.json().catch(() => undefined);
+					if (!aliveRef.current) return;
 					const message = response.ok ? body?.note ?? t("authSaved") : body?.message ?? body?.error ?? `HTTP ${response.status}`;
 					setNotes((prev) => ({ ...prev, [row.id]: message }));
 					if (response.ok) {
@@ -843,13 +851,26 @@
 						void load();
 					}
 				} catch (error) {
-					setNotes((prev) => ({ ...prev, [row.id]: String(error) }));
+					if (aliveRef.current) setNotes((prev) => ({ ...prev, [row.id]: String(error) }));
 				} finally {
-					setBusy(undefined);
+					if (aliveRef.current) setBusy(undefined);
 				}
 			};
 
 			const act = async (action, payload) => {
+				if (action === "create" && payload?.kind === "custom") {
+					const check = validateCustomRouteInput(payload);
+					if (!check.ok) {
+						const hints = {
+							missing: "请完整填写渠道 ID、上游地址和至少一个模型名",
+							"invalid-id": "渠道 ID 须以小写字母开头，仅含小写字母/数字/连字符，限 32 位",
+							"invalid-url": "上游地址须为有效的 http:// 或 https:// 网址",
+							"invalid-models": "请至少填写一个有效模型名（不含空白字符）",
+						};
+						setFormNote(hints[check.code] || "自定义渠道参数无效");
+						return;
+					}
+				}
 				const key = action === "create" ? "__form" : action === "update" ? `__rename:${payload.channel}` : payload.channel;
 				setBusy(key);
 				try {
@@ -859,12 +880,14 @@
 						body: JSON.stringify({ op: action, ...payload }),
 					});
 					const body = await response.json().catch(() => undefined);
+					if (!aliveRef.current) return;
 					const message = response.ok ? body?.note : body?.message ?? body?.error ?? `HTTP ${response.status}`;
 					if (action === "create") {
 						setFormNote(message);
 						if (response.ok) {
 							setAdding(false);
 							setNewId(""); setNewName(""); setNewBaseUrl(""); setNewApiPath(""); setNewModels("");
+							setNewRegion("cn"); setNewFollowDesktop(false); setNewAuthless(false);
 						}
 					} else if (action === "update") {
 						setNotes((prev) => ({ ...prev, [payload.channel]: message }));
@@ -874,10 +897,11 @@
 					}
 					void load();
 				} catch (error) {
+					if (!aliveRef.current) return;
 					if (action === "create") setFormNote(String(error));
 					else setNotes((prev) => ({ ...prev, [key]: String(error) }));
 				} finally {
-					setBusy(undefined);
+					if (aliveRef.current) setBusy(undefined);
 				}
 			};
 
@@ -961,6 +985,10 @@
 										onChange: (event) => {
 											const kind = event.target.value;
 											setNewKind(kind);
+											setNewRegion("cn");
+											setNewFollowDesktop(false);
+											setNewAuthless(false);
+											setFormNote(undefined);
 											if (kind === "workbuddy") setNewId(nextSlot === undefined ? "" : `workbuddy${nextSlot}`);
 											else if (kind === "trae") {
 												const list = Array.isArray(rows) ? rows : [];

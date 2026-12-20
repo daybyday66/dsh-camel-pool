@@ -1,5 +1,6 @@
 		// ══ dsh-workbuddy-connect 的客户端半侧（原样搬入，独立作用域）══
 		const workbuddyClient = (() => {
+			try {
 			var module = { exports: {} };
 			var exports = module.exports;
 			Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
@@ -7,7 +8,17 @@
 		
 		
 		let react = require("react");
-		let react_jsx_runtime = require("react/jsx-runtime");
+		let react_jsx_runtime;
+		try {
+			react_jsx_runtime = require("react/jsx-runtime");
+		} catch {}
+		if (!react_jsx_runtime || typeof react_jsx_runtime.jsx !== "function" || typeof react_jsx_runtime.jsxs !== "function") {
+			const fallbackJsx = (type, props, key) => {
+				if (key !== void 0) props = Object.assign({}, props, { key });
+				return react.createElement(type, props);
+			};
+			react_jsx_runtime = { jsx: fallbackJsx, jsxs: fallbackJsx, Fragment: react.Fragment };
+		}
 		//#region src/status-paths.ts
 		/** Node-free constants and types shared by the Host and browser halves. */
 		/** Plugin-owned status endpoint consumed by its browser half. */
@@ -867,12 +878,26 @@
 			(0, react.useEffect)(() => {
 				if (!open || signedIn === false) return;
 				const controller = new AbortController();
+				let lastVisAt = 0;
 				const timer = window.setInterval(() => {
 					if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
 					refresh(controller.signal);
 				}, POLL_INTERVAL_MS);
+				const onVis = () => {
+					if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+					const now = Date.now();
+					if (now - lastVisAt < 15e3) return;
+					lastVisAt = now;
+					refresh(controller.signal);
+				};
+				if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+					document.addEventListener("visibilitychange", onVis);
+				}
 				return () => {
 					window.clearInterval(timer);
+					if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+						document.removeEventListener("visibilitychange", onVis);
+					}
 					controller.abort();
 				};
 			}, [
@@ -1272,7 +1297,7 @@
 			const safeDir = directory && typeof directory.subscribe === "function" && typeof directory.getSnapshot === "function" ? directory : EMPTY_WORKBUDDY_DIRECTORY;
 			const subscribe = (0, react.useCallback)((listener) => safeDir.subscribe(listener), [safeDir]);
 			const snapshot = (0, react.useCallback)(() => safeDir.getSnapshot(), [safeDir]);
-			const selection = (0, react.useSyncExternalStore)(subscribe, snapshot, snapshot).current;
+			const selection = useExternalStoreCompat(react, subscribe, snapshot).current;
 			const variant = selection == null ? void 0 : CARD_VARIANTS.find((card) => card.id === selection.provider);
 			const statusPath = variant === void 0 ? void 0 : variant.statusPath;
 			const [status, setStatus] = (0, react.useState)();
@@ -1786,4 +1811,8 @@
 		exports.ConfigPage = WorkBuddyConfigPage;
 		
 			return module.exports;
+			} catch (error) {
+				console.error("[dsh-camel-pool] workbuddy 客户端分片初始化失败：", error);
+				return null;
+			}
 		})();

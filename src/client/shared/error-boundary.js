@@ -61,3 +61,48 @@
 			}
 			return ContributionErrorBoundary;
 		}
+
+		/** React 17/18/19 兼容外部存储订阅钩子（旧宿主缺少 useSyncExternalStore 时自动降级）。 */
+		function useExternalStoreCompat(reactApi, subscribe, getSnapshot) {
+			if (typeof reactApi.useSyncExternalStore === 'function') {
+				return reactApi.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+			}
+			const [, bump] = reactApi.useState(0);
+			reactApi.useEffect(() => subscribe(() => bump((v) => v + 1)), [subscribe]);
+			return getSnapshot();
+		}
+
+		/** 共享上海时区（UTC+8）自然日格式化（YYYY-MM-DD）。 */
+		function shanghaiDateStr(ms) {
+			return new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
+		}
+
+		/** 面板与浮层共用的自定义 OpenAI 路由前置校验（对齐 lib/channel-registry.js）。 */
+		function validateCustomRouteInput(input) {
+			const id = String((input && input.id) || '').trim();
+			const baseUrl = String((input && input.baseUrl) || '').trim();
+			const models = String((input && input.models) || '').trim();
+			if (!id || !baseUrl || !models) {
+				return { ok: false, field: !id ? 'id' : (!baseUrl ? 'baseUrl' : 'models'), code: 'missing' };
+			}
+			if (!/^[a-z][a-z0-9-]{0,31}$/.test(id)) {
+				return { ok: false, field: 'id', code: 'invalid-id' };
+			}
+			const url = baseUrl.replace(/\/+$/, '');
+			if (!/^https?:\/\/[^\s]+$/.test(url) || url.length > 500) {
+				return { ok: false, field: 'baseUrl', code: 'invalid-url' };
+			}
+			try {
+				const parsed = new URL(url);
+				const host = parsed.hostname.toLowerCase();
+				if (!host || host === '169.254.169.254' || host === 'metadata.google.internal' || host === '[fd00:ec2::254]') {
+					return { ok: false, field: 'baseUrl', code: 'invalid-url' };
+				}
+			} catch {
+				return { ok: false, field: 'baseUrl', code: 'invalid-url' };
+			}
+			if (!models.split(/[,\n;，、]+/).some((m) => /^\S{1,200}$/.test(m.trim()))) {
+				return { ok: false, field: 'models', code: 'invalid-models' };
+			}
+			return { ok: true, id, baseUrl: url, models };
+		}

@@ -60,8 +60,7 @@
 		    if (v === undefined || v === null || v === '') return '';
 		    const ms = typeof v === 'number' ? v : Date.parse(String(v));
 		    if (!Number.isFinite(ms)) return String(v);
-		    const d = new Date(ms);
-		    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+		    return shanghaiDateStr(ms);
 		  }
 		  function errText(e) {
 		    if (e && e.name === 'AbortError') return t('reqTimeout');
@@ -127,7 +126,7 @@
 		  function patch(next) { shared = Object.assign({}, shared, next); emit(); }
 		  function subscribe(fn) { listeners.add(fn); return function () { listeners.delete(fn); }; }
 		  function snapshot() { return shared; }
-		  function useShared() { return react.useSyncExternalStore(subscribe, snapshot, snapshot); }
+		  function useShared() { return useExternalStoreCompat(react, subscribe, snapshot); }
 
 		  let inFlight = null;
 		  let forcePending = false;

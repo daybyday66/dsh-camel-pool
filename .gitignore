@@ -14,7 +14,8 @@ polish-preview.png
 _pool-live-backup.js
 .backup-*/
 .codearts-stability-backup/
-lib/providers/pool/*.bak-*
+lib/**/*.bak*
+Microsoft/
 
 # 本地发布产物和误放在项目内的运行状态
 *.tgz

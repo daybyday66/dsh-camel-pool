@@ -102,7 +102,7 @@
 
 			const subscribe = react.useCallback((listener) => directory.subscribe(listener), [directory]);
 			const snapshot = react.useCallback(() => directory.getSnapshot(), [directory]);
-			const selection = react.useSyncExternalStore(subscribe, snapshot, snapshot).current;
+			const selection = useExternalStoreCompat(react, subscribe, snapshot).current;
 
 			const [status, setStatus] = react.useState(undefined);
 			const [claim, setClaim] = react.useState("idle");
