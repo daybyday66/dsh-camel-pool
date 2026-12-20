@@ -3,6 +3,12 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 未发布 · 小浣熊 60 分钟滚动开窗闸门（2026-12-20）
+
+- 根据 `.pool-route.log` 全量回放（9/9 次 `200109` 账号受限均出现在滚动 60 分钟第 51 次请求；3/3 次 `200113` 均出现在滚动 1 分钟第 14 次请求），将池层开窗闸门扩展为支持多滚动窗口（`route.openWindows`）与最长窗口时间戳保留。
+- 小浣熊路由在保留 `8 次/60 秒` 短窗的同时，新增 `45 次/60 分钟` 滚动上限（留出 5 次缓冲），可通过 `DSH_XIAOHUANXIONG_HOURLY_MAX_OPENS` / `DSH_XIAOHUANXIONG_HOURLY_WINDOW_MS` 调整或设为 `0` 关闭。
+- 注册长窗口（`≥ 5 分钟`）路由时自动从 `.pool-route.log` 尾部回填最近窗口内的 `attempt` 时间戳，避免热重载或重启后小时计数归零。
+
 ## 未发布 · 面板前后端加固与渠道禁用钩子修复（2026-12-20）
 
 - 补齐 DuMate 与小浣熊路由的 `setExternalHidden`/`setPickerHidden` 导出与 `hidden()` 钩子并接入 `HOOKED_PROVIDERS`，面板禁用这两个渠道或单模型时池转发层立即生效。

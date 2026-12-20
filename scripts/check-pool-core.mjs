@@ -32,6 +32,10 @@ import {
   openWindowPlan,
   acquireRouteOpenWindow,
   openWindowCountOf,
+  openWindowStampsOf,
+  poolLogPath,
+  routeOpenWindows,
+  seedRouteOpenWindowFromLog,
   parseRetryAfterMs,
   retryAfterFromText,
 } from "../lib/shared/pool.js";
@@ -967,14 +971,33 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
     xiaohuanxiongClientHeaders({}, "linux")["x-client-platform"] === "desktop-linux" &&
     xiaohuanxiongClientHeaders({ DSH_XIAOHUANXIONG_CLIENT_VERSION: "2.0.0" }, "win32")["x-client-version"] === "2.0.0" &&
     xiaohuanxiongClientHeaders({ DSH_XIAOHUANXIONG_CLIENT_VERSION: "bad version" }, "win32")["x-client-version"] === "1.3.3");
-  ok("小浣熊开窗闸门默认 8 次/60 秒，env 可调可关", (() => {
+  ok("小浣熊开窗闸门默认 8 次/60 秒 + 45 次/60 分钟，env 可调可关", (() => {
     const d = xiaohuanxiongOpenWindow({});
+    const disableHourly = xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_HOURLY_MAX_OPENS: "0" });
+    const disableShort = xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_MAX_OPENS: "0" });
+    const custom = xiaohuanxiongOpenWindow({
+      DSH_XIAOHUANXIONG_MAX_OPENS: "3.9",
+      DSH_XIAOHUANXIONG_OPEN_WINDOW_MS: "30000",
+      DSH_XIAOHUANXIONG_HOURLY_MAX_OPENS: "20.7",
+      DSH_XIAOHUANXIONG_HOURLY_WINDOW_MS: "1800000",
+    });
+    const invalid = xiaohuanxiongOpenWindow({
+      DSH_XIAOHUANXIONG_MAX_OPENS: "-1",
+      DSH_XIAOHUANXIONG_OPEN_WINDOW_MS: "abc",
+      DSH_XIAOHUANXIONG_HOURLY_MAX_OPENS: "-5",
+      DSH_XIAOHUANXIONG_HOURLY_WINDOW_MS: "xyz",
+    });
     return d.maxOpens === 8 && d.openWindowMs === 60_000 &&
-      xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_MAX_OPENS: "0" }).maxOpens === 0 &&
-      xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_MAX_OPENS: "3.9", DSH_XIAOHUANXIONG_OPEN_WINDOW_MS: "30000" }).maxOpens === 3 &&
-      xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_OPEN_WINDOW_MS: "30000" }).openWindowMs === 30000 &&
-      xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_MAX_OPENS: "-1", DSH_XIAOHUANXIONG_OPEN_WINDOW_MS: "abc" }).maxOpens === 8 &&
-      xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_MAX_OPENS: "abc", DSH_XIAOHUANXIONG_OPEN_WINDOW_MS: "abc" }).openWindowMs === 60_000;
+      d.hourlyMaxOpens === 45 && d.hourlyWindowMs === 3_600_000 &&
+      Array.isArray(d.openWindows) && d.openWindows.length === 2 &&
+      d.openWindows[0].maxOpens === 8 && d.openWindows[0].windowMs === 60_000 &&
+      d.openWindows[1].maxOpens === 45 && d.openWindows[1].windowMs === 3_600_000 &&
+      disableShort.maxOpens === 0 && disableShort.openWindows.length === 1 && disableShort.openWindows[0].windowMs === 3_600_000 &&
+      disableHourly.hourlyMaxOpens === 0 && disableHourly.openWindows.length === 1 && disableHourly.openWindows[0].windowMs === 60_000 &&
+      custom.maxOpens === 3 && custom.openWindowMs === 30_000 &&
+      custom.hourlyMaxOpens === 20 && custom.hourlyWindowMs === 1_800_000 &&
+      invalid.maxOpens === 8 && invalid.openWindowMs === 60_000 &&
+      invalid.hourlyMaxOpens === 45 && invalid.hourlyWindowMs === 3_600_000;
   })());
   ok("小浣熊开窗闸门真实拦截超额请求", (() => {
     const key = "xhz-open-window-test";
@@ -983,6 +1006,50 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
     const blocked = acquireRouteOpenWindow(key, 3, 60_000, T0 + 1);
     const next = acquireRouteOpenWindow(key, 3, 60_000, T0 + 60_001);
     return first.every(p => p?.action === "allow") && blocked === null && next?.action === "allow";
+  })());
+  ok("多窗口开窗闸门按最长窗口保留时间戳，并在滚动 60m 上限拦住第 46 次", (() => {
+    const key = "xhz-multi-window-test";
+    const wins = routeOpenWindows(xiaohuanxiongOpenWindow({}));
+    const T0 = 1_800_000_000_000;
+    const allowed = [];
+    // 分 6 个不同分钟发 45 次（每分钟最多 8 次，不撞短窗）
+    for (let i = 0; i < 45; i += 1) {
+      const minute = Math.floor(i / 8);
+      const t = T0 + minute * 65_000 + (i % 8) * 1000;
+      allowed.push(acquireRouteOpenWindow(key, wins, t));
+    }
+    const atBlock = T0 + 6 * 65_000; // 第 6 分钟，短窗为 0，但小时窗已满 45
+    const blockedAcquire = acquireRouteOpenWindow(key, wins, atBlock);
+    const blockedPlan = openWindowPlan({ stamps: openWindowStampsOf(key), now: atBlock, windows: wins });
+    const recovered = acquireRouteOpenWindow(key, wins, T0 + 3_600_001);
+    return wins.length === 2 &&
+      allowed.every(p => p?.action === "allow") &&
+      blockedAcquire === null &&
+      blockedPlan.action === "skip" && blockedPlan.limit === 45 && blockedPlan.windowMs === 3_600_000 &&
+      recovered?.action === "allow";
+  })());
+  ok("seedRouteOpenWindowFromLog 只回填目标路由窗口内的 attempt 并立即生效", (() => {
+    const key = "xhz-seed-log-test";
+    const T0 = 1_800_010_000_000;
+    const logFile = poolLogPath();
+    const prevLog = fsExists(logFile) ? readFileSync(logFile, "utf8") : null;
+    try {
+      const lines = [
+        JSON.stringify({ at: new Date(T0 - 70 * 60_000).toISOString(), ev: "attempt", route: key }), // 过期
+        JSON.stringify({ at: new Date(T0 - 10 * 60_000).toISOString(), ev: "attempt", route: "other-route" }), // 其他路由
+        JSON.stringify({ at: new Date(T0 - 15 * 60_000).toISOString(), ev: "served", route: key }), // 非 attempt
+        JSON.stringify({ at: new Date(T0 - 20 * 60_000).toISOString(), ev: "attempt", route: key }), // 命中 1
+        JSON.stringify({ at: new Date(T0 - 5 * 60_000).toISOString(), ev: "attempt", route: key }),  // 命中 2
+      ];
+      writeFileSync(logFile, lines.join("\n") + "\n", "utf8");
+      const seededCount = seedRouteOpenWindowFromLog(key, 60 * 60_000, T0);
+      const blocked = acquireRouteOpenWindow(key, [{ maxOpens: 2, windowMs: 60 * 60_000 }], T0);
+      const recovered = acquireRouteOpenWindow(key, [{ maxOpens: 2, windowMs: 60 * 60_000 }], T0 + 40 * 60_001);
+      return seededCount === 2 && blocked === null && recovered?.action === "allow";
+    } finally {
+      if (prevLog === null) rmSync(logFile, { force: true });
+      else writeFileSync(logFile, prevLog, "utf8");
+    }
   })());
   ok("模型权限需要明确代码，普通鉴权不误判", reason("dumate", 403, { code: "model_access_denied" }) === "model-access" &&
     !reason("dumate", 403, { message: "无权访问" }) && !reason("dumate", 401, { code: "model_access_denied" }) &&
