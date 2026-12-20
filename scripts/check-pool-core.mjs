@@ -39,7 +39,8 @@ import { HIDE_ALL_SENTINEL } from "../lib/shared/hidden.js";
 import { writeRegistryEntry, rollRegistryExpiry, registryExpiry, registryStatus } from "../lib/shared/expiry-registry.js";
 import { configureDshHome, dshHomeDir, dshHomePath, dshHomeStatus, tryDshHomeDir } from "../lib/shared/dsh-home.js";
 import { isoToLocalText, couponLocalMs } from "../lib/providers/pool/routes-builtin.js";
-import { looksLikeUpstreamRejection, refusalScope } from "../lib/providers/pool/classifier.js";
+import { looksLikeUpstreamRejection, refusalScope, xiaohuanxiongRateLimitScope, streamRateLimitScope } from "../lib/providers/pool/classifier.js";
+import { xiaohuanxiongClientHeaders, xiaohuanxiongOpenWindow } from "../lib/providers/xiaohuanxiong/index.js";
 import { noteCreditObservation, usageDocument } from "../lib/shared/usage.js";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -941,6 +942,48 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
   ok("小浣熊账号限制精确匹配渠道、状态和业务码", reason("xiaohuanxiong", 429, restricted) === "account-restricted" &&
     reason("other", 429, restricted) === "rate-limit" && !reason("xiaohuanxiong", 403, restricted) &&
     reason("xiaohuanxiong", 429, { code: 200109 }) === "rate-limit");
+  const brief = { code: 200113, type: "rate_limit_error" };
+  ok("小浣熊短时用量限流归 rate-limit，不误判为账号级封禁", reason("xiaohuanxiong", 429, brief) === "rate-limit" &&
+    reason("xiaohuanxiong", 429, { code: 200113 }) === "rate-limit" &&
+    reason("other", 429, brief) === "rate-limit" &&
+    !reason("xiaohuanxiong", 403, brief) && xiaohuanxiongRateLimitScope("xiaohuanxiong", brief) === "rate-limit" &&
+    xiaohuanxiongRateLimitScope("xiaohuanxiong", { code: "200113", type: "rate_limit_error" }) === "rate-limit" &&
+    xiaohuanxiongRateLimitScope("xiaohuanxiong", { code: 200113, type: "invalid_request_error" }) === null &&
+    xiaohuanxiongRateLimitScope("xiaohuanxiong", { code: 999999, type: "rate_limit_error" }) === null &&
+    xiaohuanxiongRateLimitScope("xiaohuanxiong", null) === null);
+  ok("小浣熊流内 200109/200113 按业务码分作用域，普通文本与其它渠道不受影响",
+    streamRateLimitScope("xiaohuanxiong", 'data: {"error":{"code":200113,"message":"短时间内使用量较高，请稍后再试 [200113]","type":"rate_limit_error"}}\n\n') === "rate-limit" &&
+    streamRateLimitScope("xiaohuanxiong", 'data: {"error":{"code":200109,"message":"检测到异常调用或非官方客户端访问 [200109]","type":"rate_limit_error"}}') === "account-restricted" &&
+    streamRateLimitScope("xiaohuanxiong", '{"error":{"code":200109,"type":"rate_limit_error","message":"x"}}') === "account-restricted" &&
+    streamRateLimitScope("xiaohuanxiong", 'data: {"choices":[{"delta":{"content":"200109 rate_limit_error"}}]}') === null &&
+    streamRateLimitScope("xiaohuanxiong", 'data: {"error":{"kind":"quota","message":"quota exceeded"}}') === null &&
+    streamRateLimitScope("other", '{"error":{"code":200109,"type":"rate_limit_error"}}') === null &&
+    streamRateLimitScope("xiaohuanxiong", "") === null);
+  const clientHeaders = xiaohuanxiongClientHeaders({}, "win32");
+  ok("小浣熊出站带官方四个诊断头，无设备指纹与 UA 覆盖", clientHeaders["x-client-name"] === "raccoon-work" &&
+    clientHeaders["x-client-platform"] === "desktop-windows" && clientHeaders["x-client-version"] === "1.3.3" &&
+    clientHeaders["x-client-page"] === "background" && Object.keys(clientHeaders).length === 4 &&
+    xiaohuanxiongClientHeaders({}, "darwin")["x-client-platform"] === "desktop-macos" &&
+    xiaohuanxiongClientHeaders({}, "linux")["x-client-platform"] === "desktop-linux" &&
+    xiaohuanxiongClientHeaders({ DSH_XIAOHUANXIONG_CLIENT_VERSION: "2.0.0" }, "win32")["x-client-version"] === "2.0.0" &&
+    xiaohuanxiongClientHeaders({ DSH_XIAOHUANXIONG_CLIENT_VERSION: "bad version" }, "win32")["x-client-version"] === "1.3.3");
+  ok("小浣熊开窗闸门默认 8 次/60 秒，env 可调可关", (() => {
+    const d = xiaohuanxiongOpenWindow({});
+    return d.maxOpens === 8 && d.openWindowMs === 60_000 &&
+      xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_MAX_OPENS: "0" }).maxOpens === 0 &&
+      xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_MAX_OPENS: "3.9", DSH_XIAOHUANXIONG_OPEN_WINDOW_MS: "30000" }).maxOpens === 3 &&
+      xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_OPEN_WINDOW_MS: "30000" }).openWindowMs === 30000 &&
+      xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_MAX_OPENS: "-1", DSH_XIAOHUANXIONG_OPEN_WINDOW_MS: "abc" }).maxOpens === 8 &&
+      xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_MAX_OPENS: "abc", DSH_XIAOHUANXIONG_OPEN_WINDOW_MS: "abc" }).openWindowMs === 60_000;
+  })());
+  ok("小浣熊开窗闸门真实拦截超额请求", (() => {
+    const key = "xhz-open-window-test";
+    const T0 = 1_800_000_000_000;
+    const first = [1, 2, 3].map(() => acquireRouteOpenWindow(key, 3, 60_000, T0));
+    const blocked = acquireRouteOpenWindow(key, 3, 60_000, T0 + 1);
+    const next = acquireRouteOpenWindow(key, 3, 60_000, T0 + 60_001);
+    return first.every(p => p?.action === "allow") && blocked === null && next?.action === "allow";
+  })());
   ok("模型权限需要明确代码，普通鉴权不误判", reason("dumate", 403, { code: "model_access_denied" }) === "model-access" &&
     !reason("dumate", 403, { message: "无权访问" }) && !reason("dumate", 401, { code: "model_access_denied" }) &&
     !reason("dumate", 403, { kind: "session_dead", code: "model_access_denied" }));
