@@ -1,13 +1,14 @@
 # 驼峰开发看板
 
-更新于 2026-12-21 · 逐路实测与限流/等头优化 · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
+更新于 2026-12-22 · WPS 灵犀渠道并入积分池 · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
 
 ## 下次从这里开始
 
-先在驼峰设置页确认页脚内核为 ux-v74（1.0.34 已提交并同步到 GitHub `main`，待桌面端重载或重启以加载新版）。重载后打开[用量页](./src/client/pool/usage-view.js)核对共享钱包预测和筛选，待自然受限时核对 429 与 Retry-After 提示、模型隔离、尝试顺序与侧栏恢复。发布前沿用[二次自检记录](./docs/PORTABILITY-AUDIT.md#二次自检)检查新增文件。
+确认驼峰设置页页脚内核为 ux-v75（1.0.35 已提交并同步到 GitHub `main`，待桌面端重载或重启以加载新版）。重载后在 `~/.dsh/connect-channels.json` 追加 `{ "id":"lingxi","kind":"lingxi","displayName":"WPS 灵犀" }`，把桌面端登录后的 `wps_sid` 值贴进 `~/.dsh/connect-auth/lingxi.key`（或设 `DSH_LINGXI_WPS_SID`），打开渠道中心核对 WPS 灵犀是否显示已登录、模型库是否出现 `lingxi-max` / `lingxi-pro`，再各发一轮流式对话。宿主交互一项（见「正在做」）仍待自然使用核对。
 
 ## 正在做
 
+- [ ] **WPS 灵犀渠道并入积分池**　已实现并真机验证桥接与池代理全链路（流式 / 非流式 / `hindsight-auto` 聚合），`npm run check` 全绿。剩余：本机注册表还没有 lingxi 条目（需手改 `connect-channels.json` 与 `connect-auth/lingxi.key`），以及桌面端重载后在 UI 上核对渠道卡片与模型选择器。
 - [ ] **宿主交互**　待在已加载 ux-v74 的桌面实例核对单路刷新、真机预测、受限提示（429 / Retry-After）、未知余额卡片及七日健康度。等待正常使用产生的请求，再核对实际选路和到期恢复。
 
 ## 暂停
@@ -15,6 +16,8 @@
 - [ ] **渠道和模型列表**　WorkBuddy 槽位、错误分类、模型合并及排序已有离线断言，待宿主验收。本轮开始时工作区已干净。
 
 ## 验收
+
+1.0.35（ux-v75）：`npm run check` 全绿（含 batch1 新增 lingxi 契约行与签到归一化用例）。真机 app-server（lingxi 222 / app_server 7.7.0，Windows）直调桥接：pro 两轮分别返回「收到」「2」，max 返回带 `reasoning_content` 的完整回答与 `usage`；经池代理回环实测 `/v1/chat/completions` 流式 3 轮均 200 且以 `[DONE]` 收尾，`hindsight-auto` 非流式聚合返回 200 `chat.completion`，未知模型 402。未做：macOS、真实智点扣费核对、UI 重载后人工核验。
 
 1.0.34（ux-v74）：`npm run check`（18 项全通过，含 Trae 429/SSE/502 兼容与备用路由等头超时本地回环测试）与 `npm run check:imports` 均通过；隔离运行新版内核回放实测 Trae 限流错误返回 HTTP 429 与 `Retry-After: 60` 且未重复请求上游，并实测接入 4 条真实可用路由（WorkBuddy、CodeArts、DuMate、小浣熊）流式返回完整 `OK` 与 `[DONE]`。桌面 `ux-v73` 全量 84 个“路由 × 模型”组合实测中，44 个返回完整 `OK`（其中 6 个首字超 5s 的组合复测均降至 1.01–3.46s，1 次 DuMate 连接失败重试成功），8 个收到 Trae 上游限流，32 个被本地冷却拦截（未发往上游，标为未验证）。桌面实例待重载/重启以激活 ux-v74。
 
@@ -26,6 +29,8 @@
 - 新渠道候选和旧自定义渠道去留，等确定优先级后再安排。
 
 ## 最近完成
+
+- [x] 2026-12-22　**WPS 灵犀并入积分池**　1.0.35 / ux-v75 已实现并验证。新增 `lib/providers/lingxi/index.js`（stdio JSON-RPC 桥 → OpenAI SSE，`lingxi-max` / `lingxi-pro`），接线注册表、HOOKED_PROVIDERS、refreshChannel、panel 卡片/签到归一化与 `mergedModelGroups` 白名单旁路。修了三个真机问题：订阅结束只有顶级通知（否则 180s 空闲超时）、重复登录 `ResourceConflict 40901`（同 sid 复用登录态）、每轮新开会话避免上下文串轮。真机池代理回环流式 / 非流式聚合 / 未知模型均符合预期。
 
 - [x] 2026-12-21　**逐路模型实测与限流/等头优化**　1.0.34 / ux-v74 已实现并验证。桌面 `ux-v73` 完成 7 路由 / 26 模型 / 84 组合实测（44 OK、8 Trae 限流、32 本地冷却未验证；6 个慢组合复测首字 1.01–3.46s；1 次 DuMate 瞬时断连重试成功）。修复 Trae HTTP 429 与首帧限流保留为 429 及 `Retry-After`（兼容旧 502 包装），后台续期仅解除 `auth` 熔断，全限流时直接返回 429 与最早重试秒数，有可用备选时响应头等待由 120s 缩至 20s 并记录 `headerMs`/`probeMs`。已通过 `npm run check`、隔离回放及 4 路流式验证，桌面端待重载/重启加载 ux-v74。
 

@@ -3,6 +3,14 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v75 · 1.0.35（2026-12-22）
+
+- 新增池内渠道 **WPS 灵犀**（`lingxi`，模型 `lingxi-max` / `lingxi-pro`）：用桌面端自带的 `lingxi.exe --stdin` app-server 做 JSON-RPC 桥，把 `/chat/completions` 翻成 `session/start` → `run/start` → `session/subscribe`，再把 `component.content` 事件流翻回标准 OpenAI SSE（`c_text` → `delta.content`，`c_reasoning` → `delta.reasoning_content`）。桥接只认镜像事件 `session/subscription/event`，避免同一 delta 吐两遍；`component.end.full_content` 仅在组件从未吐过 delta 时兜底；末帧带 `usage`（来自 `token_usage.updated`）与 `finish_reason:"stop"` 后发 `[DONE]`。
+- 首帧立即返回 role chunk 占住池层 6 秒探测窗口（实测灵犀首 token 约 2–4 秒）；单桥 `maxInflight:1`，每轮开新会话避免上下文串轮；app-server 一次进程内只允许登录一次，同一 `wps_sid` 复用已登录态（重复 `account/login/start` 会回 `ResourceConflict 40901`），换 sid 或刷新凭据时才重新登录。
+- 凭据：`connect-auth/lingxi.key`（贴 `wps_sid=V02…` 整条 Cookie 值或纯值），或环境变量 `DSH_LINGXI_WPS_SID` / `LINGXI_WPS_SID`。渠道页提供「刷新凭据」（重读文件并重新登录）。没有可读的智点余额与网页签到接口，故 `credits()` 返回无计量、签到状态为 unsupported，路由照常参与排序。
+- 接入点：`lib/channel-registry.js`（`lingxi: {multi:false}` + `channelOf` 分支）、`lib/index.js`（import / HOOKED_PROVIDERS / refreshChannel）、`lib/panel.js`（authTargets、slotConfigured、creditsOf、KIND_ADAPTERS）、`lib/panel/normalize.js`（checkinOf）、`lib/providers/pool/index.js`（启动表与 web 路由注册）、`lib/shared/pool.js`（`mergedModelGroups` 白名单旁路加 `route.kind === "lingxi"`，让自有模型 id 进入模型库）。
+- 新渠道不在默认注册表里（默认表保持不变）；已有部署在 `connect-channels.json` 追加 `{ "id":"lingxi","kind":"lingxi","displayName":"WPS 灵犀" }` 即可见，或在渠道页新建。已在 Windows 上用真机 app-server 走通池代理全链路：流式、非流式透传、`hindsight-auto` 聚合三种模式均返回 200 且内容完整，未知模型返回 402。
+
 ## 补丁 ux-v74 · 1.0.34（2026-12-21）
 
 - Trae 的 HTTP 429 和首帧明确的频率限制都保留为 429，仍兼容旧版本的 502 包装。渠道提供的 Retry-After 会参与本地冷却计算。同一账号后台续期只解除鉴权错误，保留模型权限限制与限流冷却。

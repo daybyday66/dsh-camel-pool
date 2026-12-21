@@ -113,6 +113,7 @@ function paths({ ctx, routes, registry }) {
     "dsh-connect/doubao": "status login checkin",
     "dsh-connect/dumate": "status checkin",
     "dsh-connect/xiaohuanxiong": "status checkin",
+    "dsh-connect/lingxi": "status checkin",
     "dsh-pool": "status breakers codearts-oauth codearts-queue",
     "dsh-trae-connect": "status checkin keepalive login",
     "dsh-qoder-connect": "status checkin probe",
@@ -261,7 +262,7 @@ function anchors() {
   }, { timeout: 1000 });
   assert.equal(cases.length, 265);
   const digest = createHash("sha256").update(JSON.stringify(cases.sort())).digest("hex");
-  assert.equal(digest, "d329c71f6942cd6a1c4dbe592904f44d97f8e1a2e658d0e5c81a425d5b0c91af",
+  assert.equal(digest, "17f601e71f4070e81bbded768b8bfa9a82577a6d784b6f2cbef588a72d43a081",
     "check-all literal contracts changed");
   const sources = new Map();
   for (const [type, file, needle, n] of cases) {
@@ -294,7 +295,7 @@ function walletExamples() {
 }
 
 function panelExamples() {
-  for (const kind of ["dumate", "xiaohuanxiong", "codearts"]) {
+  for (const kind of ["dumate", "xiaohuanxiong", "codearts", "lingxi"]) {
     const channel = { kind, id: kind, displayName: kind };
     const status = (checkin, extra) => hub.normalizeChannel(channel, { status: "signed-in", checkin }, extra).checkin;
     assert.equal(status({ claimable: true }).state, "claimable");
@@ -316,7 +317,7 @@ function panelExamples() {
     assert.equal(claim(null).state, "failed");
     assert.equal(hub.normalizeClaim(channel, undefined, Error("offline")).state, "failed");
   }
-  console.log("[batch1] panel: DuMate, Xiaohuanxiong and CodeArts status + claims PASS");
+  console.log("[batch1] panel: DuMate, Xiaohuanxiong, CodeArts and Lingxi status + claims PASS");
 }
 
 export async function check(env) {

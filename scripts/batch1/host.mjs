@@ -5,6 +5,7 @@ export { applyCodeartsRoutes } from "../../lib/providers/codearts/index.js";
 export { applyDoubaoRoutes } from "../../lib/providers/doubao/index.js";
 export { applyDumateRoutes } from "../../lib/providers/dumate/index.js";
 export { applyXiaohuanxiongRoutes } from "../../lib/providers/xiaohuanxiong/index.js";
+export { applyLingxiRoutes } from "../../lib/providers/lingxi/index.js";
 
 export const resolveDshHome = () => process.env.DSH_HOME;
 export const getDshHomeDir = resolveDshHome;
@@ -35,6 +36,7 @@ export const createQiniuKeyReader = () => async () => "";
 export const startCodeartsRefresh = () => {};
 export const startDumateRoute = async () => undefined;
 export const startXiaohuanxiongRoute = async () => undefined;
+export const startLingxiRoute = async () => undefined;
 export const registerCustomRoutes = async () => [];
 export const codeartsAuthStatus = async () => ({ loggedIn: false, mode: "none", accountCount: 0, accounts: [] });
 export const codeartsDetail = async () => ({ loggedIn: false, credits: { remain: 0, total: 0, accounts: [] } });

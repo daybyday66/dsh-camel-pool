@@ -22,6 +22,7 @@ const hostDeps = new Set([
 const poolDeps = new Set([
   "node:http", "./routes-builtin.js", "./custom-routes.js", "../codearts/index.js",
   "../doubao/index.js", "../dumate/index.js", "../xiaohuanxiong/index.js",
+  "../lingxi/index.js",
 ]);
 registerHooks({
   resolve(id, ctx, next) {
