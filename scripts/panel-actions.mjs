@@ -1,7 +1,7 @@
 // 驱动真实面板按钮和挂载回调。剪贴板、时钟、接口均在客户端 VM 内模拟。
 export async function checkPanelActions({ sandbox, reactMock, render, renderSidebar, nodes, textOf, byClass, ok }) {
   const doc = {
-    provider: "dsh-pool", patch: "ux-v72", credits: { total: 125, accounts: [] },
+    provider: "dsh-pool", patch: "ux-v73", credits: { total: 125, accounts: [] },
     pool: { routes: [{ key: "alpha", remaining: 125 }, { key: "beta", remaining: 125, includedInTotal: false }] },
     models: [{ id: "model-a", name: "测试模型", routes: ["alpha", "beta"] }],
   };
@@ -221,6 +221,44 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
   ok("摘要不把错误、未知当零，保留明确的上次余额和排除标记",
     written.at(-1).includes("积分池可用余额: —") && written.at(-1).includes("unknown  —") &&
     written.at(-1).includes("error  —") && written.at(-1).includes("cached  12 · 未计入总额"));
+  const current = now;
+  now = Date.parse("2030-12-31T15:30:00Z");
+  const first = "2030-12-31T15:45:00Z", next = "2030-12-31T16:20:00Z";
+  result = { ...doc, credits: { total: 150, accounts: [
+    { route: "alpha", name: "套餐", remaining: 20, endTimeMs: Date.parse(next) },
+    { route: "alpha", name: "套餐", remain: 5, endTime: first },
+    { route: "alpha2", name: "别的套餐", remain: 7, endTime: next },
+  ] }, pool: { routes: [
+    { key: "alpha2", remaining: 7, expiry: next, expiryEstimated: true, expiring: 7, expiringAt: next, expiringToday: false },
+    { key: "alpha", remaining: 25, expiry: first, expiryAmount: 5, expirySource: "upstream" },
+    { key: "third", remaining: 20, expiry: "2031-01-05", expirySource: "operator-registry" },
+    { key: "missing", remaining: 1 }, { key: "shared", remaining: 25, expiry: first, includedInTotal: false },
+    { key: "zero", remaining: 0, expiry: first },
+  ] } };
+  await reloadStatus();
+  const expiry = () => byClass(draw(), "dcp-expbar__chip");
+  ok("按上海时间显示今天、跨年明天和首笔分数，隐藏重复钱包与零余额",
+    expiry().length === 2 && textOf(expiry()[0]).includes("alpha5 积分今天12-31 23:45上游") &&
+    textOf(expiry()[1]).includes("明天2031-01-01 00:20估算") &&
+    textOf(draw()).includes("1 条未提供到期") && !textOf(draw()).includes("当日先烧 7"));
+  byClass(draw(), "dcp-expbar__toggle")[0].props.onClick();
+  ok("展开到期列表可见登记来源", expiry().length === 3 && textOf(expiry()[2]).includes("登记"));
+  expiry()[0].props.onClick();
+  ok("到期项一键展开对应路由", byClass(draw(), "dcp-route-card__top")[1].props["aria-expanded"] === "true");
+  ok("旧内核不提供定向刷新时隐藏单路操作", !button("刷新此路由"));
+  result = { ...result, pool: { ...result.pool, supportsRouteRefresh: true } };
+  await reloadStatus();
+  button("刷新此路由").props.onClick();
+  await tick();
+  ok("点按单路刷新仅请求对应路由", calls.length === 1 && calls[0] === "/plugins/dsh-pool/status?refresh=1&route=alpha", calls);
+  button("查看积分包").props.onClick();
+  const packs = byClass(draw(), "dcp-row").map(textOf);
+  ok("按路由精确筛选，同名异时分包升序显示", packs.length === 2 && packs[0].includes("12-31 23:45") &&
+    packs[1].includes("2031-01-01 00:20") && packs[1].includes("套餐20"), packs);
+  nodes(draw()).find(n => n.props?.["aria-label"] === "清除筛选").props.onClick();
+  ok("清除筛选可回到全部分包", byClass(draw(), "dcp-row").length === 3);
+  tab("overview");
+  now = current;
   result = cooling(6000);
   await reloadStatus();
   closePanel();

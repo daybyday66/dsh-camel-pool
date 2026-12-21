@@ -40,7 +40,7 @@ function checkWallet(doc) {
   const { routes, ...summary } = doc.pool;
   assert.deepEqual(summary, {
     order: "credits-first", voucherFirst: false, mergeModels: true, costFirst: false,
-    burnFirst: [], latches: {}, balance: [], broken: [],
+    supportsRouteRefresh: true, burnFirst: [], latches: {}, balance: [], broken: [],
   });
   assert.deepEqual(routes.map(r => r.key), order);
   for (const [i, { lastGoodAt, ...row }] of routes.entries()) {
@@ -65,10 +65,10 @@ export async function check({ core, provider, adapter, prefs, routes, events }) 
   core.unregisterPoolRoute("cold-a");
   core.unregisterPoolRoute("cold-b");
   const base = {
-    status: "signed-out", provider: "dsh-pool", nickname: "积分池", patch: "ux-v72", active: true,
+    status: "signed-out", provider: "dsh-pool", nickname: "积分池", patch: "ux-v73", active: true,
     credits: { total: 0, accounts: [] }, models: [],
     pool: { order: "credits-first", voucherFirst: false, mergeModels: true, costFirst: false,
-      burnFirst: [], routes: [], latches: {}, balance: [], broken: [] },
+      supportsRouteRefresh: true, burnFirst: [], routes: [], latches: {}, balance: [], broken: [] },
     codearts: { loggedIn: false, credits: { remain: 0, total: 0, accounts: [] } },
     codeartsAuth: { loggedIn: false, mode: "none", accountCount: 0, accounts: [] },
   };
@@ -106,6 +106,12 @@ export async function check({ core, provider, adapter, prefs, routes, events }) 
     assert.equal(reads.length, 3);
     prefs.poolEnabled = true;
     assert.deepEqual(provider.getModels(), models);
+    const targeted = await request(spec, "?refresh=1&route=two");
+    assert.deepEqual(reads.slice(3), ["two"]);
+    assert.equal(targeted.pool.routes.length, 3);
+    assert.equal(targeted.codearts, undefined);
+    await request(spec, "?refresh=1&route=unknown");
+    assert.equal(reads.length, 4, "unknown key must not trigger a full refresh");
     core.noteRouteFailure("one", "capacity");
     const cooled = await request(spec);
     assert.deepEqual(cooled.models[0].attemptOrder, ["two", "empty"]);
@@ -142,5 +148,5 @@ export async function check({ core, provider, adapter, prefs, routes, events }) 
   assert.deepEqual(provider.getModels(), boot);
   assert.deepEqual(events, Array(6).fill("llm/adapters-updated"));
   console.log("[batch1] boot -> ready -> disabled -> ready -> unloaded: PASS");
-  console.log("[batch1] GET /plugins/dsh-pool/status ux-v72: PASS (empty, shared, fallback, cooling, stale, unknown, error)");
+  console.log("[batch1] GET /plugins/dsh-pool/status ux-v73: PASS (empty, shared, fallback, cooling, stale, unknown, error)");
 }

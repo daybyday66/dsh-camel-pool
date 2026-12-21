@@ -49,6 +49,19 @@
 		caLoginFailed: 'CodeArts 登录启动失败：{error}',
 		caRetryFailed: 'CodeArts 重试失败：{error}',
 		expiryTitle: '近期到期',
+		expiryZone: '上海时间',
+		expiryManual: '登记',
+		expiryActual: '上游',
+		expiryToday: '今天',
+		expiryTomorrow: '明天',
+		expiryDays: '{n} 天后',
+		expiryPast: '已到期',
+		expiryUnknown: '到期时间未提供',
+		expiryAmount: '{n} 积分',
+		expiryJump: '查看 {name} 的路由详情',
+		reloadRoute: '刷新此路由',
+		viewPackages: '查看积分包',
+		clearFilter: '清除筛选',
 		expiryNone: '暂无到期数据',
 		expiryMissing: '{count} 条未提供到期',
 		expiryEstimated: '估算',
@@ -332,6 +345,19 @@
 		caLoginFailed: 'Failed to start CodeArts login: {error}',
 		caRetryFailed: 'CodeArts retry failed: {error}',
 		expiryTitle: 'Expiring soon',
+		expiryZone: 'UTC+8',
+		expiryManual: 'Manual',
+		expiryActual: 'Provider',
+		expiryToday: 'Today',
+		expiryTomorrow: 'Tomorrow',
+		expiryDays: 'In {n} days',
+		expiryPast: 'Expired',
+		expiryUnknown: 'Expiry unavailable',
+		expiryAmount: '{n} credits',
+		expiryJump: 'View route details for {name}',
+		reloadRoute: 'Refresh this route',
+		viewPackages: 'View credit packs',
+		clearFilter: 'Clear filter',
 		expiryNone: 'No expiry data',
 		expiryMissing: '{count} without expiry',
 		expiryEstimated: 'est.',
@@ -625,33 +651,33 @@
 		try { return new Date(ms).toLocaleString('zh-CN', { hour12: false }); } catch { return ''; }
 		}
 		function toEpochMs(v) {
-		if (v === undefined || v === null || v === '') return NaN;
-		if (typeof v === 'number') {
-		if (!Number.isFinite(v) || v <= 0) return NaN;
-		return v < 1e12 ? v * 1000 : v;
-		}
-		const s = String(v).trim();
-		if (s === '') return NaN;
-		if (/^\d+(?:\.\d+)?$/.test(s)) {
-		const n = Number(s);
-		if (!Number.isFinite(n) || n <= 0) return NaN;
-		return n < 1e12 ? n * 1000 : n;
-		}
-		return Date.parse(s);
+			const s = typeof v === 'string' ? v.trim() : '';
+			let ms;
+			if (typeof v === 'number' || /^\d+(?:\.\d+)?$/.test(s)) {
+				const n = Number(v);
+				ms = n < 1e12 ? n * 1000 : n;
+			} else {
+				ms = Date.parse(/^\d{4}-\d\d-\d\d$/.test(s) ? s + 'T23:59:59.999+08:00' :
+					/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/.test(s) ? s.replace(' ', 'T') + '+08:00' : s);
+			}
+			return ms > 0 && ms < 253402271999999 ? ms : NaN;
 		}
 		function shortClock(v) {
-		if (v === undefined || v === null || v === '') return '';
-		const ms = toEpochMs(v);
-		if (!Number.isFinite(ms) || ms <= 0) return String(v);
-		const d = new Date(ms);
-		const nowY = new Date().getFullYear();
-		const y = d.getFullYear();
-		const mo = String(d.getMonth() + 1).padStart(2, '0');
-		const da = String(d.getDate()).padStart(2, '0');
-		const hh = String(d.getHours()).padStart(2, '0');
-		const mm = String(d.getMinutes()).padStart(2, '0');
-		if (y !== nowY) return y + '-' + mo + '-' + da;
-		return mo + '-' + da + ' ' + hh + ':' + mm;
+			return creditClock(toEpochMs(v), true);
+		}
+		function expiryInfo(r, now, t) {
+			const ms = toEpochMs(r?.expiry);
+			if (!Number.isFinite(ms)) return null;
+			const day = value => Math.floor((value + 28800000) / 86400000);
+			const days = day(ms) - day(now);
+			const relative = ms <= now ? t('expiryPast') : days === 0 ? t('expiryToday') :
+				days === 1 ? t('expiryTomorrow') : t('expiryDays', { n: days });
+			const source = r.expiryEstimated ? t('expiryEstimated') : r.expirySource === 'operator-registry'
+				? t('expiryManual') : r.expirySource === 'upstream' ? t('expiryActual') : '';
+			const amount = r.expiryAmount ?? (ms === toEpochMs(r.expiringAt) ? r.expiring : undefined);
+			const amountText = Number.isFinite(amount) && amount > 0 ? t('expiryAmount', { n: fmt(amount) }) : '';
+			const title = [creditClock(ms) + ' UTC+8', source, r.expiryNote, r.expiryPolicy].filter(Boolean).join('\n');
+			return { ms, relative, source, amountText, title, urgent: ms > now && ms - now <= 86400000 };
 		}
 		function ago(ms, t) {
 		if (!Number.isFinite(ms) || ms <= 0) return '';
@@ -742,6 +768,14 @@
 				}
 			};
 			consider(shared.doc?.pool?.broken);
+			const routes = shared.doc?.pool?.routes;
+			if (Array.isArray(routes)) {
+				for (const r of routes) {
+					if (!countedRoute(r) || r.syntheticBalance || !(routeRemaining(r) > 0)) continue;
+					const left = toEpochMs(r.expiry) - shared.at;
+					if (left > 0 && left < first && left < 2147480000) first = left;
+				}
+			}
 			if (Array.isArray(shared.doc?.models)) {
 				for (const model of shared.doc.models) consider(model?.accessDenied);
 			}
@@ -766,15 +800,16 @@
 			}
 			patch({ busy: false, prefError: '', prefSaved: false });
 		}
-		function loadPool(force) {
+		function loadPool(force, routeKey) {
 			if (inFlight !== null) {
-				if (force === true) forcePending = true;
+				if (force === true && !routeKey) forcePending = true;
 				return inFlight;
 			}
 			const ctrl = new AbortController();
 			statusRead = ctrl;
 			const to = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
-			const url = POOL_STATUS_PATH + (force === true ? '?refresh=1' : '');
+			const url = POOL_STATUS_PATH + (force === true ? '?refresh=1' : '') +
+				(routeKey ? '&route=' + encodeURIComponent(routeKey) : '');
 			inFlight = Promise.resolve().then(async () => {
 				if (statusRead !== ctrl) return;
 				const r = await fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal });
@@ -782,7 +817,9 @@
 				const v = await r.json();
 				if (!isPoolDoc(v)) throw new Error('unexpected payload');
 				if (statusRead === ctrl) {
-					patch({ doc: v, at: Date.now(), error: '' });
+					const doc = routeKey && routeKey !== 'codearts' && shared.doc
+						? { codearts: shared.doc.codearts, codeartsAuth: shared.doc.codeartsAuth, ...v } : v;
+					patch({ doc, at: Date.now(), error: '' });
 					scheduleBreakerRefresh();
 				}
 			}).catch((e) => {
@@ -872,8 +909,8 @@
 		}
 		function clockIso(v) {
 		if (v === undefined || v === null || v === '') return '';
-		const ms = Date.parse(String(v));
-		return Number.isFinite(ms) ? clock(ms) : String(v);
+		const ms = toEpochMs(v);
+		return Number.isFinite(ms) ? creditClock(ms) + ' UTC+8' : '';
 		}
 		function expiryRaw(a) {
 		if (!a || typeof a !== 'object') return '';
@@ -943,6 +980,8 @@
 		const omitted = r && r.includedInTotal === false && Number.isFinite(amount);
 		const value = r?.syntheticBalance && !r.fallbackReason ? t('unlimitedQuota') : fmt(amount);
 		lines.push('  - ' + String((r && (r.displayName || r.key)) || '?') + '  ' + value + (omitted ? ' · ' + t('excludedBalance') : ''));
+		const expiry = countedRoute(r) && amount > 0 && !r.syntheticBalance ? expiryInfo(r, Date.now(), t) : null;
+		if (expiry && expiry.ms > Date.now()) lines.push('      ' + [t('expiry', { time: creditClock(expiry.ms) + ' UTC+8' }), expiry.source, expiry.amountText].filter(Boolean).join(' · '));
 		if (r && r.voucher === true && (Array.isArray(r.coupons) || Number.isFinite(Number(r.maxBudget)))) {
 		lines.push('      ' + t('voucherBalance') + ' · ' + t('voucherBudget', { value: fmt(r.maxBudget) }) + ' · ' + t('voucherSpend', { value: fmt(r.spend) }) + (Array.isArray(r.coupons) ? ' · ' + t('coupons', { count: r.coupons.length }) : ''));
 		}
@@ -1266,6 +1305,9 @@
 		const [hideZero, setHideZero] = react.useState(true);
 		const [showAllRoutes, setShowAllRoutes] = react.useState(false);
 		const [openRouteKey, setOpenRouteKey] = react.useState('');
+		const routeButtons = react.useRef(new Map());
+		const [packageRoute, setPackageRoute] = react.useState('');
+		const packageSearch = react.useRef(null);
 		const [query, setQuery] = react.useState('');
 		const [libQuery, setLibQuery] = react.useState('');
 		const [libFilter, setLibFilter] = react.useState('all');
@@ -1459,7 +1501,7 @@
 
 		const total = doc === undefined ? undefined : Number(doc.credits && doc.credits.total);
 		const accounts = doc === undefined ? [] : (Array.isArray(doc.credits && doc.credits.accounts) ? doc.credits.accounts : []);
-		const routes = doc === undefined ? [] : (Array.isArray(doc.pool && doc.pool.routes) ? doc.pool.routes : []);
+		const routes = doc === undefined ? [] : (Array.isArray(doc.pool && doc.pool.routes) ? doc.pool.routes.filter(r => typeof r?.key === 'string' && r.key) : []);
 		// 旧版宿主没有 includedInTotal，沿用其原有展示口径。
 		const countedRoutes = routes.filter(countedRoute);
 		const models = doc === undefined ? 0 : (Array.isArray(doc.models) ? doc.models.length : 0);
@@ -1475,27 +1517,27 @@
 			if (Number.isFinite(n) && n > maxRemaining) maxRemaining = n;
 		}
 		const q = String(query || '').trim().toLowerCase();
-		const positiveCount = accounts.filter((a) => Number(a && a.remain) > 0).length;
-		const baseAccounts = hideZero ? accounts.filter((a) => Number(a && a.remain) > 0) : accounts;
-		const filtered = q === '' ? baseAccounts : baseAccounts.filter((a) => (String((a && (a.route || '')) || '') + ' ' + accountPkgName(a)).toLowerCase().includes(q));
+		const nowMs = Date.now();
+		const accountRemain = a => Number(a?.remain ?? a?.remaining);
+		const livePack = a => accountRemain(a) > 0 && !(toEpochMs(expiryRaw(a)) <= nowMs);
+		const matchingAccounts = accounts.filter(a => (!packageRoute || a?.route === packageRoute) &&
+			(!q || (String(a?.route || '') + ' ' + accountPkgName(a)).toLowerCase().includes(q)));
+		const availablePacks = matchingAccounts.filter(livePack);
+		const positiveCount = availablePacks.length;
+		const filtered = hideZero ? availablePacks : matchingAccounts;
 		const groupedAccounts = (() => {
 		const byKey = new Map();
 		const out = [];
 		for (const a of filtered) {
-		const key = String((a && a.route) || '') + '|' + accountPkgName(a);
+		const ms = toEpochMs(expiryRaw(a));
+		const key = JSON.stringify([a?.route, accountPkgName(a), ms]);
 		let g = byKey.get(key);
-		if (g === undefined) { g = { sample: a, count: 0, remain: 0, size: 0, hasSize: false, earliestLiveMs: undefined, earliestAnyMs: undefined, earliestMs: undefined }; byKey.set(key, g); out.push(g); }
+		if (g === undefined) { g = { sample: a, count: 0, remain: 0, size: 0, hasSize: false, earliestMs: Number.isFinite(ms) ? ms : undefined }; byKey.set(key, g); out.push(g); }
 		g.count += 1;
-		const rem = Number(a && a.remain); if (Number.isFinite(rem)) g.remain += rem;
+		const rem = accountRemain(a); if (Number.isFinite(rem)) g.remain += rem;
 		const sz = Number(a && a.size); if (Number.isFinite(sz)) { g.size += sz; g.hasSize = true; }
-		const raw = expiryRaw(a); const ms = toEpochMs(raw);
-		if (Number.isFinite(ms)) {
-		if (g.earliestAnyMs === undefined || ms < g.earliestAnyMs) g.earliestAnyMs = ms;
-		if (!(Number.isFinite(rem) && rem <= 0) && (g.earliestLiveMs === undefined || ms < g.earliestLiveMs)) g.earliestLiveMs = ms;
 		}
-		}
-		for (const g of out) g.earliestMs = g.earliestLiveMs !== undefined ? g.earliestLiveMs : g.earliestAnyMs;
-		return out;
+		return out.sort((a, b) => (a.earliestMs ?? Infinity) - (b.earliestMs ?? Infinity));
 		})();
 		const shown = expanded || q !== '' ? groupedAccounts : groupedAccounts.slice(0, COLLAPSED_COUNT);
 		const autoOn = (st.prefs && st.prefs.autoCheckin) === true;
@@ -1801,30 +1843,45 @@
 		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', onClick: () => { showToast(null); if (st.prefError) patch({ prefError: '' }); }, 'aria-label': t('dismiss') }, '×'),
 		);
 
-		const expRoutes = countedRoutes.filter((r) => r.expiry && r.syntheticBalance !== true);
-		const expSorted = expRoutes.slice().sort((x, y) => {
-		const ax = Date.parse(String(x.expiry)); const ay = Date.parse(String(y.expiry));
-		return (Number.isFinite(ax) ? ax : Infinity) - (Number.isFinite(ay) ? ay : Infinity);
-		});
+		const expRoutes = countedRoutes.filter(r => !r.syntheticBalance && routeRemaining(r) > 0);
+		const expSorted = expRoutes.map(r => ({ r, info: expiryInfo(r, nowMs, qt) }))
+			.filter(x => x.info && x.info.ms > nowMs).sort((x, y) => x.info.ms - y.info.ms);
+		const missing = expRoutes.length - expSorted.length;
 		const expVisible = expOpen ? expSorted : expSorted.slice(0, EXPIRY_PREVIEW_COUNT);
-		const expHiddenCount = Math.max(0, expSorted.length - EXPIRY_PREVIEW_COUNT);
-		const expChips = expVisible.map((r) => {
-		const est = r && r.expiryEstimated === true;
-		const policyText = r && r.expiryPolicy ? String(r.expiryPolicy) : '';
-		const noteText = r && r.expiryNote ? String(r.expiryNote) : '';
-		const urls = r && Array.isArray(r.expiryUrls) ? r.expiryUrls.filter(Boolean).join(String.fromCharCode(10)) : '';
-		const title = [clockIso(r.expiry), noteText, policyText, urls].filter(Boolean).join(String.fromCharCode(10));
-		return react.createElement('span', { className: 'dcp-expbar__chip' + (est ? ' dcp-expbar__chip--est' : ''), key: String(r.key), title },
-		react.createElement('span', { className: 'dcp-expbar__name' }, String((r && (r.displayName || r.key)) || '?')),
-		react.createElement('span', { className: 'dcp-expbar__time' }, (est ? qt('expiryEstimated') + ' ' : '') + shortClock(r.expiry)));
+		const expHiddenCount = expSorted.length - EXPIRY_PREVIEW_COUNT;
+		const jumpToRoute = key => {
+			setOpenRouteKey(key);
+			later(() => {
+				const button = routeButtons.current.get(key);
+				button?.focus?.({ preventScroll: true });
+				button?.parentElement?.scrollIntoView?.({ block: 'nearest' });
+			}, 0);
+		};
+		const expChips = expVisible.map(({ r, info }) => {
+			const name = String(r.displayName || r.key);
+			const time = creditClock(info.ms, true, nowMs);
+			return react.createElement('button', {
+				type: 'button', key: r.key, title: info.title, onClick: () => jumpToRoute(r.key),
+				className: 'dcp-expbar__chip' + (info.urgent ? ' dcp-expbar__chip--soon' : ''),
+				'aria-label': [qt('expiryJump', { name }), info.amountText, info.relative, time, info.source].filter(Boolean).join(' · '),
+			},
+			react.createElement('span', { className: 'dcp-expbar__name' }, name),
+			info.amountText ? react.createElement('span', { className: 'dcp-expbar__amount' }, info.amountText) : null,
+			react.createElement('span', { className: 'dcp-expbar__time' },
+				react.createElement('span', { className: 'dcp-expbar__relative' }, info.relative),
+				react.createElement('time', { dateTime: new Date(info.ms).toISOString() }, time),
+				info.source ? react.createElement('span', { className: 'dcp-expbar__source' }, info.source) : null),
+			react.createElement('span', { 'aria-hidden': 'true' }, '›'));
 		});
-		const expiryBar = (doc === undefined || expSorted.length === 0) ? null : react.createElement('div', { className: expOpen ? 'dcp-expbar dcp-expbar--open' : 'dcp-expbar', role: 'status' },
-		react.createElement('span', { className: 'dcp-expbar__label' }, qt('expiryTitle')),
-		expChips,
-		expHiddenCount > 0 ? react.createElement('button', {
-		type: 'button', className: 'dcp-expbar__toggle', onClick: () => setExpOpen((v) => !v),
-		}, expOpen ? t('showLess') : qt('expiryMore', { count: expHiddenCount })) : null,
-		);
+		const expiryBar = expRoutes.length === 0 ? null : react.createElement('section', { className: 'dcp-expbar', 'aria-label': qt('expiryTitle') },
+			react.createElement('div', { className: 'dcp-expbar__head' },
+				react.createElement('strong', null, qt('expiryTitle')),
+				react.createElement('span', null, qt('expiryZone')),
+				missing > 0 ? react.createElement('span', null, qt('expiryMissing', { count: missing })) : null,
+				expHiddenCount > 0 ? react.createElement('button', {
+					type: 'button', className: 'dcp-expbar__toggle', 'aria-expanded': expOpen, onClick: () => setExpOpen(v => !v),
+				}, expOpen ? t('showLess') : qt('expiryMore', { count: expHiddenCount })) : null),
+			expChips);
 
 		const distColors = ['#34d399', '#60a5fa', '#fbbf24', '#a78bfa', '#22d3ee', '#f472b6', '#a3e635'];
 		const distRoutes = countedRoutes.filter((r) => r.syntheticBalance !== true && Number.isFinite(Number(r.remaining)) && Number(r.remaining) > 0);
@@ -1970,7 +2027,9 @@
 		const blocked = deniedModels.get(rKey);
 		const isBurning = burningKeys.has(rKey) && Number(r.consumeRank) > 0;
 		const isBurnFirst = r && r.burnFirst === true;
-		const hasToday = (r && r.expiringToday === true) || (Number.isFinite(Number(r && r.expiring)) && Number(r.expiring) > 0 && r.expiringAt !== undefined);
+		const bucketAt = toEpochMs(r.expiringAt);
+		const hasToday = r.expiringToday !== false && Number(r.expiring) > 0 && bucketAt > nowMs &&
+			bucketAt <= (Math.floor((nowMs + 28800000) / 86400000) + 1) * 86400000 - 28800000;
 		const rank = Number.isFinite(Number(r && r.consumeRank)) ? Number(r.consumeRank) : 0;
 		const isRouteOpen = openRouteKey === rKey && rKey !== '';
 		const unknownCredits = r?.creditsUnknown === true || r?.fallbackReason === 'unknown';
@@ -1980,16 +2039,20 @@
 		const width = hasNum && Number.isFinite(totalN) && totalN > 0 ? Math.max(0, Math.min(100, (remain / totalN) * 100)) : pct(hasNum ? remain : 0, maxRemaining);
 		const barClass = err || brk ? 'dcp-row__barfill dcp-row__barfill--err' : (low ? 'dcp-row__barfill dcp-row__barfill--low' : 'dcp-row__barfill');
 		const dotClass = err || brk ? 'dcp-row__dot dcp-row__dot--err' : (low || offline || unknownCredits || (r && r.stale === true) ? 'dcp-row__dot dcp-row__dot--warn' : (isBurning ? 'dcp-row__dot dcp-pulse' : 'dcp-row__dot'));
-		const est = r && r.expiryEstimated === true;
-		const policyText = r && r.expiryPolicy ? String(r.expiryPolicy) : '';
-		const noteText = r && r.expiryNote ? String(r.expiryNote) : '';
-		const expTitle = [r && r.expiry ? clockIso(r.expiry) : '', noteText, policyText].filter(Boolean).join(String.fromCharCode(10));
+		const expiry = expiryInfo(r, nowMs, qt);
+		const policyText = r.expiryPolicy ? String(r.expiryPolicy) : '';
+		const noteText = r.expiryNote ? String(r.expiryNote) : '';
+		const packKey = r.balanceOwner || rKey;
+		const hasPacks = accounts.some(a => a?.route === packKey);
+		const showExpiry = !r.syntheticBalance && hasNum && remain > 0;
+		const expLabel = expiry ? [expiry.source, expiry.ms > nowMs ? t('expiry', { time: creditClock(expiry.ms, true) }) : t('expiryPast'),
+			expiry.ms > nowMs ? expiry.amountText : ''].filter(Boolean).join(' · ') : t('expiryUnknown');
 		const remainStr = hasNum ? fmt(remain) + (Number.isFinite(totalN) && totalN > 0 ? ' / ' + fmt(totalN) : '') : (r?.syntheticBalance && !r.fallbackReason ? t('unlimitedQuota') : (listedWithoutBalance(r) ? t('routeNoReading') : '—'));
 		const tags = [
 			isBurnFirst ? react.createElement('span', { key: 'bf', className: 'dcp-tag dcp-tag--burn' }, t('burnFirstBadge')) : null,
 			r && r.voucher === true ? react.createElement('span', { key: 'v', className: 'dcp-tag dcp-tag--voucher' }, t('voucher')) : null,
 			r?.syntheticBalance && !r.fallbackReason ? react.createElement('span', { key: 'syn', className: 'dcp-tag dcp-tag--ok' }, t('unlimitedQuota')) : null,
-			hasToday ? react.createElement('span', { key: 'td', className: 'dcp-tag dcp-tag--warn', title: clockIso(r.expiringAt) }, t('burnToday', { value: fmt(r.expiring) })) : null,
+			hasToday ? react.createElement('span', { key: 'td', className: 'dcp-tag dcp-tag--warn', title: creditClock(bucketAt) + ' UTC+8' }, t('burnToday', { value: fmt(r.expiring) })) : null,
 			isBurning ? react.createElement('span', { key: 'bn', className: 'dcp-tag dcp-tag--burn' }, t('burningNow')) : null,
 			brk ? react.createElement('span', { key: 'bk', className: 'dcp-tag dcp-tag--err', title: String(brk.kind || '') }, brk.kind === 'quota' ? breakerLabel(brk) + ' · ' : '', react.createElement(BreakerCountdown, { leftMs: brk.leftMs, fetchedAt: st.at, kind: breakerLabel(brk), format: t })) : null,
 			blocked ? react.createElement('span', { key: 'denied', className: 'dcp-tag dcp-tag--warn', title: blocked.join(' / ') }, t('deniedModels', { count: blocked.length })) : null,
@@ -2007,7 +2070,9 @@
 		const cardClass = 'dcp-route-card' + (err || brk ? ' dcp-route-card--err' : ((isBurning || rank === 1) ? ' dcp-route-card--burn' : ''));
 		return react.createElement('div', { className: cardClass, key: rKey },
 		react.createElement('button', {
-		type: 'button', className: 'dcp-route-card__top', 'aria-expanded': isRouteOpen ? 'true' : 'false',
+		type: 'button', className: 'dcp-route-card__top',
+		ref: node => { if (node) routeButtons.current.set(rKey, node); else routeButtons.current.delete(rKey); },
+		'aria-expanded': isRouteOpen ? 'true' : 'false',
 		onClick: () => setOpenRouteKey((cur) => (cur === rKey ? '' : rKey)),
 		},
 		rank > 0 ? react.createElement('span', { className: rank === 1 ? 'dcp-rank dcp-rank--first' : 'dcp-rank' }, '#' + rank) : null,
@@ -2017,12 +2082,26 @@
 		),
 		hasNum ? react.createElement('div', { className: 'dcp-row__bar' }, react.createElement('div', { className: barClass, style: { width: width + '%' } })) : null,
 		tags.length > 0 ? react.createElement('div', { className: 'dcp-route-card__tags' }, ...tags) : null,
-		(r && (r.expiry || brk || err)) ? react.createElement('div', { className: 'dcp-row__sub' },
-		r.expiry ? react.createElement('span', { className: 'dcp-expiry', title: expTitle }, (est ? qt('expiryEstimated') + ' ' : '') + t('expiry', { time: shortClock(r.expiry) })) : (err ? react.createElement('span', { className: 'dcp-err', title: String(err) }, String(err)) : react.createElement('span', null)),
-		err && r.expiry ? react.createElement('span', { className: 'dcp-err', title: String(err) }, String(err)) : null,
+		(showExpiry || brk || err) ? react.createElement('div', { className: 'dcp-row__sub' },
+		showExpiry ? react.createElement('span', { className: 'dcp-expiry', title: expiry?.title }, expLabel) : null,
+		err ? react.createElement('span', { className: 'dcp-err', title: String(err) }, String(err)) : null,
 		brk ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', disabled: brkBusy !== '', onClick: () => void onResetBreaker(rKey) }, t('breakerClearOne')) : null,
 		) : null,
 		isRouteOpen ? react.createElement('div', { className: 'dcp-route-card__detail' },
+			(doc?.pool?.supportsRouteRefresh || hasPacks) ? react.createElement('div', { className: 'dcp-route-card__actions' },
+				doc?.pool?.supportsRouteRefresh === true ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: st.busy,
+					onClick: () => void loadPool(true, rKey) }, st.busy ? t('refreshing') : t('reloadRoute')) : null,
+				hasPacks ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => {
+					setPackageRoute(packKey);
+					setQuery('');
+					setExpanded(false);
+					setHideZero(accounts.some(a => a?.route === packKey && livePack(a)));
+					setView('detail');
+					later(() => {
+						packageSearch.current?.focus?.({ preventScroll: true });
+						packageSearch.current?.closest?.('.dcp-sec')?.scrollIntoView?.({ block: 'start' });
+					}, 0);
+				} }, t('viewPackages')) : null) : null,
 			react.createElement('span', null, t('models', { count: Number(r && r.modelCount) || 0 })),
 			Number(r && r.hiddenModelCount) > 0 ? react.createElement('span', null, t('routeHiddenModels', { count: Number(r.hiddenModelCount) })) : null,
 			Array.isArray(r && r.droppedModels) && r.droppedModels.length > 0 ? react.createElement('span', { title: r.droppedModels.join(', ') }, t('routeDroppedModels', { count: r.droppedModels.length })) : null,
@@ -2283,28 +2362,30 @@
 
 		const accountsSec = accounts.length === 0 ? null : react.createElement('div', { className: 'dcp-sec' },
 		react.createElement('div', { className: 'dcp-sec__head' },
-		react.createElement('span', { className: 'dcp-sec__title' }, t('accountsTitle') + ' · ' + t('packages', { count: groupedAccounts.length })),
-		accounts.length > positiveCount ? react.createElement('button', {
+		react.createElement('span', { className: 'dcp-sec__title' }, t('accountsTitle') + ' · ' + t('packages', { count: groupedAccounts.length }) + ' · ' + t('expiryZone')),
+		matchingAccounts.length > positiveCount ? react.createElement('button', {
 		type: 'button', className: hideZero ? 'dcp-btn dcp-btn--primary dcp-btn--sm' : 'dcp-btn dcp-btn--sm',
 		onClick: () => setHideZero((v) => !v),
-		}, hideZero ? t('showZero', { count: accounts.length }) : t('hideZero', { count: positiveCount })) : null,
+		}, hideZero ? t('showZero', { count: matchingAccounts.length }) : t('hideZero', { count: positiveCount })) : null,
 		),
 		react.createElement('div', { className: 'dcp-filterbar' },
-		react.createElement('input', { className: 'dcp-input', type: 'search', value: query, placeholder: t('searchPlaceholder'),
+		react.createElement('input', { className: 'dcp-input', type: 'search', ref: packageSearch, value: query, placeholder: t('searchPlaceholder'),
 		onChange: (e) => setQuery(e && e.target ? e.target.value : ''), 'aria-label': t('searchPlaceholder') }),
 		),
+		packageRoute ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm',
+			onClick: () => setPackageRoute(''), 'aria-label': t('clearFilter') }, packageRoute + ' ×') : null,
 		groupedAccounts.length === 0 ? react.createElement('div', { className: 'dcp-empty' }, t('noMatch')) : null,
 		shown.map((g, i) => {
 		const a = g.sample;
 		const info = cleanAccountLabel(a, i);
-		const isZero = Number.isFinite(g.remain) && g.remain <= 0;
-		const expS = g.earliestMs === undefined ? '' : shortClock(g.earliestMs);
+		const isZero = (Number.isFinite(g.remain) && g.remain <= 0) || g.earliestMs <= nowMs;
+		const expS = g.earliestMs === undefined ? t('expiryUnknown') : (g.earliestMs <= nowMs ? t('expiryPast') + ' · ' : '') + shortClock(g.earliestMs);
 		return react.createElement('div', { className: isZero ? 'dcp-row dcp-row--zero' : 'dcp-row', key: String((a && a.route) || '') + ':' + accountPkgName(a) + ':' + i, title: info.full + (g.count > 1 ? ' · ×' + g.count : '') },
 		info.badge ? react.createElement('span', { className: 'dcp-tag' }, info.badge) : null,
 		react.createElement('span', { className: 'dcp-row__name' }, info.name),
 		g.count > 1 ? react.createElement('span', { className: 'dcp-tag' }, '×' + g.count) : null,
 		react.createElement('span', { className: 'dcp-row__num' }, fmt(g.remain) + (g.hasSize ? ' / ' + fmt(g.size) : '')),
-		expS ? react.createElement('span', { className: 'dcp-expiry', title: g.earliestMs === undefined ? '' : clock(g.earliestMs) }, expS) : null,
+		expS ? react.createElement('span', { className: 'dcp-expiry', title: g.earliestMs === undefined ? '' : creditClock(g.earliestMs) + ' UTC+8' }, expS) : null,
 		);
 		}),
 		expanded || q !== '' || groupedAccounts.length <= COLLAPSED_COUNT ? null : react.createElement('button', { type: 'button', className: 'dcp-more', onClick: () => setExpanded(true) }, t('showAll', { count: groupedAccounts.length })),
@@ -2449,8 +2530,8 @@
 		if (node === null || typeof node.getBoundingClientRect !== 'function') return;
 		const rect = node.getBoundingClientRect();
 		const vw = window.innerWidth, vh = window.innerHeight;
-		const w = Math.min(476, Math.max(320, vw - 32));
-		const h = Math.min(680, Math.max(360, vh * 0.78));
+		const w = Math.min(476, Math.max(1, vw - 16));
+		const h = Math.min(680, Math.max(1, vh - 16), Math.max(360, vh * 0.78));
 		let left = rect.right + 10;
 		if (left + w + 12 > vw) left = rect.left - w - 10;
 		if (left < 8) left = Math.max(8, Math.min(vw - w - 8, rect.left));
@@ -2503,7 +2584,7 @@
 		if (e.key !== 'Tab') return;
 		const root = panel.current;
 		if (root === null || root === undefined || typeof root.querySelectorAll !== 'function') return;
-		const items = Array.from(root.querySelectorAll('button:not([disabled]),input:not([disabled]),[tabindex]:not([tabindex="-1"])'));
+		const items = Array.from(root.querySelectorAll('button:not([disabled]):not([tabindex="-1"]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])'));
 		if (items.length === 0) return;
 		const first = items[0], last = items[items.length - 1];
 		if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }

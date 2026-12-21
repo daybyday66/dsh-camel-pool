@@ -241,10 +241,10 @@ function types() {
   };
   assert.deepEqual(schema("CamelPreferences"), Object.keys(defaults).sort());
   assert.deepEqual(schema("CamelPoolStatus"), "status provider nickname patch active credits models pool codearts codeartsAuth".split(" ").sort());
-  assert.deepEqual(schema("CamelPoolSummary"), "order voucherFirst mergeModels costFirst burnFirst routes latches balance broken".split(" ").sort());
+  assert.deepEqual(schema("CamelPoolSummary"), "order voucherFirst mergeModels costFirst burnFirst routes latches balance broken supportsRouteRefresh".split(" ").sort());
   assert.deepEqual(schema("CamelTokens"), "input output cacheRead cacheWrite total reasoning".split(" ").sort());
   assert.deepEqual(schema("CamelRouteCredit"),
-    "at lastGoodAt remaining total accounts signedOut stale creditsUnknown error syntheticBalance identity expiryMs expiryEstimated expirySource expiryPolicy expiryUrls expiryNote expiring expiringAtMs voucher".split(" ").sort());
+    "at lastGoodAt remaining total accounts signedOut stale creditsUnknown error syntheticBalance identity expiryMs expiryAmount expiryEstimated expirySource expiryPolicy expiryUrls expiryNote expiring expiringAtMs voucher".split(" ").sort());
   assert.ok(schema("CamelStatusModel").includes("attemptOrder"));
   for (const key of ["balanceOwner", "fallbackReason", "includedInTotal"]) assert.ok(schema("CamelStatusRoute").includes(key));
   console.log("[batch1] JSDoc-only file and contract fields: PASS");
@@ -261,7 +261,7 @@ function anchors() {
   }, { timeout: 1000 });
   assert.equal(cases.length, 265);
   const digest = createHash("sha256").update(JSON.stringify(cases.sort())).digest("hex");
-  assert.equal(digest, "e9843ac19b28279400ee3681e01cdc50796e37e65de09a8bbf0faa0c8d20aa33",
+  assert.equal(digest, "090183a49108be84c05c2cf1fd980573b739d276ebd8e539e0a220ed09e088b6",
     "check-all literal contracts changed");
   const sources = new Map();
   for (const [type, file, needle, n] of cases) {

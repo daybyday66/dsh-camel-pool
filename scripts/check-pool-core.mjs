@@ -72,8 +72,12 @@ function ok(label, cond, extra) {
   console.error("[core] FAIL: " + label + "  " + (extra === undefined ? "" : JSON.stringify(extra)));
 }
 
-const EXPIRE_AT = "2026-11-14T16:00:00.000Z"; // 上海当日 24:00 对应的 UTC
-const PLAN_END = "2026-12-03T00:00:00.000Z";
+// 依赖「仍有余额且尚未过期」的排序测试不应在某个自然日后失效。
+const baseDay = Date.now();
+const futureDate = days => new Date(baseDay + days * 86400_000).toISOString();
+const EXPIRE_AT = futureDate(1);
+const TIE_END = futureDate(16);
+const PLAN_END = futureDate(20);
 const MODEL = "deepseek-v4.1-flash";
 
 function fakeRoute(key, priority, creditsDoc) {
@@ -99,7 +103,7 @@ const releaseCodearts = registerPoolRoute(fakeRoute("codearts", 3, {
 }));
 const releaseTrae = registerPoolRoute(fakeRoute("trae", 1, {
   status: "signed-in",
-  credits: { remaining: 1800, total: 2000, endTime: "2026-11-30T00:00:00.000Z" },
+  credits: { remaining: 1800, total: 2000, endTime: TIE_END },
 }));
 const releaseQoder = registerPoolRoute(fakeRoute("qoder", 2, {
   status: "signed-in",
@@ -117,7 +121,7 @@ ok("expiryMs=当日午夜而非套餐期末", codearts?.expiryMs === Date.parse(
 
 // ② 没有当日桶 → 保持套餐期末，行为与 ux-v13 一致
 const trae = poolRouteCredits("trae");
-ok("无当日桶 expiryMs=套餐期末", trae?.expiryMs === Date.parse("2026-11-30T00:00:00.000Z") && trae?.expiring === undefined, trae);
+ok("无当日桶 expiryMs=套餐期末", trae?.expiryMs === Date.parse(TIE_END) && trae?.expiring === undefined, trae);
 
 // ③ expiring=0 不能被当成「有当日桶」
 const qoder = poolRouteCredits("qoder");
@@ -143,14 +147,14 @@ ok("latch 不得越过更早到期的路由", latched[1] === "trae" && latched[2
 const releaseTieA = registerPoolRoute({
   ...fakeRoute("tie-a", 1, {
     status: "signed-in",
-    credits: { remaining: 100, total: 100, endTime: "2026-11-30T00:00:00.000Z" },
+    credits: { remaining: 100, total: 100, endTime: TIE_END },
   }),
   kind: "fake-tie",
 });
 const releaseTieB = registerPoolRoute({
   ...fakeRoute("tie-b", 1, {
     status: "signed-in",
-    credits: { remaining: 100, total: 100, endTime: "2026-11-30T00:00:00.000Z" },
+    credits: { remaining: 100, total: 100, endTime: TIE_END },
   }),
   kind: "fake-tie",
 });
@@ -174,11 +178,11 @@ releaseTieB();
 // priority 更小只是「同档内的次序」，压不过「更早到期」。
 const releaseWb2 = registerPoolRoute(fakeRoute("wb2", 0, {
   status: "signed-in",
-  credits: { remaining: 1843, total: 2000, endTime: "2026-12-05T07:20:36.000Z" },
+  credits: { remaining: 1843, total: 2000, endTime: futureDate(22) },
 }));
 const releaseWb1 = registerPoolRoute(fakeRoute("wb1", 0, {
   status: "signed-in",
-  credits: { remaining: 2284, total: 2400, endTime: "2026-12-11T18:08:22.000Z" },
+  credits: { remaining: 2284, total: 2400, endTime: futureDate(28) },
 }));
 await refreshPoolCredits({ force: true, only: ["wb1", "wb2"] });
 setLatch(MODEL, "wb2");
@@ -328,7 +332,7 @@ function fakeBalanceRoute(key, priority, kind, holder) {
     credits: async () => holder.doc,
   };
 }
-const BAL_END = "2026-12-20T00:00:00.000Z";
+const BAL_END = futureDate(37);
 const balA = { doc: { status: "signed-in", credits: { remaining: 2000, total: 4000, endTime: BAL_END } } };
 const balB = { doc: { status: "signed-in", credits: { remaining: 2000, total: 4000, endTime: BAL_END } } };
 const releaseBalA = registerPoolRoute(fakeBalanceRoute("bal-a", 1, "bal-trae", balA));
@@ -396,7 +400,7 @@ releaseTriA(); releaseTriB(); releaseTriC();
 
 // ④ expiry 不同 / priority 不同 → 分属不同档，不互相均衡（保持注册序）
 const dA = { doc: { status: "signed-in", credits: { remaining: 100, total: 4000, endTime: BAL_END } } };
-const dB = { doc: { status: "signed-in", credits: { remaining: 9000, total: 4000, endTime: "2026-12-21T00:00:00.000Z" } } };
+const dB = { doc: { status: "signed-in", credits: { remaining: 9000, total: 4000, endTime: futureDate(38) } } };
 const releaseDA = registerPoolRoute(fakeBalanceRoute("diff-a", 1, "bal-diff", dA));
 const releaseDB = registerPoolRoute(fakeBalanceRoute("diff-b", 1, "bal-diff", dB));
 await refreshPoolCredits({ force: true, only: ["diff-a", "diff-b"] });
@@ -685,7 +689,7 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
   });
   const relReg = registerPoolRoute(mk("trae-reg-test"));
   const relNo = registerPoolRoute(mk("trae-noreg-test"));
-  const upstreamMs = Date.parse("2026-12-31T01:40:21.000Z");
+  const upstreamMs = Date.parse(futureDate(40));
   const relUpstream = registerPoolRoute({
     ...mk("trae-upstream-test"),
     credits: async () => ({
@@ -693,7 +697,7 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
       credits: { remaining: 1000, total: 2000, accounts: [{ remain: 50, endTimeMs: upstreamMs }] },
     }),
   });
-  const expAt = "2027-01-09T13:44:00.000Z";
+  const expAt = futureDate(49);
   writeRegistryEntry("trae-reg-test", { expiryAt: expAt, note: "特依安，大学生认证奖励", source: "screenshot" });
   writeRegistryEntry("trae-upstream-test", { expiryAt: expAt, note: "旧手工登记不应覆盖真实上游", source: "screenshot" });
   await refreshPoolCredits({ force: true });
@@ -1127,6 +1131,66 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
   } finally {
     Date.now = realNow;
     clearBreakers(key);
+  }
+}
+
+// 到期选择、异常输入隔离及同键热替换。
+{
+  const now = Date.parse("2030-12-31T12:00:00Z");
+  const later = now + 86400_000;
+  const { creditTime, resolveCreditExpiry } = await import("../lib/shared/credit-expiry.js");
+  const read = data => resolveCreditExpiry(data, null, undefined, undefined, now);
+  ok("秒、毫秒与数字字符串使用相同时间", [later, String(later), later / 1000, String(later / 1000)]
+    .every(value => creditTime(value) === later));
+  ok("上海自然日末与跨年无偏移", creditTime("2030-12-31") === Date.parse("2030-12-31T15:59:59.999Z") &&
+    creditTime("2031-01-01 20:00:00") === later);
+  ok("越界、零、无效日期均拒绝", [Infinity, -100, 0, 1e30, "2030-02-30", {}, "invalid"]
+    .every(v => creditTime(v) === undefined));
+  const packs = [null, { remaining: 100, endTimeMs: now - 1 }, { remain: 0, expiry: now + 1 },
+    { remain: 2.11, expiry: later }, { remaining: "1.2", expireAt: String(later / 1000) },
+    { remain: 10, endTime: later + 1 }];
+  const live = read({ accounts: packs, expiring: 100, expiringAt: now });
+  ok("不把过期、耗尽包拉到最前，只加总同一时刻到期的已知积分",
+    live.expiryMs === later && live.expiryAmount === 3.31 && live.expiring === undefined, live);
+  ok("同一时刻存在未知金额则隐藏到期量", read({ accounts: [...packs, { expiry: later }] }).expiryAmount === undefined);
+  ok("只剩失效分包不再显示历史最早到期", !read({ accounts: packs.slice(0, 3) }).expiryMs);
+  const bucket = resolveCreditExpiry({ expiringAt: later, expiring: 6 }, null,
+    { expiryMs: later + 1, entry: { note: "old" } }, null, now);
+  ok("上游当日桶优先于登记，来源与到期量一致", bucket.expiryAmount === 6 &&
+    bucket.expirySource === "upstream" && !bucket.expiryNote);
+  const { formatQuota } = await import("../lib/providers/dumate/index.js");
+  const { formatBalance } = await import("../lib/providers/xiaohuanxiong/index.js");
+  const grants = [later, now - 1, later / 1000 + 86400, 1e30, later / 1000].map(expireDate =>
+    ({ status: "active", totalPoints: 10, usedPoints: 2, expireDate, source: "daily_login_grant" }));
+  const studio = formatQuota({ result: { totalPoints: 50, usedPoints: 0, incremental: grants } }, now).credits;
+  ok("DuMate 略过失效包，分开多日赠送，只汇总最早时刻", studio.accounts.length === 3 &&
+    studio.expiring === 16 && read(studio).expiryAmount === 16 && read(studio).expiryMs === later);
+  const balance = { data: { available_points: 50, daily_points: 10 } };
+  const real = Date.now() + 86400_000;
+  ok("小浣熊区分账单返回与本地估算",
+    resolveCreditExpiry(formatBalance(balance).credits).expiryEstimated === true &&
+    resolveCreditExpiry(formatBalance(balance, real).credits).expirySource === "upstream");
+  ok("渠道返回空余额不误记零", formatBalance({ data: { available_points: null } }).creditsUnknown &&
+    formatQuota({ result: { totalPoints: null } }).creditsUnknown);
+  const old = Promise.withResolvers();
+  const key = "credit-generation";
+  let calls = 0;
+  const slot = { ...fakeRoute(key, 1), credits: () => ++calls === 1 ? old.promise :
+    { status: "signed-in", quota: { remaining: 54, expiresAt: 1e30 } } };
+  registerPoolRoute(slot);
+  const pending = refreshPoolCredits({ only: [key], force: true });
+  const release = registerPoolRoute(slot);
+  const bad = registerPoolRoute(fakeRoute("parse-error", 2, { get credits() { throw Error("bad payload"); } }));
+  try {
+    const refresh = refreshPoolCredits({ only: [key, "parse-error"], force: true });
+    old.resolve({ credits: { remaining: 555 } });
+    await Promise.all([refresh, pending]);
+    const snap = await poolStatusDocument({ refresh: false });
+    const fresh = snap.pool.routes.find(r => r.key === key);
+    ok("同键重挂不会复用旧请求，非法日期不破坏快照", calls === 2 && fresh.remaining === 54 && !fresh.expiry);
+    ok("单路由解析异常不会拖垮其他余额", poolRouteCredits("parse-error")?.error === "bad payload");
+  } finally {
+    release(); bad();
   }
 }
 

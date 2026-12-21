@@ -176,6 +176,7 @@ async function switchTiming(shim, core, started) {
     fetch() {
       calls.push(key);
       const parts = key === "reserve" ? [first, done] : started ? [first, quota, done] : [quota];
+      if (started === "coalesced" && key === "primary") parts.splice(0, parts.length, Buffer.concat(parts));
       const body = new ReadableStream({
         start(c) { for (const part of parts) c.enqueue(part); c.close(); },
       });
@@ -195,6 +196,59 @@ async function switchTiming(shim, core, started) {
     assert.equal(core.orderedRoutesFor(MODEL, { mutate: false })[0].routeKey, "reserve");
   } finally {
     core.clearBreakers("primary");
+    for (const release of releases) release();
+  }
+}
+
+// 有响应头但没有内容、错误正文不结束、适配器完全忽略取消，均应在写下游前换路。
+async function badResponse(shim, core, phase) {
+  const calls = [];
+  let cancelled = false, body;
+  const nativeTimer = globalThis.setTimeout;
+  const clock = mock.method(globalThis, "setTimeout", (fn, ms, ...args) =>
+    nativeTimer(fn, ms === 4000 || ms === 120000 ? 15 : ms, ...args));
+  const late = Promise.withResolvers();
+  const releases = ["bad-first", "good-next"].map(key => core.registerPoolRoute({
+    ...route(key),
+    fetch() {
+      calls.push(key);
+      if (key === "good-next") return new Response(Buffer.concat([first, done]));
+      if (phase === "headers") return late.promise;
+      if (phase === "null") return new Response(null, { status: 204 });
+      if (phase === "empty") return new Response("  ");
+      if (phase === "done") return new Response(done);
+      if (phase === "html") return new Response("<html>gateway error</html>");
+      if (phase === "heartbeat") return new Response(": keepalive\r\n\r\n");
+      if (phase === "sse-ping") return new Response('event: ping\ndata: {"type":"ping"}\n\n');
+      if (phase === "invalid") return { ok: true, headers: new Headers(), body: {} };
+      body = new ReadableStream({
+        start(c) {
+          if (phase === "large") c.enqueue(Buffer.alloc(20000, 32));
+          else c.enqueue(Buffer.from('{"error":{"kind":"quota"}}'));
+        },
+        cancel() { cancelled = true; },
+      });
+      return new Response(body, { status: 429 });
+    },
+  }));
+  try {
+    const res = await post(shim);
+    const chunks = [];
+    for await (const chunk of res) chunks.push(chunk);
+    assert.deepEqual(calls, ["bad-first", "good-next"], phase);
+    assert.deepEqual(Buffer.concat(chunks), Buffer.concat([first, done]));
+    assert.equal(core.latchOf(MODEL), "good-next");
+    if (body) {
+      assert.equal(body.locked, false);
+      assert.equal(cancelled, true);
+    }
+    if (phase === "headers") {
+      late.resolve(new Response(new ReadableStream({ cancel() { cancelled = true; } })));
+      await setImmediate();
+      assert.equal(cancelled, true, "late response must be reclaimed");
+    }
+  } finally {
+    clock.mock.restore();
     for (const release of releases) release();
   }
 }
@@ -270,6 +324,7 @@ async function streamLifecycle(shim, core, phase) {
     assert.equal(fired, phase === "error" ? 0 : 1);
     assert.equal(cancelled, phase === "error" ? 0 : 1);
     assert.equal(body.locked, false, phase);
+    assert.equal(core.breakerSnapshot().find(item => item.key === primary)?.kind, "transport", phase);
   } finally {
     clock.mock.restore();
     core.clearBreakers(primary);
@@ -383,6 +438,11 @@ export async function check({ home, core }) {
   await backpressure(shim, core);
   await switchTiming(shim, core, false);
   await switchTiming(shim, core, true);
+  await switchTiming(shim, core, "coalesced");
+  for (const phase of ["null", "empty", "done", "heartbeat", "sse-ping", "html", "invalid", "large", "stalled", "headers"]) {
+    await badResponse(shim, core, phase);
+  }
+  console.log("[batch1] empty/invalid responses, late headers, bounded HTTP errors, coalesced SSE: PASS");
   await nonStreaming(shim, core);
   for (const phase of ["probe", "idle", "error", "aggregate"]) await streamLifecycle(shim, core, phase);
   console.log("[batch1] reader release on early switch, probe timeout, idle, read error and aggregate timeout: PASS");

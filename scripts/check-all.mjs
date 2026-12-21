@@ -106,7 +106,7 @@ mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "co
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
 // ux-v65：Qoder 会话票（`drt-`）自续。缺任一条，会话一过期就只剩「等桌面 App」
 // 那条路 —— 而 `desktopClaimedBy` 规定同号只归一个槽位，第二个槽位永远等不到。
-const expectedPatch = "ux-v72";
+const expectedPatch = "ux-v73";
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "' + expectedPatch + '"', "内核版本标记已升 " + expectedPatch);
 // ux-v69：DSH 0.3.0-rc.1 plugins.bundle.config 统一配置入口
 mustContain(path.join(ROOT, "lib/client.js"), 'key: "dsh-camel-pool"', "plugins.bundle.config 统一配置入口在位");
@@ -129,7 +129,7 @@ mustContain(path.join(ROOT, "lib/providers/qoder/index.js"), "body: JSON.stringi
 mustContain(path.join(ROOT, "lib/providers/qoder/index.js"), "written = persistRefresh(path, doc, outcome);", "续期结果立刻落盘（refreshToken 一次性轮换）");
 // ux-v42：latch 让位条件必须是两级排序（当日桶 + 更早到期），不能退回只看 expiring 的窄条件。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "function ranksBefore", "两级排序比较器在位（ranksBefore）");
-mustContain(path.join(ROOT, "lib/shared/pool.js"), "!burnsToday && !balanceAnchors.has(head.routeKey) && !ranksBefore(head, ordered[at])", "latch 让位同时看当日桶、均衡锚点与更早到期");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "!burnsToday && !balanceAnchors.has(head.routeKey) && !ranksBefore(head, ordered[at], now)", "latch 让位同时看当日桶、均衡锚点与更早到期");
 // ux-v43：直连通道必须自带非 undici 的 User-Agent。实测 Trae 网关把 undici / curl /
 // Go-http-client / python-requests / 空 UA 一律判成裸客户端回 4011（伪装成限流），
 // undici.fetch 默认 UA 就是 "undici" —— 缺这两条，trae/trae2 会重新 100% 502。
@@ -160,7 +160,7 @@ mustContain(path.join(ROOT, "scripts/check-checkin-claim.mjs"), "9095", "claim �
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "const CREDIT_BALANCE_GAP = 300;", "300 分滞回阈值在位");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "gap > CREDIT_BALANCE_GAP", "差值超阈值才换手");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "!balanceAnchors.has(head.routeKey)", "latch 不得越过均衡锚点");
-mustContain(path.join(ROOT, "lib/shared/pool.js"), "balance: creditBalanceReport()", "状态接口透出当前燃烧目标");
+mustContain(path.join(ROOT, "lib/shared/pool.js"), "balance: creditBalanceReport(now)", "状态接口透出当前燃烧目标");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "if (!balanceCurrent.has(tierKey)) balanceCurrent.set(tierKey, latch);", "latch 播种均衡记忆");
 // ux-v48：未换手档也要出现在报告里，且粘性不得越过同档已被均衡换手的锚点（3+ 路由档）。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "tiers.set(tierKey, current)", "均衡返回 tier->首选映射");
@@ -347,7 +347,7 @@ mustNotContain(path.join(ROOT, "lib/shared/pool.js"), '["deepseek-v4-flash-offic
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "modelList = Array.isArray(models)", "models() 返回值先归一化（P0：脏路由不打挂整池，ux-v32 起展开也在 try 内）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "hiddenModelCount: diag.hiddenModelCount ?? 0", "hiddenModelCount 透出到 status（不再是死字段）");
 mustContain(path.join(ROOT, "lib/client.js"), "r.syntheticBalance === true", "无限量路由首屏可见（七牛）");
-mustContain(path.join(ROOT, "lib/client.js"), "accounts.length > positiveCount ? react.createElement", "全零余额时账号区按钮不消失");
+mustContain(path.join(ROOT, "lib/client.js"), "matchingAccounts.length > positiveCount ? react.createElement", "全零余额时账号区按钮不消失");
 mustContain(path.join(ROOT, "lib/providers/trae/index.js"), "tickResult?.renewed === true", "Trae 只在凭据真变时清熔断");
 // ux-v32：DeepSeek 第三轮审计的回归闸。
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "modelList = Array.isArray(models)", "归一化展开包在 try 里（迭代器抛错不打穿 status）");

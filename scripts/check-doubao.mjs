@@ -105,6 +105,17 @@ assert.equal(parsed.endTime, Math.floor(tEarly / 1000) * 1000, "跳过已耗尽�
 assert.equal(parsed.accounts.length, 3);
 ok("parseDoubaoQuota 正确提取剩余额度、总额、明细包与最早有效到期时间");
 
+const rateOnly = parseDoubaoQuota({ ok: true, json: { code: 0, data: {
+  window_limit_section: { window_limit_groups: [{ window_limits: [
+    { window_type: 1, total_amount: 100, used_amount: 0, end_time: tShort5h },
+  ] }] },
+} } }, { ok: true, json: { code: 0, data: {} } }, now);
+assert.equal(rateOnly.accounts.length, 1);
+assert.equal(rateOnly.endTime, undefined);
+assert.equal(rateOnly.accounts[0].endTimeMs, undefined);
+assert.equal(rateOnly.expiringAt, undefined);
+ok("仅有短时窗口时不显示虚假的积分到期时间");
+
 // 2b. 真实账号只返回 used_percent + current_subscription.end_time（如免费体验 + 已用完活动包）
 const parsedLive = parseDoubaoQuota(
   {
@@ -189,11 +200,12 @@ assert.equal(parsedExact.accounts[1].name, "个人订阅 · 免费体验");
 ok("parseDoubaoQuota 正确解析带 version_code 的 8,491 / 9,000 精确额度");
 
 // 3. 合并到积分池 + 按积分过期时间调用
-const tDec05 = Date.parse("2026-12-05T12:00:00Z");
-const tDec10 = Date.parse("2026-12-10T12:00:00Z");
-const tDec20 = Date.parse("2026-12-20T12:00:00Z");
+const anchor = Date.now();
+const day5 = anchor + 5 * 86400_000;
+const day10 = anchor + 10 * 86400_000;
+const day20 = anchor + 20 * 86400_000;
 
-let doubaoMockExpiry = tDec05;
+let doubaoMockExpiry = day5;
 const baseDoubao = doubaoRoute({});
 const releaseDoubao = registerPoolRoute({
   ...baseDoubao,
@@ -217,7 +229,7 @@ const releaseOther = registerPoolRoute({
   ],
   credits: async () => ({
     status: "signed-in",
-    credits: { remain: 300, total: 500, endTime: tDec10, accounts: [{ name: "其他包", remain: 300, size: 500, endTimeMs: tDec10 }] },
+    credits: { remain: 300, total: 500, endTime: day10, accounts: [{ name: "其他包", remain: 300, size: 500, endTimeMs: day10 }] },
   }),
 });
 
@@ -231,7 +243,7 @@ try {
   assert.ok(groups.some((g) => g.poolId === "doubao-seed-2.1-lite"), "旁路模型 doubao-seed-2.1-lite 可见");
   assert.ok(groups.some((g) => g.poolId === "kimi-k3.1-pro-highspeed"), "kimi-k3.1-pro-highspeed 命中白名单");
 
-  // 场景 A：豆包 12-05 到期 < mock-other 12-10 到期 → 豆包优先（即使 mock-other priority=1 更小）
+  // 场景 A：豆包 5 天后到期 < mock-other 10 天后到期 → 豆包优先（即使 mock-other priority=1 更小）
   const orderA = orderedRoutesFor("qwen4-max").map((r) => r.routeKey);
   assert.deepEqual(orderA, ["doubao", "mock-other"], "豆包更早到期时必须排在最前");
 
@@ -240,10 +252,10 @@ try {
   assert.equal(status.credits.total, 980.5, "积分池总剩余额度应并入豆包剩余额度 (680.5 + 300)");
   const dRoute = status.pool.routes.find((r) => r.key === "doubao");
   assert.equal(dRoute.remaining, 680.5);
-  assert.equal(dRoute.expiry, new Date(tDec05).toISOString());
+  assert.equal(dRoute.expiry, new Date(day5).toISOString());
 
-  // 场景 B：豆包 12-20 到期 > mock-other 12-10 到期 → mock-other 优先
-  doubaoMockExpiry = tDec20;
+  // 场景 B：豆包 20 天后到期 > mock-other 10 天后到期 → mock-other 优先
+  doubaoMockExpiry = day20;
   await refreshPoolCredits({ force: true, only: ["doubao"] });
   const orderB = orderedRoutesFor("qwen4-max").map((r) => r.routeKey);
   assert.deepEqual(orderB, ["mock-other", "doubao"], "豆包更晚到期时必须排在更早到期渠道之后");
@@ -259,14 +271,14 @@ const row = normalizeChannel(
   {
     status: "signed-in",
     account: "u_test",
-    credits: { remain: 680.5, total: 1000, endTime: tDec05, accounts: [{ name: "月包", remain: 680.5, size: 1000, endTimeMs: tDec05 }] },
+    credits: { remain: 680.5, total: 1000, endTime: day5, accounts: [{ name: "月包", remain: 680.5, size: 1000, endTimeMs: day5 }] },
     models: [{ id: "qwen4-max", name: "Qwen 4 Max", rate: 0.47 }],
   },
 );
 assert.equal(row.state, "signed-in");
 assert.equal(row.credits.value, 680.5);
 assert.equal(row.credits.label, "680.5 / 1,000");
-assert.equal(row.credits.creditExpiry, new Date(tDec05).toISOString());
+assert.equal(row.credits.creditExpiry, new Date(day5).toISOString());
 assert.ok(Math.abs(row.credits.progress - 0.6805) < 1e-6);
 ok("panel.normalizeChannel 正确展示豆包剩余额度、进度条与到期时间");
 

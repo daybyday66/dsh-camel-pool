@@ -77,6 +77,13 @@
 			return new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
 		}
 
+		// 只用 UTC 算术，避免宿主时区或缺少 Intl 时区数据导致跨日。
+		function creditClock(ms, compact = false, now = Date.now()) {
+			if (!Number.isFinite(ms) || ms <= 0 || ms >= 253402271999999) return '';
+			const text = new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+			return compact && text.slice(0, 4) === shanghaiDateStr(now).slice(0, 4) ? text.slice(5) : text;
+		}
+
 		/** 面板与浮层共用的自定义 OpenAI 路由前置校验（对齐 lib/channel-registry.js）。 */
 		function validateCustomRouteInput(input) {
 			const id = String((input && input.id) || '').trim();

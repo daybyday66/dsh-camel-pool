@@ -26,15 +26,9 @@
 			return fetch(url, opts).finally(() => clearTimeout(to));
 		}
 
-		function formatTime(ms) {
-			return new Intl.DateTimeFormat(void 0, {
-				dateStyle: "medium",
-				timeStyle: "short",
-			}).format(new Date(ms));
-		}
 		function formatCycleReset(time) {
 			const parsed = Date.parse(time);
-			if (!Number.isNaN(parsed)) return formatTime(parsed);
+			if (!Number.isNaN(parsed)) return creditClock(parsed) + " UTC+8";
 			return time;
 		}
 
