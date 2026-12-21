@@ -1,15 +1,15 @@
 # 驼峰开发看板
 
-更新于 2026-12-22 · 1.0.36（ux-v76）Trae 推理恢复与 WPS 灵犀增强待提交同步 · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
+更新于 2026-12-22 · 1.0.36（ux-v76）Trae 推理恢复与 WPS 灵犀增强已提交并同步至 GitHub main · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
 
 ## 下次从这里开始
 
-1.0.36（ux-v76）Trae 推理 `X-Device-Id` 修复已完成宿主重启与池入口复测（`trae`、`trae2` 均 `attempt → served` 返回 `OK` 与 `[DONE]`），`check-trae-inference.mjs` 已接入 `npm run check`。下一步：在已加载 `ux-v76` 的桌面端继续核对 **WPS 灵犀渠道**（本机注册表与 UI 卡片/模型选择器）以及 **宿主交互** 验收项。
+1.0.36（ux-v76）Trae 推理 `X-Device-Id` 修复已完成宿主重启与池入口复测（`trae`、`trae2` 均 `attempt → served` 返回 `OK` 与 `[DONE]`），`check-trae-inference.mjs` 已接入 `npm run check`。下一步：在已加载 `ux-v76` 的桌面端继续核对 **WPS 灵犀渠道**（UI 卡片与模型选择器人工核验）以及 **宿主交互** 验收项。
 
 ## 正在做
 
-- [ ] **WPS 灵犀渠道并入积分池**　已实现并真机验证桥接与池代理全链路（流式 / 非流式 / `hindsight-auto` 聚合），`npm run check` 全绿。剩余：本机注册表还没有 lingxi 条目（需手改 `connect-channels.json` 与 `connect-auth/lingxi.key`），以及桌面端重载后在 UI 上核对渠道卡片与模型选择器。
-- [ ] **宿主交互**　待在已加载 ux-v74 的桌面实例核对单路刷新、真机预测、受限提示（429 / Retry-After）、未知余额卡片及七日健康度。等待正常使用产生的请求，再核对实际选路和到期恢复。
+- [ ] **WPS 灵犀渠道并入积分池**　已实现并真机验证桥接与池代理全链路（流式 / 非流式 / `hindsight-auto` 聚合），`npm run check` 全绿，本机 `connect-channels.json` 与 `connect-auth/lingxi.key` 已就位。剩余：桌面端 UI 卡片与模型选择器人工核验。
+- [ ] **宿主交互**　待在已加载 ux-v76 的桌面实例核对单路刷新、真机预测、受限提示（429 / Retry-After）、未知余额卡片及七日健康度。等待正常使用产生的请求，再核对实际选路和到期恢复。
 
 ## 暂停
 
@@ -17,7 +17,7 @@
 
 ## 验收
 
-1.0.36（ux-v76）：`npm run check` 全绿（新增 `check-trae-inference.mjs` 与 `check-lingxi.mjs`，并清理 `check-lingxi.mjs` 中的硬编码 UID）。Trae 恢复真机验收：直调 `createTraeClient`（`trae` 1506ms、`trae2` 1580ms）与重启宿主后经池代理入口流式请求（`trae/deepseek-v4.1-flash` 1611ms、`trae2/deepseek-v4.1-flash` 1943ms）均返回 HTTP 200、正文 `OK` 和 `[DONE]`，`.pool-route.log` 记录 `route=trae`（`headerMs=873`）与 `route=trae2`（`headerMs=660`）的 `attempt → served`，无 4011/伪限流；合并入口 `deepseek-v4.1-flash` 返回 HTTP 200 与 `[DONE]`（路由至 `codearts`）。WPS 灵犀：14 个内置模型归一、推理档位映射、余额/分包/到期计算、签到解析与跨渠道并池合并均通过单元测试。
+1.0.36（ux-v76）：`npm run check` 全绿（新增 `check-trae-inference.mjs` 与 `check-lingxi.mjs`，并清理 `check-lingxi.mjs` 中的硬编码 UID）。Trae 恢复真机验收：直调 `createTraeClient`（`trae` 1506ms、`trae2` 1580ms）与重启宿主后经池代理 9130 入口两轮流式实测 `trae/deepseek-v4.1-flash`（首轮 `headerMs=873`，复测 `headerMs=670`）及 `trae2/deepseek-v4.1-flash`（首轮 `headerMs=660`，复测 `headerMs=562`）均返回 HTTP 200、正文 `OK`/`OK.` 与 `[DONE]`，`.pool-route.log` 全部记录 `attempt → served`，无 4011/伪限流；合并流量 `deepseek-v4.1-flash`（含 `effort=extra_high`）也已两次自然路由到 `route=trae` 并 `status=200` `served`。WPS 灵犀：14 个内置模型归一、推理档位映射、余额/分包/到期计算、签到解析与跨渠道并池合并均通过单元测试。
 
 1.0.35（ux-v75）：`npm run check` 全绿（含 batch1 新增 lingxi 契约行与签到归一化用例）。真机 app-server（lingxi 222 / app_server 7.7.0，Windows）直调桥接：pro 两轮分别返回「收到」「2」，max 返回带 `reasoning_content` 的完整回答与 `usage`；经池代理回环实测 `/v1/chat/completions` 流式 3 轮均 200 且以 `[DONE]` 收尾，`hindsight-auto` 非流式聚合返回 200 `chat.completion`，未知模型 402。未做：macOS、真实智点扣费核对、UI 重载后人工核验。
 
@@ -32,7 +32,7 @@
 
 ## 最近完成
 
-- [x] 2026-12-22　**Trae 渠道恢复**　1.0.36 / ux-v76 已实现、验证并准备提交同步。旧 `/api/agent/v3/llm_utils_chat` 仍可用，根因是池把 16 位 OAuth 注册设备号直接用作推理端 `X-Device-Id` 触发上游伪限流 4011；新增 `traeInferenceDeviceId(userId)` 派生稳定 15 位标识，保留认证设备/密钥与续期链路。新增 `scripts/check-trae-inference.mjs` 并接入 `npm run check`；直调客户端与重启宿主后的池入口（`trae`/`trae2`）均 `attempt → served` 返回 `OK` 与 `[DONE]`。
+- [x] 2026-12-22　**Trae 渠道恢复**　1.0.36 / ux-v76 已实现、验证、提交并同步。旧 `/api/agent/v3/llm_utils_chat` 仍可用，根因是池把 16 位 OAuth 注册设备号直接用作推理端 `X-Device-Id` 触发上游伪限流 4011；新增 `traeInferenceDeviceId(userId)` 派生稳定 15 位标识，保留认证设备/密钥与续期链路。新增 `scripts/check-trae-inference.mjs` 并接入 `npm run check`；直调客户端与重启宿主后的池入口（`trae`/`trae2`）均 `attempt → served` 返回 `OK` 与 `[DONE]`。
 
 - [x] 2026-12-22　**WPS 灵犀并入积分池**　1.0.35 / ux-v75 已实现并验证。新增 `lib/providers/lingxi/index.js`（stdio JSON-RPC 桥 → OpenAI SSE，`lingxi-max` / `lingxi-pro`），接线注册表、HOOKED_PROVIDERS、refreshChannel、panel 卡片/签到归一化与 `mergedModelGroups` 白名单旁路。修了三个真机问题：订阅结束只有顶级通知（否则 180s 空闲超时）、重复登录 `ResourceConflict 40901`（同 sid 复用登录态）、每轮新开会话避免上下文串轮。真机池代理回环流式 / 非流式聚合 / 未知模型均符合预期。
 
