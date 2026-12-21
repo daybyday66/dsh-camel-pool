@@ -3,6 +3,16 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v76 · 1.0.36（2026-12-22）
+
+- **Trae 恢复出流**：旧 HTTP 接口 `/api/agent/v3/llm_utils_chat` 仍然可用；池此前把 OAuth 注册设备号（16 位，绑定续期密钥）直接放进推理端 `X-Device-Id`，上游以 `{"code":4011,...exceeded the rate limit...}` 拒绝，看起来像限流。新增 `traeInferenceDeviceId(userId)`，由槽位自己的 userId 派生稳定的 15 位十进制推理标识，`createTraeClient.chatStream` 只在该请求头发送它；认证设备、密钥、续期与账户查询不变，也不借用桌面端或其他槽位的设备号。
+- 新增 `scripts/check-trae-inference.mjs` 并接入 `npm run check`：覆盖派生稳定 15 位、账号隔离、换认证设备号不影响推理标识、真实请求头不再泄露认证设备号，以及 429/401/SSE 现有错误分支。真机验收：直调 `createTraeClient` 与重启宿主后经池代理入口（`trae/deepseek-v4.1-flash`、`trae2/deepseek-v4.1-flash`）均返回 HTTP 200、正文 `OK` 和 `[DONE]`，`.pool-route.log` 记录 `route=trae` 与 `route=trae2` 的 `attempt → served`。
+- **WPS 灵犀内置模型库接入与并池**：不再局限 `lingxi-max` / `lingxi-pro` 两种模式，现内置兜底并动态拉取 `GET /api/aioffice/v1/sessions/plans` 的全部 14 个内置模型（`deepseek-v4.1-flash`、`deepseek-v4-pro`、`qwen3.8-flash`、`qwen4-max`、`mimo-v2.6-pro`、`glm-5.4`、`glm-5.3-flash`、`glm-5.3`、`minimax-m4`、`doubao-seed-2.1-pro`、`kimi-k3`、`kimi-k3.1-pro`、`hy4std`、`hy4flash`），规范化为驼峰池标准 ID 参与跨渠道归并；支持 `expect_model` 与 `reasoning_effort`（`low` / `high` / `max`）透传与 `thinkingLevelMap`；保留 `lingxi-max` / `lingxi-pro` 模式向后兼容。
+- **智点余额与分包到期读数**：接入 `GET /api/public/v1/credits/balance`，返回真实 `remain`、`total`、逐包 `accounts`（含 `endTime` / `expireTime`）、最早到期时间与当日即将过期额度；支持 15s 内存短缓存与 `invalidateCredits` 失效，附带 `userId` 用于共享钱包去重。
+- **每日签到与自动签到**：接入 `GET /api/public/v1/growth_plan?entry_scope=lingxi_client`（兜底 `GET /api/public/v1/tasks`）查询 `daily_check_in` 状态，接入 `POST /api/public/v1/tasks/daily_check_in/claim` 领取并比对前后余额增量；`lib/panel.js` 启用 `lingxi` 的 `autoClaim: true`；`GET /plugins/dsh-connect/lingxi/checkin` 返回实时签到状态。
+- **可靠性修复**：`lingxi.exe` 子进程默认剥离本地 `HTTP(S)_PROXY` / `ALL_PROXY` 环境变量直连 WPS 上游（规避 `NetworkConnectionClosed 500433030`，可设 `DSH_LINGXI_USE_PROXY=1` 覆盖）；监听并正确抛出 `run/error` / `run.error` / `error` 事件；完善 `upstreamKind` 对网络断开与智点不足的分类。
+- 新增单元测试 `scripts/check-lingxi.mjs`，覆盖模型归一、推理档位映射、余额/分包/到期计算、签到解析与跨渠道并池合并。
+
 ## 补丁 ux-v75 · 1.0.35（2026-12-22）
 
 - 新增池内渠道 **WPS 灵犀**（`lingxi`，模型 `lingxi-max` / `lingxi-pro`）：用桌面端自带的 `lingxi.exe --stdin` app-server 做 JSON-RPC 桥，把 `/chat/completions` 翻成 `session/start` → `run/start` → `session/subscribe`，再把 `component.content` 事件流翻回标准 OpenAI SSE（`c_text` → `delta.content`，`c_reasoning` → `delta.reasoning_content`）。桥接只认镜像事件 `session/subscription/event`，避免同一 delta 吐两遍；`component.end.full_content` 仅在组件从未吐过 delta 时兜底；末帧带 `usage`（来自 `token_usage.updated`）与 `finish_reason:"stop"` 后发 `[DONE]`。
