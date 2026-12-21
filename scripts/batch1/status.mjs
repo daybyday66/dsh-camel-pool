@@ -65,7 +65,7 @@ export async function check({ core, provider, adapter, prefs, routes, events }) 
   core.unregisterPoolRoute("cold-a");
   core.unregisterPoolRoute("cold-b");
   const base = {
-    status: "signed-out", provider: "dsh-pool", nickname: "积分池", patch: "ux-v73", active: true,
+    status: "signed-out", provider: "dsh-pool", nickname: "积分池", patch: "ux-v74", active: true,
     credits: { total: 0, accounts: [] }, models: [],
     pool: { order: "credits-first", voucherFirst: false, mergeModels: true, costFirst: false,
       supportsRouteRefresh: true, burnFirst: [], routes: [], latches: {}, balance: [], broken: [] },
@@ -148,5 +148,5 @@ export async function check({ core, provider, adapter, prefs, routes, events }) 
   assert.deepEqual(provider.getModels(), boot);
   assert.deepEqual(events, Array(6).fill("llm/adapters-updated"));
   console.log("[batch1] boot -> ready -> disabled -> ready -> unloaded: PASS");
-  console.log("[batch1] GET /plugins/dsh-pool/status ux-v73: PASS (empty, shared, fallback, cooling, stale, unknown, error)");
+  console.log("[batch1] GET /plugins/dsh-pool/status ux-v74: PASS (empty, shared, fallback, cooling, stale, unknown, error)");
 }

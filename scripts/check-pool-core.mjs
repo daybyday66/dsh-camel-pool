@@ -1081,9 +1081,14 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
     const recovered = (await status()).models.find(m => m.id === MODEL);
     ok("模型权限到期自动恢复，正常快照不增加字段", recovered.attemptOrder.includes(key) && !("accessDenied" in recovered));
     noteRouteFailure(key, "rate-limit");
+    ok("后台续期不能取消上游限流", clearBreakers(key, { authOnly: true }) === 0);
     ok("限流期间不允许提前探测", !orderedRoutesFor(MODEL, { ignoreBreakers: true }).some(item => item.routeKey === key));
     clearBreakers(key);
     noteModelAccessDenied(key, MODEL);
+    noteRouteFailure(key, "auth");
+    ok("凭据更新解除登录失败，但保留单模型限制", clearBreakers(key, { authOnly: true }) === 1 &&
+      !orderedRoutesFor(MODEL).some(item => item.routeKey === key) &&
+      orderedRoutesFor(other).some(item => item.routeKey === key));
     ok("清除单条限制只计一次", clearBreakers(key) === 1 && clearBreakers(key) === 0 &&
       orderedRoutesFor(MODEL).some(item => item.routeKey === key));
   } finally {

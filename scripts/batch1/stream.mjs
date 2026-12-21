@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { setImmediate, setTimeout as sleep } from "node:timers/promises";
 import { mock } from "node:test";
@@ -206,7 +206,7 @@ async function badResponse(shim, core, phase) {
   let cancelled = false, body;
   const nativeTimer = globalThis.setTimeout;
   const clock = mock.method(globalThis, "setTimeout", (fn, ms, ...args) =>
-    nativeTimer(fn, ms === 4000 || ms === 120000 ? 15 : ms, ...args));
+    nativeTimer(fn, ms === 4000 || ms === 20000 ? 15 : ms, ...args));
   const late = Promise.withResolvers();
   const releases = ["bad-first", "good-next"].map(key => core.registerPoolRoute({
     ...route(key),
@@ -250,6 +250,35 @@ async function badResponse(shim, core, phase) {
   } finally {
     clock.mock.restore();
     for (const release of releases) release();
+  }
+}
+
+async function backupTiming(shim, core) {
+  for (const gate of ["none", "busy", "window", "ready"]) {
+    const durations = [];
+    const nativeTimer = globalThis.setTimeout;
+    const clock = mock.method(globalThis, "setTimeout", (fn, ms, ...args) => {
+      if ([20000, 120000, 45000, 6000].includes(ms)) durations.push(ms);
+      return nativeTimer(fn, ms, ...args);
+    });
+    const releases = [core.registerPoolRoute({
+      ...route("timer-primary"), fetch: () => new Response(Buffer.concat([first, done])),
+    })];
+    try {
+      if (gate !== "none") releases.push(core.registerPoolRoute({
+        ...route("timer-other"), maxInflight: 1, maxOpens: 1, openWindowMs: 60000,
+      }));
+      if (gate === "busy") releases.push(core.acquireRouteInflight("timer-other", 1));
+      if (gate === "window") core.acquireRouteOpenWindow("timer-other", 1, 60000);
+      const res = await post(shim);
+      res.resume();
+      await once(res, "end");
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(durations, gate === "ready" ? [20000, 6000] : [120000, 45000], gate);
+    } finally {
+      clock.mock.restore();
+      releases.reverse().forEach(release => release());
+    }
   }
 }
 
@@ -380,7 +409,7 @@ async function refusalScope(shim, core) {
     const res = await post(shim, "/v1/chat/completions", { model });
     let body = "";
     for await (const part of res) body += part;
-    return { status: res.statusCode, body };
+    return { status: res.statusCode, body, retry: Number(res.headers["retry-after"]) };
   }
   try {
     failure = { status: 403, error: { code: "model_access_denied", type: "invalid_request_error" } };
@@ -396,7 +425,10 @@ async function refusalScope(shim, core) {
     core.clearBreakers();
     failure = { status: 429, error: { code: 200109, type: "rate_limit_error" } };
     const before = sends;
-    await run();
+    const locked = await run();
+    assert.equal(locked.status, 429);
+    assert.equal(JSON.parse(locked.body).error.code, "account_restricted");
+    assert.ok(locked.retry > 7200);
     const restricted = core.breakerSnapshot()[0];
     assert.equal(restricted.reason, "account-restricted");
     assert.ok(restricted.leftMs > 2 * 3600_000);
@@ -404,16 +436,89 @@ async function refusalScope(shim, core) {
     assert.equal(sends, before + 1, "所有路由冷却也不得提前探测受限账号");
     core.clearBreakers();
     failure = { status: 429, headers: { "retry-after": "180" }, error: { type: "rate_limit_error" } };
-    await run();
+    const throttled = await run();
+    assert.equal(throttled.status, 429);
+    assert.equal(throttled.retry, 180);
+    assert.equal(JSON.parse(throttled.body).error.retryAfterSeconds, 180);
     const limit = core.breakerSnapshot()[0];
     assert.equal(limit.reason, "rate-limit");
     assert.ok(limit.leftMs > 179000 && limit.leftMs <= 180000);
+    const paused = sends;
+    const again = await run(other);
+    assert.equal(again.status, 429);
+    assert.ok(again.retry >= 179 && again.retry <= 180);
+    assert.equal(sends, paused);
+    assert.equal((await run("unknown-xyz")).status, 402);
+    assert.doesNotMatch((await run("unknown-xyz")).body, /scope/);
     core.clearBreakers();
     const prior = sends;
-    await run("hindsight-auto");
+    assert.equal((await run("hindsight-auto")).status, 429);
+    assert.equal((await run("hindsight-auto")).status, 429);
     assert.equal(sends, prior + 1, "跨模型转发不能在同一次请求里反复打已限流渠道");
   } finally {
     release();
+  }
+}
+
+// 真正的本地 HTTP → Trae 首帧解析 → 回环 shim → 积分池，覆盖旧版包装与两种上游排期。
+async function traeThrottle(shim, core, limited) {
+  const { createTraeClient, createTraeShim } = await import("../../lib/providers/trae/index.js");
+  let calls = 0, mode = "sse";
+  const gateway = createServer((req, res) => {
+    req.resume();
+    calls++;
+    if (mode === "http") {
+      res.writeHead(429, { "Retry-After": "201" });
+      res.write("error without EOF");
+      return;
+    }
+    res.writeHead(200, { "Retry-After": "125", "content-type": "text/event-stream" });
+    res.end('event: error\ndata: {"message":"Requests have exceeded the rate limit."}\n\n');
+  });
+  gateway.listen(0, "127.0.0.1");
+  await once(gateway, "listening");
+  const adapter = createTraeShim({
+    store: { resolve: async () => ({ token: "fixture-only", gateway: "http://127.0.0.1:" + gateway.address().port }) },
+    catalog: { current: () => [] }, settings: () => ({ function: "agent" }), client: createTraeClient({}),
+  });
+  const releases = [];
+  try {
+    await adapter.ready;
+    releases.push(core.registerPoolRoute({
+      ...route("trae-test"), kind: "trae", token: adapter.token,
+      chatUrl: () => adapter.baseUrl() + "/v1/chat/completions",
+      fetch(url, options) {
+        if (mode === "old") return new Response(JSON.stringify({ error: { type: "upstream", message: limited } }), { status: 502 });
+        return fetch(url, options);
+      },
+    }));
+    for (const [variant, delay] of [["sse", 125], ["http", 201], ["old", 60]]) {
+      mode = variant;
+      core.clearBreakers();
+      const res = await post(shim);
+      let text = "";
+      for await (const chunk of res) text += chunk;
+      assert.equal(res.statusCode, 429, text);
+      assert.equal(Number(res.headers["retry-after"]), delay);
+      assert.equal(JSON.parse(text).error.type, "rate_limit_error");
+      assert.doesNotMatch(text, /exceeded the rate limit|fixture-only/i);
+    }
+    assert.equal(calls, 2);
+    releases.push(core.registerPoolRoute({ ...route("reserve"), fetch: () => new Response(Buffer.concat([first, done])) }));
+    core.clearBreakers();
+    for (let i = 0; i < 2; i++) {
+      const res = await post(shim);
+      assert.equal(res.statusCode, 200);
+      res.resume();
+      await once(res, "end");
+      assert.equal(core.latchOf(MODEL), "reserve");
+    }
+    assert.equal(core.breakerSnapshot().find(r => r.key === "trae-test")?.reason, "rate-limit");
+  } finally {
+    releases.forEach(release => release());
+    await adapter.close();
+    gateway.close();
+    gateway.closeAllConnections();
   }
 }
 
@@ -429,6 +534,7 @@ export async function check({ home, core }) {
   assert.equal(upstreamKind(limited, "upstream", 503), "upstream");
   const shim = JSON.parse(readFileSync(join(home, ".pool-shim.json"), "utf8"));
   await refusalScope(shim, core);
+  await traeThrottle(shim, core, limited);
   console.log("[batch1] model permission, ordinary 403, account restriction, retry-after, automatic fallback: PASS");
   await complete(shim, core, home);
   await disconnect(shim, core, false);
@@ -443,6 +549,7 @@ export async function check({ home, core }) {
     await badResponse(shim, core, phase);
   }
   console.log("[batch1] empty/invalid responses, late headers, bounded HTTP errors, coalesced SSE: PASS");
+  await backupTiming(shim, core);
   await nonStreaming(shim, core);
   for (const phase of ["probe", "idle", "error", "aggregate"]) await streamLifecycle(shim, core, phase);
   console.log("[batch1] reader release on early switch, probe timeout, idle, read error and aggregate timeout: PASS");
