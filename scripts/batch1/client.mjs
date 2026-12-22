@@ -74,17 +74,18 @@ function classicScript() {
 function configPage() {
   const h = (type, props, ...children) => ({ type, props: { ...props, children: children.length ? children.flat(9) : props?.children } });
   const dicts = {};
-  let Config, entry, tab, rows;
+  let Config, entry, tab, rows, open = false;
+  const initialState = initial => typeof initial === "function" ? initial() : initial === false ? open : initial;
   const react = {
     Component: class {}, createElement: h, jsx: h, jsxs: h, Fragment: "fragment",
-    useState: initial => [tab ?? initial ?? rows, () => {}], useEffect() {}, useRef: current => ({ current }), useCallback: fn => fn,
+    useState: initial => [tab ?? initialState(initial) ?? rows, () => {}], useEffect() {}, useRef: current => ({ current }), useCallback: fn => fn,
   };
   const realm = vm.createContext({ __ModuleLoader__: { load: value => { entry = value; } }, console });
   vm.runInContext("window = self = globalThis", realm);
   vm.runInContext(code, realm, { timeout: 2000 });
   const locale = {
     register: (name, value) => { dicts[name] = value; return () => {}; },
-    bind: name => key => dicts[name]?.zh[key] ?? key,
+    bind: name => (key, values) => (dicts[name]?.zh[key] ?? key).replace(/\{(\w+)\}/g, (raw, id) => values?.[id] ?? raw),
   };
   const ctx = {
     effect: fn => fn(), inject: (_deps, fn) => fn(ctx), locale,
@@ -100,6 +101,13 @@ function configPage() {
   const cards = all(page.type(page.props)).filter(node => node.props?.variant);
   assert.equal(cards.length, 2);
   for (const { props } of cards) assert.match(props.t(props.variant.titleKey), /^WorkBuddy /);
+  // 昵称可能是看不见的填充字符（真实账号用过 U+3164），不能只留一个冒号。
+  const signedIn = nickname => {
+    [rows, open] = [{ status: "signed-in", nickname }, true];
+    try { return all(cards[1].type(cards[1].props)).flatMap(node => node.props.children).find(item => /^已登录/.test(item)); }
+    finally { [rows, open] = [undefined, false]; }
+  };
+  assert.deepEqual(["\u3164\u3164", " ", undefined, "演示"].map(signedIn), ["已登录", "已登录", "已登录", "已登录：演示"]);
   // 认证行：能粘贴的给粘贴提示，凭据来自别处的说明去哪登录，只有真的不知道落点才警告。
   let layer = render("auth"), section;
   while (!(section = layer.find(node => node.type?.name === "AuthSection"))) {

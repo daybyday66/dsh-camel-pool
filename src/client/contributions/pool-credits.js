@@ -223,7 +223,7 @@
 		usageByPlatform: '按平台',
 		healthTitle: '渠道健康度 · 近 7 天',
 		healthHint: '按尝试次数统计，含历史路由。✓ 全部成功　! 部分失败　× 全部失败　– 无样本',
-		healthCount: '成功 {ok} / {total} 次',
+		healthCount: '成功 {ok} / {total}',
 		healthNone: '无样本',
 		healthRoute: '渠道',
 		healthRate: '成功率',

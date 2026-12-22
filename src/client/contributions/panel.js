@@ -18,11 +18,15 @@
 		const OPEN_REFRESH_MS = 120000;
 		const MIN_GAP_MS = 15000;
 		const REQUEST_TIMEOUT_MS = 15000;
+		// 渠道列表要等每条渠道探测完：读状态最多 8 秒，首次自动签到最多 25 秒。比服务端先放弃只会误报失败。
+		const LIST_TIMEOUT_MS = 35000;
+		const TIMEOUT_TEXT = /^(?!zh)/i.test(globalThis.navigator?.language ?? "zh") ? "Request timed out, try again" : "请求超时，请重试";
 		const STYLE_ID = "dsh-camel-pool-hub-style";
 
 		function fetchWithTimeout(url, options, timeoutMs = REQUEST_TIMEOUT_MS) {
 			const ctrl = new AbortController();
-			const to = setTimeout(() => ctrl.abort(), timeoutMs);
+			// 不带原因的中止会把 "signal is aborted without reason" 原样露给用户。
+			const to = setTimeout(() => ctrl.abort(Object.assign(new Error(TIMEOUT_TEXT), { name: "" })), timeoutMs);
 			const opts = Object.assign({ credentials: "same-origin" }, options || {}, { signal: ctrl.signal });
 			return fetch(url, opts).finally(() => clearTimeout(to));
 		}
@@ -190,7 +194,7 @@
 					activeCtrl = controller;
 					let timedOut = false;
 					if (alive) setBusy(true);
-					const to = setTimeout(() => { timedOut = true; controller.abort(); }, REQUEST_TIMEOUT_MS);
+					const to = setTimeout(() => { timedOut = true; controller.abort(); }, LIST_TIMEOUT_MS);
 					try {
 						const response = await fetch(`${STATUS_PATH}?auto=1`, {
 							credentials: "same-origin",
@@ -211,7 +215,7 @@
 						}
 					} catch (error) {
 						if (alive && mySeq === seq) {
-							if (timedOut) setLoadError("请求超时");
+							if (timedOut) setLoadError(TIMEOUT_TEXT);
 							else if (!controller.signal.aborted) setLoadError(String((error && error.message) || error || "load failed"));
 						}
 					} finally {
@@ -611,7 +615,7 @@
 
 			const load = react.useCallback(async () => {
 				try {
-					const response = await fetchWithTimeout(AUTH_PATH, { headers: { accept: "application/json" } });
+					const response = await fetchWithTimeout(AUTH_PATH, { headers: { accept: "application/json" } }, LIST_TIMEOUT_MS);
 					if (!aliveRef.current) return;
 					if (!response.ok) { setLoadError(`HTTP ${response.status}`); return; }
 					const body = await response.json().catch(() => undefined);
@@ -711,7 +715,7 @@
 						"div",
 						{ className: "dshc-notice dshc-notice--err", role: "alert" },
 						react.createElement("span", null, loadError),
-						react.createElement("button", { type: "button", className: "dshc-btn dshc-btn--sm", onClick: () => void load() }, t("refresh")),
+						react.createElement("button", { type: "button", className: "dshc-btn dshc-btn--sm", onClick: () => { setLoadError(""); void load(); } }, t("refresh")),
 					);
 				}
 				return react.createElement("div", { className: "dshc-empty" }, t("loading"));

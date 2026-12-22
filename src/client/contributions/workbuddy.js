@@ -1028,7 +1028,7 @@
 				});
 			}, [control]);
 			const title = t(variant.titleKey);
-			const label = status === void 0 ? t("loading") : status.status === "signed-in" ? !status.nickname ? t("signedInAs", { nickname: "" }).trimEnd().replace(/[:：]$/, "") : t("signedInAs", { nickname: status.nickname }) : status.status === "error" ? t("requestFailed") : t("signedOut");
+			const label = status === void 0 ? t("loading") : status.status === "signed-in" ? !/[^\s\p{Default_Ignorable_Code_Point}]/u.test(status.nickname ?? "") ? t("signedInAs", { nickname: "" }).trimEnd().replace(/[:：]$/, "") : t("signedInAs", { nickname: status.nickname }) : status.status === "error" ? t("requestFailed") : t("signedOut");
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 				className: "dshc-surface", style: cardStyle,
 				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
