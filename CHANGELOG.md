@@ -3,6 +3,16 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v77 · 1.0.37（2026-12-22）
+
+- **内容拒答按「路由 + 模型」暂停**：CodeArts 等渠道的 `content_filter` 连续 2 次后，只暂停该路由上的这一个模型，首次 3 分钟，到期再犯 5 分钟。同路由其他模型不受影响，不进整条路由的熔断，成功出流即清零，超过 10 分钟没有再被拒则重新计数。暂停的候选排到所有候选之后而不是移除，只剩它时仍会尝试。状态接口的模型条目新增 `contentPaused`（路由键与剩余毫秒），路由日志新增 `content-pause` 事件，最后一次试探在 `attempt` 上标记 `probe: "content-refusal"`。
+- **POST 不再重复发送**：`directFetch` 与可选的全局兜底只在请求确定没有发出时（连接被拒、域名解析失败、建连超时、TLS 握手前断开等）重试 POST / PATCH。收发阶段断开时直接报错，由池换下一条路由，避免上游处理两遍并重复计费。GET 等幂等请求保留原有重试。DuMate 换端口重试遵守同一规则。
+- **默认不再接管宿主的全局 `fetch`**：插件自己的请求都直接走 `directFetch`，不需要接管。需要旧行为时设置 `DSH_POOL_FETCH_RESCUE=1`，原来的 `=0` 等同默认。
+- **流内额度错误按帧解析**：只看每一帧的顶层 `error`、`event: error` 或不带 `choices` 的业务错误。模型正文里提到 `rate limit`、限流时，不再让正在正常工作的路由冷却。业务码和重试时间从出错的那一帧读取。
+- **补回默认思考档**：`modelInfo` 引用的 `pickDefaultEffort` 此前未定义，且判断条件与宿主 0.3 的返回结构不符，默认档一直没有生效。现与模型列表共用同一函数，取最弱的可用档（跳过 off / minimal）。请求自己指定的档位不受影响。
+- **同步脚本加固**：`npm run sync` 只从 `main` 推送（`--allow-branch` 显式放行），推送前必须通过 `npm run check`。仅网络失败才改走 GitHub API，远端拒绝、鉴权失败和不明原因直接报错。API 路径只做快进更新，远端有本地没有的改动时停下。git 没配凭据的机器用 `SKIP_GIT_PUSH=1` 直接走 API。
+- 新增 `scripts/check-net-rescue.mjs` 与 `scripts/check-gh-push.mjs` 并接入 `npm run check`，均使用本机套接字和临时仓库，不访问外网。
+
 ## 补丁 ux-v76 · 1.0.36（2026-12-22）
 
 - **Trae 恢复出流**：旧 HTTP 接口 `/api/agent/v3/llm_utils_chat` 仍然可用；池此前把 OAuth 注册设备号（16 位，绑定续期密钥）直接放进推理端 `X-Device-Id`，上游以 `{"code":4011,...exceeded the rate limit...}` 拒绝，看起来像限流。新增 `traeInferenceDeviceId(userId)`，由槽位自己的 userId 派生稳定的 15 位十进制推理标识，`createTraeClient.chatStream` 只在该请求头发送它；认证设备、密钥、续期与账户查询不变，也不借用桌面端或其他槽位的设备号。

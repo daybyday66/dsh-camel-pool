@@ -24,6 +24,8 @@ import {
   creditBalanceReport,
   noteRouteFailure,
   noteModelAccessDenied,
+  noteContentRefusal,
+  clearContentRefusal,
   noteRouteSuccess,
   breakerSnapshot,
   breakerReport,
@@ -43,7 +45,7 @@ import { HIDE_ALL_SENTINEL } from "../lib/shared/hidden.js";
 import { writeRegistryEntry, rollRegistryExpiry, registryExpiry, registryStatus } from "../lib/shared/expiry-registry.js";
 import { configureDshHome, dshHomeDir, dshHomePath, dshHomeStatus, tryDshHomeDir } from "../lib/shared/dsh-home.js";
 import { isoToLocalText, couponLocalMs } from "../lib/providers/pool/routes-builtin.js";
-import { looksLikeUpstreamRejection, refusalScope, xiaohuanxiongRateLimitScope, streamRateLimitScope } from "../lib/providers/pool/classifier.js";
+import { createQuotaScanner, looksLikeUpstreamRejection, refusalScope, streamQuotaError, xiaohuanxiongRateLimitScope, streamRateLimitScope } from "../lib/providers/pool/classifier.js";
 import { xiaohuanxiongClientHeaders, xiaohuanxiongOpenWindow } from "../lib/providers/xiaohuanxiong/index.js";
 import { noteCreditObservation, usageDocument } from "../lib/shared/usage.js";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -1097,6 +1099,83 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
   }
 }
 
+// 流内额度错误只看帧的顶层结构，模型正文里提到限流不算。
+{
+  const talk = JSON.stringify({ choices: [{ delta: { content: '返回体里有 "error": {...}，说明触发了 rate limit / 限流' } }], error: null });
+  for (const [label, text, expected] of [
+    ["正文提到 rate limit 且 error 为 null", 'data: {"choices":[{"delta":{"content":"rate limit"}}],"error":null}', false],
+    ["正文里写着 \"error\": 和 rate limit", "data: " + talk, false],
+    ["正文帧后面跟着正常结束帧", "data: " + talk + "\n\ndata: [DONE]\n\n", false],
+    ["error 是空对象或空串", 'data: {"choices":[{"delta":{"content":"限流"}}],"error":{}}\ndata: {"choices":[],"error":"","note":"限流"}', false],
+    ["与额度无关的 error", 'data: {"choices":[{"delta":{"content":"rate limit"}}],"error":{"message":"bad request"}}', false],
+    ["假 200：choices 为空并带 error", 'data: {"choices":[],"error":{"code":"insufficient_quota","message":"insufficient quota"}}', true],
+    ["error 为字符串", 'data: {"error":"Too Many Requests"}', true],
+    ["event: error 帧", 'event: error\ndata: {"message":"Requests have exceeded the rate limit."}', true],
+    ["event: error 只管本帧", 'event: error\ndata: {"message":"boom"}\n\ndata: ' + talk, false],
+    ["正文帧之后的错误帧", "data: " + talk + '\n\ndata: {"error":{"message":"额度不足"}}', true],
+    ["不带 error 的业务错误", '{"code":4011,"message":"rate limit exceeded"}', true],
+    ["带缩进的整份 JSON", '{\n  "error": {\n    "message": "余额不足"\n  }\n}', true],
+    ["带缩进的整份正文", '{\n  "choices": [{ "message": { "content": "余额不足" } }],\n  "error": null\n}', false],
+  ]) ok("流内额度错误：" + label + " → " + expected, streamQuotaError(text) === expected);
+  const scanner = createQuotaScanner();
+  const stream = "data: " + talk + '\r\n\r\nevent: error\r\ndata: {"code":7,"message":"rate limit"}\r\n\r\ndata: [DONE]\r\n\r\n';
+  const hits = [...stream].map((char) => scanner.push(char)).filter(Boolean);
+  ok("流内额度错误：逐字到达也只命中一次，且返回出错的那一帧", hits.length === 1 && hits[0] === 'event: error\ndata: {"code":7,"message":"rate limit"}', hits);
+  const long = createQuotaScanner();
+  long.push('data: {"error":{"message":"rate limit ' + "x".repeat(70000));
+  ok("流内额度错误：超长行整行跳过，不影响后面的帧", long.push('"}}\n') === "" && long.push('data: {"error":"rate limit"}\n') !== "");
+}
+
+// 内容拒答按「路由 + 模型」暂停：单次不影响，连续才让位，且永远留着最后一次尝试。
+{
+  const key = "refusal-test", backup = "refusal-backup", other = "qwen4-max";
+  const base = fakeRoute(key, -20, { status: "ok" });
+  const releases = [
+    registerPoolRoute({ ...base, models: () => [...base.models(), { ...base.models()[0], id: other, name: other }] }),
+    registerPoolRoute(fakeRoute(backup, -10, { status: "ok" })),
+  ];
+  const realNow = Date.now;
+  let now = realNow();
+  const order = (model = MODEL) => orderedRoutesFor(model, { mutate: false }).map(item => item.routeKey);
+  const last = (model) => order(model).at(-1) === key;
+  try {
+    Date.now = () => now;
+    ok("内容拒答：基线排在备选之前", order().indexOf(key) >= 0 && order().indexOf(key) < order().indexOf(backup), order());
+    ok("内容拒答：单次不暂停", noteContentRefusal(key, MODEL) === 0 && !last(), order());
+    ok("内容拒答：连续 2 次暂停 3 分钟并让位到队尾", noteContentRefusal(key, MODEL) === 180000 && last(), order());
+    ok("内容拒答：同路由其他模型不受影响", order(other)[0] === key, order(other));
+    ok("内容拒答：不进整条路由的熔断", !breakerSnapshot().some(hit => hit.key === key));
+    const doc = await poolStatusDocument({ refresh: false, merge: true });
+    const model = doc.models.find(item => item.id === MODEL);
+    ok("内容拒答：状态里单独标明剩余时间", model.contentPaused?.length === 1 && model.contentPaused[0].key === key &&
+      model.contentPaused[0].leftMs === 180000 && model.attemptOrder.at(-1) === key && !("accessDenied" in model) &&
+      !("contentPaused" in doc.models.find(item => item.id === other)), model.contentPaused);
+    now += 60000;
+    ok("内容拒答：暂停期内的迟到拒答不叠加、不续期", noteContentRefusal(key, MODEL) === 0 &&
+      orderedRoutesFor(MODEL, { mutate: false }).at(-1).refusalMs === 120000);
+    now += 120000;
+    ok("内容拒答：到期自动恢复原位", !last(), order());
+    ok("内容拒答：恢复后马上再犯，暂停 5 分钟封顶", noteContentRefusal(key, MODEL) === 300000);
+    now += 300000;
+    ok("内容拒答：封顶后不再加长", noteContentRefusal(key, MODEL) === 300000);
+    clearContentRefusal(key, MODEL);
+    ok("内容拒答：成功后清零，下一次重新从首次算起", !last() && noteContentRefusal(key, MODEL) === 0 && !last());
+    now += 11 * 60000;
+    ok("内容拒答：隔得太久不算连续", noteContentRefusal(key, MODEL) === 0 && !last());
+    ok("内容拒答：未到阈值不计入「清掉几条」", clearBreakers(key) === 0);
+    noteContentRefusal(key, MODEL);
+    noteContentRefusal(key, MODEL);
+    ok("内容拒答：手动清冷却立即恢复", last() && clearBreakers(key) === 1 && !last());
+    noteContentRefusal(key, MODEL);
+    noteContentRefusal(key, MODEL);
+    noteRouteFailure(backup, "rate-limit");
+    ok("内容拒答：其余候选冷却时仍可试探", orderedRoutesFor(key + "/" + MODEL, { merge: false, mutate: false }).length === 1 && order().includes(key));
+  } finally {
+    Date.now = realNow;
+    releases.forEach(release => release());
+  }
+}
+
 // 连续限流只在实际冷却结束后升级，同一窗口内的并发失败合并。
 {
   const key = "rate-test";
@@ -1343,6 +1422,19 @@ if (failed > 0) {
         missingCode = err?.code;
       }
       ok("不存在的模型 ID 仍抛 UNKNOWN_MODEL", missingCode === "UNKNOWN_MODEL", missingCode);
+
+      // 真实宿主的 reasoning 形状由宿主包给出，这里只断言最终默认档。
+      const relEffort = registerPoolRoute({
+        ...fakeRoute("effort-test", 5, { status: "ok" }),
+        models: () => [{ id: "qwen4-max", name: "Qwen4-Max", contextWindow: 1000, maxTokens: 100, input: ["text"], reasoning: true,
+          thinkingLevelMap: { minimal: "minimal", medium: "medium", high: "high" } }],
+      });
+      try {
+        const info = await adapter.resolveModel("dsh-pool", "qwen4-max");
+        ok("思考模型在真实宿主上带默认档，且取最弱的可用档", info?.reasoning?.defaultEffort === "medium", info?.reasoning);
+      } finally {
+        relEffort();
+      }
 
       prefs = { poolEnabled: false, poolMergeModels: false };
       const listOff = await adapter.listModels("dsh-pool");

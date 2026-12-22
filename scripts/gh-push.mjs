@@ -3,25 +3,30 @@
  * scripts/gh-push.mjs — 把本地提交同步到 GitHub。
  *
  * 策略：
+ *   0. 推前三道闸：当前在 main 分支、盘上内容与提交一致、npm run check 通过。任一不过就不推。
  *   1. 先试原生 git push（仅 DSH_SYNC_DIRECT=1 时清空代理环境变量）；成功即结束。
- *   2. 失败则走 GitHub Git Data API：blob -> tree -> commit 链 -> PATCH ref。
+ *   2. 仅因网络失败时走 GitHub Git Data API：blob -> tree -> commit 链 -> PATCH ref。
+ *      被远端拒绝（非快进、分支保护等）、鉴权失败或原因不明时直接停下，不走后备。
  *   3. 提交对象按本地原始字节（git cat-file commit 的 body）重建，因此远端 SHA 与本地一致，
  *      下一次同步可以走增量（rev-list remote..HEAD），不需要强推。
+ *   4. 任何路径都只做快进更新。远端有本地没有的内容时停下，由人先合并。
  *
  * token 依次取自 GH_TOK、GH_TOKEN_FILE 或 DSH_HOME 下的 camel-pool-gh.token。
  *
  * 用法：
  *   node scripts/gh-push.mjs            # 正常输出
  *   node scripts/gh-push.mjs --quiet    # 静默（git hook 用）
- *   SKIP_GIT_PUSH=1 node scripts/gh-push.mjs   # 跳过 git push，直接走 API
+ *   node scripts/gh-push.mjs --allow-branch    # 明确要把非 main 分支的 HEAD 推到 main
+ *   SKIP_GIT_PUSH=1 node scripts/gh-push.mjs   # 跳过 git push，直接走 API（git 没配凭据时用）
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { request as httpsRequest } from "node:https";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { lookup as dnsLookup, resolve4 } from "node:dns";
+import { API_FALLBACK, classifyPushFailure } from "./_push-policy.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const QUIET = process.argv.includes("--quiet");
@@ -130,23 +135,34 @@ async function api(path, init, token) {
   return doc;
 }
 
-function tryGitPush() {
-  if (process.env.SKIP_GIT_PUSH === "1") return false;
+/** 推的是自检过的那个提交，不是 HEAD：自检期间又有新提交时，不能把没检查过的一起带上去。 */
+function tryGitPush(sha) {
+  if (process.env.SKIP_GIT_PUSH === "1") return { ok: false, reason: "skipped", detail: "" };
   try {
-    execFileSync("git", [...(direct ? ["-c", "http.proxy=", "-c", "https.proxy="] : []), "push", "origin", "HEAD:main"], {
+    execFileSync("git", [...(direct ? ["-c", "http.proxy=", "-c", "https.proxy="] : []), "push", "origin", sha + ":refs/heads/main"], {
       cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], timeout: 25000, env: {
         ...(direct ? noProxyEnv() : process.env),
+        LC_ALL: "C",
         GIT_TERMINAL_PROMPT: "0",
         GCM_INTERACTIVE: "never",
         GIT_ASKPASS: "echo",
         SSH_ASKPASS: "echo",
       },
     });
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (error) {
+    const output = String(error?.stderr ?? "") + String(error?.stdout ?? "");
+    const reason = classifyPushFailure(output, error?.code === "ETIMEDOUT" || error?.signal === "SIGTERM");
+    // 只取最能说明问题的一行，并去掉 URL 里可能带的凭据。
+    const lines = output.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
+    const detail = lines.find((line) => /rejected|^(?:fatal|error|remote):/iu.test(line)) ?? lines[0] ?? "";
+    return { ok: false, reason, detail: detail.replace(/\/\/[^/\s@]*@/gu, "//").slice(0, 300) };
   }
 }
+
+const succeeds = (args) => {
+  try { git(args, { stdio: ["ignore", "pipe", "pipe"] }); return true; } catch { return false; }
+};
 
 function splitCommit(sha) {
   const raw = execFileSync("git", ["cat-file", "commit", sha], { cwd: ROOT, maxBuffer: 1 << 28 }).toString();
@@ -263,12 +279,13 @@ async function buildTree(commitSha, parentSha, baseTree, token, full, cache) {
 }
 
 /**
- * 远端有本地没有的提交（别处推过、或远端被强推过）时的快速路径：
+ * 远端提交的 SHA 本地没有、但内容与本地某个历史提交完全一致时的快速路径
+ * （以前经 API 重建的提交偶尔会得到不同的 SHA）。内容不一致时不许走到这里，见 main()。
  * 把本地 HEAD 的完整树挂到远端最新提交上，做成一个 graft 提交，避免把本地全部历史重建成根提交链。
  * 只上传与远端内容不同的 blob，其余按内容寻址直接复用，因此耗时与改动量成正比，而不是仓库体积。
  */
 async function graftHead({ full, token, headSha, remoteSha }) {
-  log("远端有本地没有的提交，按 HEAD 内容 graft 到 " + remoteSha.slice(0, 8) + "…");
+  log("远端内容与本地历史一致但 SHA 不同，按 HEAD 内容 graft 到 " + remoteSha.slice(0, 8) + "…");
   /**
    * 必须用 commit 的 tree.sha，不能用 commit sha 去请求 /git/trees：GitHub 对
    * `/git/trees/<commit>` 会把对象的 sha 原样回显成 commit sha，拿这个值当
@@ -334,7 +351,8 @@ async function graftHead({ full, token, headSha, remoteSha }) {
       committer: { name: parts.committerName, email: parts.committerEmail, date: toIso(parts.committerDate) },
     }),
   }, token);
-  await api("/repos/" + full + "/git/refs/heads/main", { method: "PATCH", body: JSON.stringify({ sha: made.sha, force: true }) }, token);
+  // 新提交的父提交就是 remoteSha，本来就是快进。不强推，别人刚好在这期间推送时由 GitHub 拒绝。
+  await api("/repos/" + full + "/git/refs/heads/main", { method: "PATCH", body: JSON.stringify({ sha: made.sha, force: false }) }, token);
   note("main -> " + made.sha.slice(0, 8) + "（graft：复用 " + reused + " 个 blob，上传 " + uploaded + " 个）");
 }
 
@@ -349,31 +367,66 @@ function assertIndexFresh() {
   });
 }
 
+/** 只从 main 同步。功能分支、分离头指针的提交不能顺手推到公开的 main。 */
+function assertBranch() {
+  let branch = "";
+  try { branch = git(["symbolic-ref", "--quiet", "--short", "HEAD"], { stdio: ["ignore", "pipe", "pipe"] }).trim(); } catch { /* 分离头指针 */ }
+  if (branch === "main" || process.argv.includes("--allow-branch")) return;
+  throw new Error("当前" + (branch === "" ? "不在任何分支上" : "分支是 " + branch) + "，只从 main 同步。确实要推到 main 时加 --allow-branch");
+}
+
+/** 自检不过不推。跑的是工作区当前内容，有未提交改动时上一道闸会先提示。 */
+function assertChecks() {
+  log("推送前自检（npm run check）…");
+  // Windows 上 npm 是 .cmd，必须经 shell 启动。命令是固定字符串，没有拼接外部输入。
+  const run = spawnSync("npm run check", {
+    cwd: ROOT, shell: true, windowsHide: true, encoding: "utf8", maxBuffer: 1 << 26, timeout: 10 * 60_000,
+    stdio: ["ignore", QUIET ? "pipe" : "inherit", QUIET ? "pipe" : "inherit"],
+  });
+  if (run.status === 0) return;
+  // 静默模式平时不记自检输出，失败时留下末尾供排查。
+  if (QUIET) console.error(((run.stdout ?? "") + (run.stderr ?? "")).trimEnd().split(/\r?\n/u).slice(-20).join("\n"));
+  throw new Error("npm run check 未通过（" + (run.error?.message ?? "退出码 " + (run.status ?? run.signal)) + "），已停止同步，没有推送任何内容");
+}
+
 async function main() {
+  assertBranch();
   assertIndexFresh();
   const { full } = repoInfo();
   const token = readToken();
   const headSha = git(["rev-parse", "HEAD"]).trim();
+  assertChecks();
   // graft 用 git cat-file 读本地 blob；浅 clone 里缺失的历史 blob 会让上传报 not our ref。
   if (git(["rev-parse", "--is-shallow-repository"]).trim() === "true") {
     note("提示：当前是浅 clone，graft 需要的历史 blob 可能取不到；建议先 git fetch --unshallow 再同步");
   }
 
-  if (tryGitPush()) {
+  const push = tryGitPush(headSha);
+  if (push.ok) {
     note("同步完成（git push）：" + headSha.slice(0, 8));
     try { git(["update-ref", "refs/remotes/origin/main", headSha]); } catch {}
     return;
   }
-  log("git push 不可用，改走 GitHub API…");
+  if (!API_FALLBACK.has(push.reason)) {
+    const why = {
+      rejected: "远端拒绝了这次推送，通常是 main 上有本地没有的提交。请先 git fetch origin 并合并，再重新同步",
+      auth: "git 鉴权失败。请检查 git 凭据；若平时用令牌文件同步，设置环境变量 SKIP_GIT_PUSH=1 直接走 API",
+    }[push.reason] ?? "git push 失败且原因不明";
+    throw new Error(why + "。没有改动远端" + (push.detail ? "：" + push.detail : ""));
+  }
+  log((push.reason === "skipped" ? "已跳过 git push" : "git push 遇到网络或代理问题") + "，改走 GitHub API…");
 
   const ref = await api("/repos/" + full + "/git/ref/heads/main", {}, token);
   const remoteSha = ref.object.sha;
   if (remoteSha === headSha) { note("远端已是最新：" + headSha.slice(0, 8)); return; }
 
-  let known = false;
-  try { git(["cat-file", "-e", remoteSha + "^{commit}"], { stdio: ["pipe", "pipe", "pipe"] }); known = true; } catch { known = false; }
-  if (!known) {
-    // 本地没有远端最新提交（别处推过 / 远端被强推）：先看内容是否已经一致
+  const known = succeeds(["cat-file", "-e", remoteSha + "^{commit}"]);
+  if (known && succeeds(["merge-base", "--is-ancestor", headSha, remoteSha])) {
+    note("远端 main 已包含本地提交，没有需要同步的内容");
+    return;
+  }
+  if (!known || !succeeds(["merge-base", "--is-ancestor", remoteSha, headSha])) {
+    // 不是快进（别处推过 / 远端被强推 / 历史分叉）：先看内容是否已经一致
     // —— graft 出来的提交 SHA 必然与本地不同，内容相同还要再建一棵相同的树纯属浪费。
     const headTree = git(["rev-parse", headSha + "^{tree}"]).trim();
     const remoteTreeNow = (await api("/repos/" + full + "/git/commits/" + remoteSha, {}, token)).tree.sha;
@@ -381,6 +434,10 @@ async function main() {
       try { git(["update-ref", "refs/remotes/origin/main", remoteSha]); } catch {}
       note("远端内容已与本地一致（SHA 分叉：远端 " + remoteSha.slice(0, 8) + "，本地 " + headSha.slice(0, 8) + "），无需再 graft");
       return;
+    }
+    // 远端内容若等于本地某个历史提交，说明没有别人的改动，接着往上叠不会丢东西。否则一律停下。
+    if (!git(["log", "--format=%T", headSha]).split("\n").includes(remoteTreeNow)) {
+      throw new Error("远端 main（" + remoteSha.slice(0, 8) + "）有本地没有的改动，已停止同步，没有改动远端。请先 git fetch origin 并合并，再重新同步");
     }
     // 重建整条历史既慢又会在根提交上崩，直接把 HEAD 的树 graft 到远端 HEAD 上，只上传有差异的 blob。
     await graftHead({ full, token, headSha, remoteSha });
@@ -393,7 +450,7 @@ async function main() {
     }
     return;
   }
-  const range = [remoteSha + "..HEAD"];
+  const range = [remoteSha + ".." + headSha];
   const commits = git(["rev-list", "--reverse", ...range]).trim().split("\n").filter(Boolean);
   if (!commits.length) { log("没有需要同步的提交"); return; }
 
@@ -432,7 +489,7 @@ async function main() {
     try { git(["update-ref", "refs/remotes/origin/main", parentRemote]); } catch {}
     note("本地/远端 SHA 一致，下次可增量同步");
   } else {
-    log("提示：本地与远端 SHA 有差异（提交消息字节不同），下次将回退为全量重建");
+    log("提示：本地与远端 SHA 有差异（提交消息字节不同），下次会先核对内容再同步");
   }
 }
 

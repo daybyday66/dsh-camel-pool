@@ -8,7 +8,7 @@ import { setImmediate, setTimeout as sleep } from "node:timers/promises";
 import { mock } from "node:test";
 import { flushUsage } from "../../lib/shared/usage.js";
 import { structuredFailureKind } from "../../lib/providers/pool/classifier.js";
-import { loopbackServer, MODEL, route } from "./host.mjs";
+import { loopbackServer, MODEL, PiAiAdapter, route } from "./host.mjs";
 
 const first = Buffer.from('data: {"choices":[{"delta":{"content":"首"}}]}\n\n');
 const done = Buffer.from("data: [DONE]\n\n");
@@ -197,6 +197,61 @@ async function switchTiming(shim, core, started) {
   } finally {
     core.clearBreakers("primary");
     for (const release of releases) release();
+  }
+}
+
+// 开流以后：正文提到限流不能让路由冷却，真的错误帧即使被切成几块也要认出来。
+async function streamQuotaFrames(shim, core) {
+  const say = (content) => Buffer.from("data: " + JSON.stringify({ choices: [{ delta: { content } }], error: null }) + "\n\n");
+  const quota = Buffer.from('data: {"error":{"message":"账号额度不足"}}\n\n');
+  const cut = quota.indexOf(Buffer.from("额")) + 1; // 切在一个汉字中间
+  const chat = [say('返回 "error": 就是 rate limit'), say("too many requests，限流了"), done];
+  for (const [parts, limited] of [
+    [[first, ...chat], false],
+    [chat, false],
+    [[first, chat[0], quota.subarray(0, cut), quota.subarray(cut), done], true],
+    [[Buffer.concat([first, quota.subarray(0, cut)]), quota.subarray(cut), done], true],
+    [[first, quota.subarray(0, -2)], true], // 没有结尾换行就断流
+  ]) {
+    const release = core.registerPoolRoute({ ...route("talker"), async fetch() {
+      return new Response(new ReadableStream({ async start(c) {
+        for (const part of parts) { c.enqueue(part); await sleep(5); }
+        c.close();
+      } }), { headers: { "content-type": "text/event-stream" } });
+    } });
+    try {
+      const received = [];
+      for await (const chunk of await post(shim)) received.push(chunk);
+      assert.deepEqual(Buffer.concat(received), Buffer.concat(parts), "正文必须原样转发");
+      assert.equal(core.breakerSnapshot().find(hit => hit.key === "talker")?.kind, limited ? "quota" : undefined);
+    } finally {
+      core.clearBreakers("talker");
+      release();
+    }
+  }
+}
+
+// 宿主给出思考档时补上默认档：不得抛 ReferenceError，且与模型列表里的默认档一致。
+async function defaultEffort(core) {
+  const { createPoolAdapter } = await import("../../lib/providers/pool/index.js");
+  const sample = route("thinker");
+  const release = core.registerPoolRoute({ ...sample, models: () => [{ ...sample.models()[0], id: "qwen4-max", name: "Qwen4-Max",
+    reasoning: true, thinkingLevelMap: { minimal: "minimal", low: "low", high: "high" } }] });
+  let reasoning;
+  PiAiAdapter.prototype.modelInfo = () => ({ reasoning });
+  try {
+    const adapter = createPoolAdapter({ proxy: { baseUrl: () => "http://127.0.0.1:1", token: () => "fixture" },
+      readPreferences: () => ({ poolEnabled: true, poolMergeModels: true }) });
+    const listed = (await adapter.listModels("dsh-pool")).find(model => model.id === "qwen4-max");
+    const pick = (value) => { reasoning = value; return adapter.modelInfo({}, "dsh-pool", "qwen4-max").reasoning.defaultEffort; };
+    assert.equal(listed.defaultEffort, "low");
+    assert.equal(pick({ supported: true, efforts: ["minimal", "low", "high"] }), listed.defaultEffort);
+    assert.equal(pick({ efforts: [{ id: "low", name: "低" }, { id: "high", name: "高" }] }), listed.defaultEffort);
+    assert.equal(pick({ efforts: [{ id: "high" }] }), undefined, "宿主没有这一档时不硬塞");
+    assert.equal(pick({ supported: false, efforts: ["low"] }), undefined);
+  } finally {
+    delete PiAiAdapter.prototype.modelInfo;
+    release();
   }
 }
 
@@ -460,6 +515,58 @@ async function refusalScope(shim, core) {
   }
 }
 
+// CodeArts 形态的拒答：HTTP 200，首帧带 error 且没有正文。全程走真实回环代理。
+async function contentRefusal(shim, core, home) {
+  const refusal = 'data: {"choices":[{"delta":{"content":""}}],"error":{"kind":"content_filter","message":"无法提供该建议"}}\n\n';
+  const other = "qwen4-max", calls = [];
+  let refuse = true;
+  const add = (key, priority) => {
+    const sample = route(key);
+    return core.registerPoolRoute({
+      ...sample, priority,
+      models: () => [...sample.models(), { ...sample.models()[0], id: other, name: other }],
+      fetch(_url, init) {
+        const { model } = JSON.parse(init.body);
+        calls.push(key + ":" + model);
+        const refused = key === "picky" && refuse && model === MODEL;
+        return new Response(refused ? refusal : Buffer.concat([first, done]), { headers: { "content-type": "text/event-stream" } });
+      },
+    });
+  };
+  const releases = [add("picky", 1), add("steady", 2)];
+  async function run(model = MODEL) {
+    calls.length = 0;
+    core.releaseLatchesForRoute("steady"); // 只看冷却效果，排除粘性的影响
+    const res = await post(shim, "/v1/chat/completions", { model });
+    res.resume();
+    await once(res, "end");
+    return [res.statusCode, ...calls];
+  }
+  try {
+    const [bad, good] = ["picky:" + MODEL, "steady:" + MODEL];
+    assert.deepEqual(await run(), [200, bad, good]);
+    assert.deepEqual(await run(), [200, bad, good], "单次拒答不能锁住路由");
+    assert.deepEqual(await run(), [200, good], "连续拒答后不再先撞这条路由");
+    assert.deepEqual(await run(other), [200, "picky:" + other], "同路由的其他模型照常使用");
+    assert.deepEqual(core.breakerSnapshot(), [], "内容拒答不得熔断整条路由");
+    releases.pop()();
+    assert.deepEqual(await run(), [502, bad], "只剩这一条时仍要尝试，不能直接报无路可走");
+    refuse = false;
+    assert.deepEqual(await run(), [200, bad]);
+    assert.equal(core.contentRefusalMs("picky", MODEL), 0, "成功后清除暂停");
+    refuse = true;
+    releases.push(add("steady", 2));
+    core.releaseLatchesForRoute("picky");
+    assert.deepEqual(await run(), [200, bad, good], "清零后重新从第一次算起");
+    const events = readFileSync(join(home, ".pool-route.log"), "utf8").trim().split("\n").map(line => JSON.parse(line))
+      .filter(row => row.route === "picky");
+    assert.deepEqual(events.filter(row => row.ev === "content-pause").map(row => [row.poolModel, row.pauseMs]), [[MODEL, 180000]]);
+    assert.equal(events.filter(row => row.ev === "attempt" && row.probe === "content-refusal").length, 2, "日志能区分试探和正常尝试");
+  } finally {
+    releases.forEach(release => release());
+  }
+}
+
 // 真正的本地 HTTP → Trae 首帧解析 → 回环 shim → 积分池，覆盖旧版包装与两种上游排期。
 async function traeThrottle(shim, core, limited) {
   const { createTraeClient, createTraeShim } = await import("../../lib/providers/trae/index.js");
@@ -536,6 +643,11 @@ export async function check({ home, core }) {
   await refusalScope(shim, core);
   await traeThrottle(shim, core, limited);
   console.log("[batch1] model permission, ordinary 403, account restriction, retry-after, automatic fallback: PASS");
+  await streamQuotaFrames(shim, core);
+  await defaultEffort(core);
+  console.log("[batch1] quota frames vs. text mentioning rate limit, default effort: PASS");
+  await contentRefusal(shim, core, home);
+  console.log("[batch1] content refusal: single, repeated, other model, last resort, reset on success: PASS");
   await complete(shim, core, home);
   await disconnect(shim, core, false);
   await disconnect(shim, core, true);

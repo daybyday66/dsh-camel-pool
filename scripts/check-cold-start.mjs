@@ -112,7 +112,7 @@ async function run() {
     process.env.DSH_PORT = "1"; // socket 没有 localPort 时仍应优先用请求的 Host。
   }
   if (scenario === "memory") process.env.DSH_POOL_SHIM_TOKEN = "random";
-  if (scenario === "empty") process.env.DSH_POOL_FETCH_RESCUE = "0";
+  if (scenario === "memory") process.env.DSH_POOL_FETCH_RESCUE = "1";
   const originalFetch = globalThis.fetch;
   const outbound = [];
   const connect = Socket.prototype.connect;
@@ -163,7 +163,8 @@ async function run() {
       assert.equal(globalThis.fetch, originalFetch);
     }
     plugin.apply(ctx);
-    if (scenario === "empty") assert.equal(globalThis.fetch, originalFetch);
+    // 默认不得接管宿主的全局 fetch，只有显式开启才安装（卸载后的还原在最后断言）。
+    assert.equal(globalThis.fetch === originalFetch, scenario !== "memory", scenario);
     assert.ok(existsSync(auth));
     if (before !== undefined) assert.equal(readFileSync(registry, "utf8"), before);
     else assert.equal(parse(registry).version, 1);

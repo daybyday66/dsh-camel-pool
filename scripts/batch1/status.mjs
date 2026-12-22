@@ -65,7 +65,7 @@ export async function check({ core, provider, adapter, prefs, routes, events }) 
   core.unregisterPoolRoute("cold-a");
   core.unregisterPoolRoute("cold-b");
   const base = {
-    status: "signed-out", provider: "dsh-pool", nickname: "积分池", patch: "ux-v76", active: true,
+    status: "signed-out", provider: "dsh-pool", nickname: "积分池", patch: "ux-v77", active: true,
     credits: { total: 0, accounts: [] }, models: [],
     pool: { order: "credits-first", voucherFirst: false, mergeModels: true, costFirst: false,
       supportsRouteRefresh: true, burnFirst: [], routes: [], latches: {}, balance: [], broken: [] },

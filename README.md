@@ -356,7 +356,7 @@ registerPoolRoute({
 | --- | --- |
 | `DSH_PORT`、`DSH_WEB_URL` | 通常从当前面板请求取得端口。无请求上下文时可指定端口或回环 HTTP 地址，支持 IPv6（如 `http://[::1]:8123`）。WorkBuddy 登录脚本另支持 `--port` |
 | `DSH_POOL_SHIM_PORT`、`DSH_POOL_SHIM_TOKEN` | 本机池代理默认优先使用 5850，占用时改用动态端口，设 0 可直接分配。默认生成并复用独立随机令牌，设 `DSH_POOL_SHIM_TOKEN=random` 时仅在内存中生成，不写入或更新 `.pool-shim.json`。依赖该文件的外部工具请使用默认模式 |
-| `DSH_POOL_FETCH_RESCUE=0` | 关闭插件安装的全局 fetch 重试包装。默认模式会在最后一个实例卸载时解除包装。渠道自身的直连逻辑仍保留 |
+| `DSH_POOL_FETCH_RESCUE=1` | 额外接管宿主的全局 `fetch`，代理连不上时改走直连。默认不接管，插件自己的请求始终直连，不受影响。开启后会在最后一个实例卸载时解除 |
 | `WORKBUDDY<N>_AUTH_FILE`、`QODERCN_PAT` | 可选账户凭据。WorkBuddy 按槽号指定文件，例如 `WORKBUDDY1_AUTH_FILE`，Qoder 也可使用面板导入 |
 | `DSH_TRAE_DATA_ROOT`、`DSH_TRAE_INSTALL_DIR` | Trae 桌面数据目录的父目录、非标准安装目录。导出模型目录优先用内置 SQLite，缺失时尝试 Python，再回退到内置模型 |
 | `DSH_DOUBAO_BROWSER`、`DSH_DOUBAO_PROFILE`、`DSH_DOUBAO_CDP_PORT` | 豆包工作可指定 Edge、Chrome 或 Chromium 可执行文件、专属浏览器目录和调试端口 |

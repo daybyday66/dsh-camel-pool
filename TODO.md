@@ -1,21 +1,25 @@
 # 驼峰开发看板
 
-更新于 2026-12-22 · 1.0.36（ux-v76）Trae 推理恢复与 WPS 灵犀增强已提交并同步至 GitHub main · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
+更新于 2026-12-22 · 1.0.37（ux-v77）内容拒答暂停、POST 防重发与同步脚本加固已实现并通过离线验收，提交与同步状态以 Git main 为准 · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
 
 ## 下次从这里开始
 
-1.0.36（ux-v76）Trae 推理 `X-Device-Id` 修复已完成宿主重启与池入口复测（`trae`、`trae2` 均 `attempt → served` 返回 `OK` 与 `[DONE]`），`check-trae-inference.mjs` 已接入 `npm run check`。下一步：在已加载 `ux-v76` 的桌面端继续核对 **WPS 灵犀渠道**（UI 卡片与模型选择器人工核验）以及 **宿主交互** 验收项。
+先在桌面端热重载或重启插件，打开 `GET /plugins/dsh-pool/status`，确认 `patch` 为 `ux-v77`。然后正常使用 CodeArts，查 `.pool-route.log`：连续两次 `stream-content_filter` 后应出现 `content-pause`，随后同一模型先走其他路由。同时继续核对 **WPS 灵犀渠道**（UI 卡片与模型选择器）和 **宿主交互** 验收项。
 
 ## 正在做
 
 - [ ] **WPS 灵犀渠道并入积分池**　已实现并真机验证桥接与池代理全链路（流式 / 非流式 / `hindsight-auto` 聚合），`npm run check` 全绿，本机 `connect-channels.json` 与 `connect-auth/lingxi.key` 已就位。剩余：桌面端 UI 卡片与模型选择器人工核验。
-- [ ] **宿主交互**　待在已加载 ux-v76 的桌面实例核对单路刷新、真机预测、受限提示（429 / Retry-After）、未知余额卡片及七日健康度。等待正常使用产生的请求，再核对实际选路和到期恢复。
+- [ ] **宿主交互**　待在已加载 ux-v77 的桌面实例核对单路刷新、真机预测、受限提示（429 / Retry-After）、未知余额卡片及七日健康度。等待正常使用产生的请求，再核对实际选路和到期恢复。
 
 ## 暂停
+
+- [ ] **Trae 偶发 429**　只读核验结论：设备号修复有效，仍有少量上游拒绝，暂不改代码。12-22 修复加载前两槽共 62 次 429，加载后 6 次全部成功；17:38 `trae` 有 2 个同时发出的请求被上游拒绝（都有实际往返，不是本地冷却拦截）。样本太少，分不清是真限流还是并发触发。继续条件：修复后再积累约 30 次 `attempt`，按「是否并发」分组看 429 比例，并发明显偏高再给 Trae 加单路并发上限。
 
 - [ ] **渠道和模型列表**　WorkBuddy 槽位、错误分类、模型合并及排序已有离线断言，待宿主验收。本轮开始时工作区已干净。
 
 ## 验收
+
+1.0.37（ux-v77）：`npm run check` 在带与不带宿主 0.3.0-rc.4 依赖两种环境下均通过（49 秒），`check:imports`、`check:structure`、`verify:gate`、`verify:authless` 通过。内容拒答、流内额度帧、默认思考档均经真实回环代理验证；POST 重发用本机套接字在收完请求体后断开复现，改前 2 次、改后 1 次；同步脚本用临时仓库和离线假 GitHub API 验证 10 个场景，旧脚本有 7 个不通过。全仓 123 个脚本扫描未定义标识符，改前 1 处、改后 0 处。未做：桌面实例加载新版后的真机验收、真实 CodeArts 拒答场景、macOS。
 
 1.0.36（ux-v76）：`npm run check` 全绿（新增 `check-trae-inference.mjs` 与 `check-lingxi.mjs`，并清理 `check-lingxi.mjs` 中的硬编码 UID）。Trae 恢复真机验收：直调 `createTraeClient`（`trae` 1506ms、`trae2` 1580ms）与重启宿主后经池代理 9130 入口两轮流式实测 `trae/deepseek-v4.1-flash`（首轮 `headerMs=873`，复测 `headerMs=670`）及 `trae2/deepseek-v4.1-flash`（首轮 `headerMs=660`，复测 `headerMs=562`）均返回 HTTP 200、正文 `OK`/`OK.` 与 `[DONE]`，`.pool-route.log` 全部记录 `attempt → served`，无 4011/伪限流；合并流量 `deepseek-v4.1-flash`（含 `effort=extra_high`）也已两次自然路由到 `route=trae` 并 `status=200` `served`。WPS 灵犀：14 个内置模型归一、推理档位映射、余额/分包/到期计算、签到解析与跨渠道并池合并均通过单元测试。
 
@@ -27,10 +31,18 @@
 
 ## 灵感池
 
+- 按近期成功率和首字耗时选路。
+- ESLint `no-undef` 与 CI，防止再出现未定义调用。
+- 拆分 `forwardChat` 和 `PoolCreditsPanel`。
+- 自定义路由支持单独设置代理。
+- 文档清理：`panel.js`、`trae/index.js` 提到不存在的 `export-connect-credentials.mjs`；白名单数量实际 30，README 写 26、`lib/index.js` 注释写 22；精简 README。
+- 渠道插件化（可选）。
 - 积分到期日历。
 - 新渠道候选和旧自定义渠道去留，等确定优先级后再安排。
 
 ## 最近完成
+
+- [x] 2026-12-22　**稳定性六项**　1.0.37 / ux-v77 已实现并通过离线验收。内容拒答按「路由 + 模型」暂停（2 次起，3 分钟后升到 5 分钟）、POST 只在确定没发出时重试且默认不接管全局 `fetch`、同步脚本不再覆盖远端并限定 `main` 与推前自检、补回默认思考档、流内额度错误按帧解析、Trae 429 只读核验。见[发布记录](./CHANGELOG.md)。桌面实例待重载。
 
 - [x] 2026-12-22　**Trae 渠道恢复**　1.0.36 / ux-v76 已实现、验证、提交并同步。旧 `/api/agent/v3/llm_utils_chat` 仍可用，根因是池把 16 位 OAuth 注册设备号直接用作推理端 `X-Device-Id` 触发上游伪限流 4011；新增 `traeInferenceDeviceId(userId)` 派生稳定 15 位标识，保留认证设备/密钥与续期链路。新增 `scripts/check-trae-inference.mjs` 并接入 `npm run check`；直调客户端与重启宿主后的池入口（`trae`/`trae2`）均 `attempt → served` 返回 `OK` 与 `[DONE]`。
 
@@ -39,5 +51,3 @@
 - [x] 2026-12-21　**逐路模型实测与限流/等头优化**　1.0.34 / ux-v74 已实现并验证。桌面 `ux-v73` 完成 7 路由 / 26 模型 / 84 组合实测（44 OK、8 Trae 限流、32 本地冷却未验证；6 个慢组合复测首字 1.01–3.46s；1 次 DuMate 瞬时断连重试成功）。修复 Trae HTTP 429 与首帧限流保留为 429 及 `Retry-After`（兼容旧 502 包装），后台续期仅解除 `auth` 熔断，全限流时直接返回 429 与最早重试秒数，有可用备选时响应头等待由 120s 缩至 20s 并记录 `headerMs`/`probeMs`。已通过 `npm run check`、隔离回放及 4 路流式验证，桌面端待重载/重启加载 ux-v74。
 
 - [x] 2026-12-21　**到期明细与路由容错**　1.0.33 / ux-v73 已实现并通过离线验收。见[发布记录](./CHANGELOG.md)，提交与同步状态以 Git main 为准。桌面实例待重启核验。
-
-- [x] 2026-12-20　**小浣熊 60 分钟滚动开窗闸门与重启日志预热**　根据 `.pool-route.log` 全量统计（9/9 次 `200109` 发生在滚动 60m 第 51 次请求，3/3 次 `200113` 发生在滚动 1m 第 14 次），在池层扩展多窗口开窗闸门（`route.openWindows`）与最长窗口保留、`registerPoolRoute` 注册长窗口路由时从 `.pool-route.log` 尾部回填 `attempt` 时间戳，并在小浣熊路由增加默认 `45 次/60 分钟` 滚动上限（保留 `8 次/60 秒` 短窗，环境变量可调可关）。待热重载并观察本轮 3 小时上游受限到期后的表现。
