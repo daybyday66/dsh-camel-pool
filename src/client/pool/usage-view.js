@@ -98,7 +98,7 @@
 				const risk = balance > 0 && Number.isFinite(expiry) && (expiry < result.end || expiry - now <= 3 * dayMs);
 				if (risk) expiryRisk = true;
 				const expiryText = risk ? (route.expiryEstimated ? t('expiryEstimated') + ' ' : '') +
-					t('forecastExpiry', { date: date(expiry) }) : '';
+					t('forecastExpiry', { date: date(expiry - 1) }) : '';
 				return h('div', { key, className: 'dcp-forecast__row' },
 					h('div', { className: 'dcp-route-card__line' },
 						h('span', { className: 'dcp-row__name' }, route.displayName || key),
@@ -150,7 +150,9 @@
 			sub ? h('div', { className: 'dcp-usage__stat-sub' }, sub) : null);
 		const inTok = Number(w.tokens && w.tokens.input) || 0;
 		const cacheTok = Number(w.tokens && w.tokens.cacheRead) || 0;
-		const cacheHit = (inTok + cacheTok) > 0 ? Math.round((cacheTok / (inTok + cacheTok)) * 100) : null;
+		// OpenAI 口径的输入已含缓存读取，只有读取量超过输入时才说明上游把两者分开报。
+		const promptTok = cacheTok > inTok ? inTok + cacheTok : inTok;
+		const cacheHit = promptTok > 0 ? Math.round((cacheTok / promptTok) * 100) : null;
 		const reqOk = Number(w.served) || 0;
 		const reqFail = Number(w.failed) || 0;
 		const reqRate = (reqOk + reqFail) > 0 ? Math.round((reqOk / (reqOk + reqFail)) * 100) : null;

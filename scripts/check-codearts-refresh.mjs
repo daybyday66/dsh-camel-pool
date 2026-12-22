@@ -278,6 +278,30 @@ try {
     assert.equal(localRows[0].refreshErrorKind, 'unknown_timeout')
   })
 
+  await test('CodeArts 用量账本：重启后先读旧账再记账，不清零也不覆盖历史', async () => {
+    const home = fs.mkdtempSync(path.join(tmp, 'ledger-'))
+    const file = path.join(home, '.codearts-usage.json')
+    const key = (ms) => { const d = new Date(ms); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-') }
+    const now = Date.now(), today = key(now), before = key(now - 3 * 86400000)
+    const day = (requests) => ({ models: { m: { requests } }, accounts: { [id]: { requests } } })
+    fs.writeFileSync(file, JSON.stringify({ version: 1, days: { [before]: day(30), [today]: day(14) } }))
+    const saved = process.env.DSH_HOME
+    process.env.DSH_HOME = home
+    try {
+      const ledger = await import('../lib/providers/codearts/credits.js')
+      ledger.noteRequest(id, 'm') // 冷启动第一笔，此时旧文件还没读完
+      await ledger.usageReady()
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(ledger.usageSnapshot().today.requests, 15)
+      await ledger.usageTracker().flush()
+      const { days } = JSON.parse(fs.readFileSync(file, 'utf8'))
+      assert.deepEqual([days[before].models.m.requests, days[today].models.m.requests], [30, 15])
+    } finally {
+      if (saved === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = saved
+    }
+  })
+
   await test('IAM 强刷只绕过 connect 退避；积分仅用新 STS 重放一次', async () => {
     const { forcedRefreshBackoffOptions } = await import('../lib/providers/codearts/refresh-policy.js')
     const { fetchAccountCreditsWithIamRetry } = await import('../lib/providers/codearts/credits.js')

@@ -216,6 +216,7 @@
 		'.dcp-forecast summary:hover{color:var(--cp-text-1)}',
 		'.dcp-forecast__row{padding:8px 0;border-bottom:1px solid var(--cp-border-2)}',
 		'.dcp-forecast__row:last-child{border-bottom:0}',
+		'.dcp-forecast details>.dcp-usage__muted{margin-top:8px}',
 		'.dcp-usage__muted{font-size:var(--cp-size-body,12px);color:var(--cp-text-3);font-variant-numeric:tabular-nums}',
 		'.dcp-usage__bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
 		'.dcp-usage__range{margin-left:auto;font-size:var(--cp-size-caption,11px);color:var(--cp-text-3);font-variant-numeric:tabular-nums}',

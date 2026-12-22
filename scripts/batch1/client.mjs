@@ -74,10 +74,10 @@ function classicScript() {
 function configPage() {
   const h = (type, props, ...children) => ({ type, props: { ...props, children: children.length ? children.flat(9) : props?.children } });
   const dicts = {};
-  let Config, entry, tab;
+  let Config, entry, tab, rows;
   const react = {
     Component: class {}, createElement: h, jsx: h, jsxs: h, Fragment: "fragment",
-    useState: initial => [tab ?? initial, () => {}], useEffect() {}, useRef: current => ({ current }), useCallback: fn => fn,
+    useState: initial => [tab ?? initial ?? rows, () => {}], useEffect() {}, useRef: current => ({ current }), useCallback: fn => fn,
   };
   const realm = vm.createContext({ __ModuleLoader__: { load: value => { entry = value; } }, console });
   vm.runInContext("window = self = globalThis", realm);
@@ -100,7 +100,31 @@ function configPage() {
   const cards = all(page.type(page.props)).filter(node => node.props?.variant);
   assert.equal(cards.length, 2);
   for (const { props } of cards) assert.match(props.t(props.variant.titleKey), /^WorkBuddy /);
-  console.log("[batch1] bundle config page: 4 tabs, WorkBuddy uses its own copy: PASS");
+  // 认证行：能粘贴的给粘贴提示，凭据来自别处的说明去哪登录，只有真的不知道落点才警告。
+  let layer = render("auth"), section;
+  while (!(section = layer.find(node => node.type?.name === "AuthSection"))) {
+    const wrapper = layer.find(node => node.props?.section === "auth");
+    layer = all(wrapper.type(wrapper.props));
+  }
+  rows = [
+    { id: "workbuddy9", kind: "workbuddy", writable: true },
+    { id: "dumate", kind: "dumate", configured: true, state: "signed-in", targetPath: null },
+    { id: "codearts", kind: "codearts", configured: true, state: "signed-in", source: "/demo/accounts.json" },
+    { id: "free", kind: "custom", configured: true, authless: true },
+    { id: "lost", kind: "custom", configured: true },
+  ];
+  const authRows = all(section.type(section.props)).filter(node => node.type?.name === "AuthRow");
+  rows = undefined;
+  const hints = Object.fromEntries(authRows.map(node => {
+    const tree = all(node.type(node.props)), text = item => item.props.children.join("");
+    return [node.props.row.id, tree.filter(item => /dshc-(?:path|ellipsis|note)/.test(item.props?.className)).map(item => text(item) + (/dshc-warn/.test(item.props.className) ? " !" : ""))];
+  }));
+  const zh = dicts[loaderId].zh;
+  assert.deepEqual(hints, {
+    workbuddy9: [zh.authSlotHint], dumate: [zh.authManagedClient], codearts: ["/demo/accounts.json", zh.authManagedCodearts],
+    free: [zh.authManagedNone], lost: [zh.authNoTarget + " !"],
+  });
+  console.log("[batch1] bundle config page: 4 tabs, WorkBuddy uses its own copy, auth hints match the source: PASS");
 }
 
 // 现存全局例外的完整规则指纹（含值）。浅色 40 项、深色 38 项，仅 --cp-*。

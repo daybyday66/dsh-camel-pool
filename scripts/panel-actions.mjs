@@ -1,7 +1,7 @@
 // 驱动真实面板按钮和挂载回调。剪贴板、时钟、接口均在客户端 VM 内模拟。
 export async function checkPanelActions({ sandbox, reactMock, render, renderSidebar, nodes, textOf, byClass, ok }) {
   const doc = {
-    provider: "dsh-pool", patch: "ux-v78", credits: { total: 125, accounts: [] },
+    provider: "dsh-pool", patch: "ux-v79", credits: { total: 125, accounts: [] },
     pool: { routes: [{ key: "alpha", remaining: 125 }, { key: "beta", remaining: 125, includedInTotal: false }] },
     models: [{ id: "model-a", name: "测试模型", routes: ["alpha", "beta"] }],
   };
@@ -123,6 +123,10 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
   ok("部分坏行不妨碍有效用量展示", byClass(renderUsage({ windows: { day: {
     platforms: [null, { name: "alpha", requests: 2, models: [null] }], tokens: { total: 480 }
   } }, trend: [null] }), "dcp-usage__stat").length > 0);
+  const hitRate = tokens => textOf(byClass(renderUsage({ windows: { day: { tokens } } }), "dcp-usage__stat").at(-1));
+  ok("缓存命中率按输入已含缓存计算，分开上报的也不超过 100%",
+    hitRate({ input: 200, output: 9, cacheRead: 160 }).includes("80%") &&
+    hitRate({ input: 40, output: 9, cacheRead: 160 }).includes("80%"), hitRate({ input: 200, output: 9, cacheRead: 160 }));
   tab("overview");
   button("复制摘要").props.onClick();
   await tick();
@@ -258,6 +262,11 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
   nodes(draw()).find(n => n.props?.["aria-label"] === "清除筛选").props.onClick();
   ok("清除筛选可回到全部分包", byClass(draw(), "dcp-row").length === 3);
   tab("overview");
+  const midnight = "2030-12-31T16:00:00Z";
+  result = { ...doc, pool: { routes: [{ key: "alpha", remaining: 100, expiry: midnight, expirySource: "upstream" }] } };
+  await reloadStatus();
+  ok("今晚零点到期写成今天 24:00，不写成明天", textOf(expiry()[0]).includes("今天12-31 24:00") &&
+    textOf(byClass(draw(), "dcp-route-card__top")[0]).includes("到期 12-31 24:00"), textOf(expiry()[0]));
   now = current;
   result = cooling(6000);
   await reloadStatus();

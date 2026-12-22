@@ -688,7 +688,7 @@
 			const ms = toEpochMs(r?.expiry);
 			if (!Number.isFinite(ms)) return null;
 			const day = value => Math.floor((value + 28800000) / 86400000);
-			const days = day(ms) - day(now);
+			const days = day(ms - 1) - day(now); // 零点整到期算在前一天
 			const relative = ms <= now ? t('expiryPast') : days === 0 ? t('expiryToday') :
 				days === 1 ? t('expiryTomorrow') : t('expiryDays', { n: days });
 			const source = r.expiryEstimated ? t('expiryEstimated') : r.expirySource === 'operator-registry'

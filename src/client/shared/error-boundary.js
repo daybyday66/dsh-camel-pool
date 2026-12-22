@@ -81,7 +81,9 @@
 		// 只用 UTC 算术，避免宿主时区或缺少 Intl 时区数据导致跨日。
 		function creditClock(ms, compact = false, now = Date.now()) {
 			if (!Number.isFinite(ms) || ms <= 0 || ms >= 253402271999999) return '';
-			const text = new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+			// 零点整写成前一天的 24:00。「12-23 00:00 到期」其实今晚就作废，容易被当成明天还能用。
+			const text = (ms + 8 * 3600000) % 86400000 === 0 ? shanghaiDateStr(ms - 1) + ' 24:00'
+				: new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
 			return compact && text.slice(0, 4) === shanghaiDateStr(now).slice(0, 4) ? text.slice(5) : text;
 		}
 

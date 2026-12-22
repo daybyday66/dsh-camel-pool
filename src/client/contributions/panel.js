@@ -495,7 +495,14 @@
 			const configured = row.configured === true;
 			const disabled = row.disabled === true;
 			const canWrite = row.writable === true;
-			const path = row.targetPath === null || row.targetPath === undefined ? row.source ?? "" : row.targetPath;
+			// 不能粘贴不等于没配好：这些渠道的凭据来自别处，说清楚去哪里登录。
+			const managed = canWrite ? "" : row.authless === true ? t("authManagedNone")
+				: row.kind === "codearts" ? t("authManagedCodearts")
+				: row.kind === "doubao" ? t("authManagedDoubao")
+				: ["dumate", "xiaohuanxiong"].includes(row.kind) ? t("authManagedClient") : "";
+			const path = (configured && (row.targetPath ?? row.source)) || "";
+			const hint = managed || t(canWrite ? "authSlotHint" : "authNoTarget");
+			const warn = !canWrite && !managed ? " dshc-warn" : "";
 			const small = (label, onClick, extra) => h("button", { type: "button", className: "dshc-btn dshc-btn--ghost dshc-btn--sm", disabled: busy === true, onClick, ...extra }, label);
 			return h("div", { className: disabled ? "dshc-row dshc-row--off" : "dshc-row" },
 				h("span", { className: `dshc-dot dshc-dot--${signedIn && !disabled ? "ok" : "off"}`, "aria-hidden": "true" }),
@@ -523,7 +530,7 @@
 										disabled: busy === true, onClick: () => setOpen((value) => !value),
 									}, open ? t("authCollapse") : configured ? t("authPaste") : t("authAdd")) : null)),
 					h("div", { className: "dshc-row__meta" },
-						h("span", { className: configured ? "dshc-path" : "dshc-ellipsis", title: configured ? path : undefined }, configured ? path : t("authSlotHint")),
+						h("span", { className: path ? "dshc-path" : "dshc-ellipsis" + warn, title: path || hint }, path || hint),
 						h("span", { className: "dshc-row__acts" },
 							renaming === true ? null : small(t("authRename"), onRenameToggle),
 							configured ? small(disabled ? t("channelEnable") : t("channelDisable"), () => onAction(disabled ? "enable" : "disable", row)) : null,
@@ -538,7 +545,7 @@
 								setConfirming(false);
 								onAction("delete", row);
 							}, { title: t("authDeleteWarn"), ...(confirming ? { className: "dshc-btn dshc-btn--danger dshc-btn--sm" } : {}) }))),
-					canWrite ? null : h("div", { className: "dshc-note dshc-warn" }, t("authNoTarget")),
+					canWrite || !path ? null : h("div", { className: "dshc-note" + warn }, hint),
 					open && canWrite
 						? h("div", { className: "dshc-field dshc-field--top" },
 								h("textarea", { value: draft, placeholder: row.hint ?? "", "aria-label": t("authPaste"), rows: 3, className: "dshc-input dshc-input--area", onChange: (event) => onChange(event.target.value) }),
@@ -1255,6 +1262,10 @@
 			authSignedIn: "已登录",
 			authSignedOut: "未登录",
 			authNoTarget: "该渠道的凭据落点不可知（对应环境变量没设），请用导出脚本或改 compose",
+			authManagedCodearts: "账号在「CodeArts」标签里登录和管理",
+			authManagedClient: "凭据取自本机客户端，在客户端登录即可，无需粘贴",
+			authManagedDoubao: "在「渠道」标签点「打开登录窗口」登录，无需粘贴",
+			authManagedNone: "匿名线路，无需密钥",
 			authSave: "保存",
 			authSaving: "写入中…",
 			authSaved: "已保存",
@@ -1378,6 +1389,10 @@
 			authSignedIn: "signed in",
 			authSignedOut: "signed out",
 			authNoTarget: "This channel's credential path is unknown (its env var is unset); use the export script or change compose",
+			authManagedCodearts: "Sign in and manage accounts in the CodeArts tab",
+			authManagedClient: "Read from the local client; sign in there, nothing to paste",
+			authManagedDoubao: "Sign in from the Channels tab; nothing to paste",
+			authManagedNone: "Anonymous endpoint, no key needed",
 			authSave: "Save",
 			authSaving: "Writing…",
 			authSaved: "Saved",
