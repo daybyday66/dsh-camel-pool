@@ -25,7 +25,7 @@
 		    pause: '暂停', resume: '恢复', pin: '置顶', unpin: '取消置顶',
 		    refresh: '刷新',
 		    noAccounts: '还没有账号，先用华为云账号登录或粘贴 token', modelCount: '可用模型',
-		    accountCount: '账号数', expireAt: '到期 {time}', basic: '基础包', bonus: '赠送包',
+		    accountCount: '账号数', planEnd: '套餐周期至 {time}', todayExpiring: '{amount} 积分 {time} 到期', basic: '基础包', bonus: '赠送包',
 		    onDemand: '按需包', stale: '凭据待续期', paused: '已暂停', pinned: '已置顶',
 		    error: '读取失败', busy: '处理中…', close: '关闭', loggingIn: '登录链接准备中…',
 		    oauthStarted: '已打开登录页，请完成授权', reqTimeout: '请求超时',
@@ -42,7 +42,7 @@
 		    logoutAllConfirm: 'Confirm sign out all', cancel: 'Cancel',
 		    pause: 'Pause', resume: 'Resume', pin: 'Pin', unpin: 'Unpin', refresh: 'Refresh',
 		    noAccounts: 'No accounts yet', modelCount: 'Models', accountCount: 'Accounts',
-		    expireAt: 'Expires {time}', basic: 'Basic', bonus: 'Bonus', onDemand: 'On-demand',
+		    planEnd: 'Plan period ends {time}', todayExpiring: '{amount} credits expire {time}', basic: 'Basic', bonus: 'Bonus', onDemand: 'On-demand',
 		    stale: 'Credential stale', paused: 'Paused', pinned: 'Pinned', error: 'Read failed', busy: 'Working…',
 		    close: 'Close', loggingIn: 'Preparing login…', oauthStarted: 'Login page opened', reqTimeout: 'Request timed out',
 		  };
@@ -239,6 +239,8 @@
 		      const totN = cr && cr.total !== undefined ? Number(cr.total) : NaN;
 		      const pctW = Number.isFinite(remN) && Number.isFinite(totN) && totN > 0 ? Math.max(0, Math.min(100, (remN / totN) * 100)) : -1;
 		      const expStr = cr && (cr.expireAt || cr.endTimeMs || cr.endTime) ? clock(cr.expireAt || cr.endTimeMs || cr.endTime) : '';
+		      const soonMs = cr ? Date.parse(cr.todayExpiringAt) : NaN;
+		      const soonStr = Number(cr && cr.todayExpiring) > 0 && soonMs > Date.now() ? t('todayExpiring', { amount: fmt(cr.todayExpiring), time: creditClock(soonMs, true) }) : '';
 		      const accErr = (a.refreshError && String(a.refreshError)) || (cr && cr.error && String(cr.error)) || '';
 		      const pill = function (key, tone) { return h('span', { className: 'dshc-pill' + (tone ? ' dshc-pill--' + tone : '') }, t(key)); };
 		      const stopConfirm = function () {
@@ -254,7 +256,8 @@
 		        accErr !== '' ? h('div', { className: 'dshc-note dshc-err', title: accErr }, plainError(accErr)) : null,
 		        h('div', { className: 'dca-acc__meta' },
 		          pctW >= 0 ? h('span', { className: 'dshc-bar', 'aria-hidden': 'true' }, h('span', { className: pctW <= 10 ? 'dshc-bar__fill dshc-bar__fill--low' : 'dshc-bar__fill', style: { width: pctW + '%' } })) : null,
-		          expStr !== '' ? h('span', null, t('expireAt', { time: expStr })) : null,
+		          soonStr !== '' ? h('span', { className: 'dshc-warn' }, soonStr) : null,
+		          expStr !== '' ? h('span', null, t('planEnd', { time: expStr })) : null,
 		          h('span', { className: 'dca-end' },
 		            button(a.paused ? t('resume') : t('pause'), function () { act('pause', { account: a.id, paused: !a.paused }); }, SMALL),
 		            button(a.pinned ? t('unpin') : t('pin'), function () { act('pin', { account: a.id, pinned: !a.pinned }); }, SMALL),

@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CodeartsAccountRefresher } from '../lib/providers/codearts/account-refresh.js'
-import { dailyExpiringOfRow } from '../lib/providers/codearts/index.js'
+import { dailyExpiringOfRow, todayExpiryOfRow } from '../lib/providers/codearts/index.js'
 import { atomicWriteText } from '../lib/providers/codearts/file-lock.mjs'
 import { classifyRefreshError, classifyUiError, credentialMaterial, hasNewSts } from '../lib/providers/codearts/refresh-policy.js'
 import * as engine from '../lib/providers/codearts/engine.js'
@@ -441,6 +441,16 @@ try {
       }, dayEndMs),
       200,
     )
+  })
+
+  await test('设置页的当天到期与积分池同一时间点，烧完或没有当天桶时不显示', () => {
+    const at = '2026-12-11T16:00:00.000Z'
+    const row = (remain) => ({ endTimeMs: Date.UTC(2027, 0, 3, 15, 59, 59), expiring: 100,
+      bonus: { size: 100, remain, expiring: 100 }, checkin: { claimedToday: true, amount: 100 } })
+    assert.deepEqual(todayExpiryOfRow(row(37.456), at), { todayExpiring: 37.46, todayExpiringAt: at })
+    assert.deepEqual(todayExpiryOfRow(row(0), at), {})
+    assert.deepEqual(todayExpiryOfRow(row(100), undefined), {})
+    assert.deepEqual(todayExpiryOfRow(undefined, at), {})
   })
 
   console.log('[codearts-refresh] ALL ' + passed + ' GROUPS PASSED (' + ROOT + ')')
