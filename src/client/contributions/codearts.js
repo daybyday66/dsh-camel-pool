@@ -236,7 +236,7 @@
 		    const accountRows = authAccounts.map(function (a, i) {
 		      const cr = creditById.get(String(a.id || '')) || creditById.get(String(a.userId || '')) || creditById.get(String(a.label || ''));
 		      const remN = cr && cr.remain !== undefined ? Number(cr.remain) : NaN;
-		      const totN = cr && cr.total !== undefined ? Number(cr.total) : NaN;
+		      const totN = cr ? Number(cr.size ?? cr.total) : NaN; // 接口的账号行用 size 表示总额
 		      const pctW = Number.isFinite(remN) && Number.isFinite(totN) && totN > 0 ? Math.max(0, Math.min(100, (remN / totN) * 100)) : -1;
 		      const expStr = cr && (cr.expireAt || cr.endTimeMs || cr.endTime) ? clock(cr.expireAt || cr.endTimeMs || cr.endTime) : '';
 		      const soonMs = cr ? Date.parse(cr.todayExpiringAt) : NaN;

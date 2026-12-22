@@ -1,7 +1,7 @@
 // 驱动真实面板按钮和挂载回调。剪贴板、时钟、接口均在客户端 VM 内模拟。
 export async function checkPanelActions({ sandbox, reactMock, render, renderSidebar, nodes, textOf, byClass, ok }) {
   const doc = {
-    provider: "dsh-pool", patch: "ux-v82", credits: { total: 125, accounts: [] },
+    provider: "dsh-pool", patch: "ux-v83", credits: { total: 125, accounts: [] },
     pool: { routes: [{ key: "alpha", remaining: 125 }, { key: "beta", remaining: 125, includedInTotal: false }] },
     models: [{ id: "model-a", name: "测试模型", routes: ["alpha", "beta"] }],
   };

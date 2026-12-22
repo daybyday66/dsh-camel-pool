@@ -116,8 +116,8 @@ function configPage() {
   };
   assert.deepEqual(["The operation was aborted due to timeout", "fetch failed", "HTTP 503", "runtime out of memory"].map(catalogNote),
     ["请求超时", "连接失败", "HTTP 503", "runtime out of memory"].map(text => "上次更新失败：" + text));
-  // CodeArts 账号行：套餐周期和当天作废的积分是两个日期，过了时间点就不再提示。
-  const accountDates = (credit) => {
+  // CodeArts 账号行，按接口真实字段渲染（总额是 size，不是 total）。
+  const accountRow = (credit) => {
     const doc = { codearts: { credits: { accounts: [{ id: "a1", remain: 100, expireAt: "2099-01-03", ...credit }] } }, codeartsAuth: { accounts: [{ id: "a1", label: "demo" }] } };
     react.useSyncExternalStore = () => ({ doc, error: "" });
     try {
@@ -126,9 +126,19 @@ function configPage() {
         next = layer.find(node => typeof node.type === "function" && /SettingsCard|SettingsBody/.test(node.type.name)) ?? assert.fail("CodeArts page not rendered");
         layer = all(next.type(next.props));
       }
-      return layer.find(node => node.props?.className === "dca-acc__meta").props.children.filter(node => node?.type === "span" && typeof node.props.children?.[0] === "string").map(node => node.props.children[0]);
+      const texts = node => typeof node === "string" ? [node] : [].concat(node?.props?.children ?? []).flatMap(texts);
+      const cls = name => layer.find(node => node.props?.className === name);
+      return {
+        amount: texts(cls("dca-acc__num")).join(""),
+        bar: layer.find(node => /dshc-bar__fill/.test(node.props?.className))?.props.style.width,
+        dates: cls("dca-acc__meta").props.children.filter(node => node?.type === "span").flatMap(node => node.props.className === "dca-end" ? [] : texts(node)),
+      };
     } finally { delete react.useSyncExternalStore; }
   };
+  const accountDates = credit => accountRow(credit).dates;
+  const quota = credit => { const { amount, bar } = accountRow(credit); return [amount, bar]; };
+  assert.deepEqual([{ size: 400 }, { size: 0 }, {}, { total: 200 }].map(quota), [["100 / 400", "25%"], ["100", undefined], ["100", undefined], ["100 / 200", "50%"]]);
+  // 套餐周期和当天作废的积分是两个日期，过了时间点就不再提示。
   assert.deepEqual(accountDates({ todayExpiring: 37.5, todayExpiringAt: "2098-12-22T16:00:00.000Z" }), ["37.5 积分 2098-12-22 24:00 到期", "套餐周期至 2099-01-03"]);
   assert.deepEqual(accountDates({ todayExpiring: 37.5, todayExpiringAt: "2020-12-22T16:00:00.000Z" }), ["套餐周期至 2099-01-03"]);
   assert.deepEqual(accountDates({}), ["套餐周期至 2099-01-03"]);
