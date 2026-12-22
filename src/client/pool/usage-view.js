@@ -10,24 +10,27 @@
 			if (!Array.isArray(rows)) return null;
 			const count = r => t('healthCount', { ok: fmt(r.served), total: fmt(r.served + r.failed) });
 			const routes = rows.filter(r => r && Array.isArray(r.days));
-			return react.createElement('div', { className: 'dcp-health' },
-				react.createElement('div', { className: 'dcp-sec__title dcp-usage__h3' }, t('healthTitle')),
-				react.createElement('div', { className: 'dcp-usage__muted' }, routes.length ? t('healthHint') : t('healthNone')),
-				routes.length ? react.createElement('div', { className: 'dcp-health__row dcp-health__head' },
-					react.createElement('span', { className: 'dcp-usage__plat-name' }, t('healthRoute')),
-					react.createElement('span', { className: 'dcp-health__days' }, ...routes[0].days.filter(Boolean).map(d =>
-						react.createElement('span', { key: d.date, title: d.date }, String(d.date).slice(-2)))),
-					react.createElement('span', { className: 'dcp-health__rate' }, t('healthRate'))) : null,
-				...routes.map(r => react.createElement('div', { key: r.key, className: 'dcp-health__row' },
-					react.createElement('span', { className: 'dcp-usage__plat-name', title: r.displayName || r.key }, r.displayName || r.key),
-					react.createElement('span', { className: 'dcp-health__days' }, ...r.days.filter(Boolean).map(d => {
-						const [tone, mark] = d.failed ? (d.served ? ['warn', '!'] : ['err', '×']) : (d.served ? ['ok', '✓'] : ['idle', '–']);
-						const label = d.date + ' · ' + (d.served || d.failed ? count(d) : t('healthNone'));
-						return react.createElement('span', { key: d.date, className: 'dcp-health__day dcp-rate-pill--' + tone,
-							title: label, role: 'img', 'aria-label': label }, mark);
-					})),
-					react.createElement('span', { className: 'dcp-health__rate' }, Number.isFinite(r.successRate)
-						? r.successRate + '% · ' + count(r) : t('healthNone')))));
+			const h = react.createElement;
+			return h('section', { className: 'dcp-sec dcp-health' },
+				h('div', { className: 'dcp-sec__head' }, h('h3', { className: 'dcp-sec__title' }, t('healthTitle'))),
+				h('div', { className: 'dcp-usage__muted' }, routes.length ? t('healthHint') : t('healthNone')),
+				routes.length ? h('div', { className: 'dcp-health__row dcp-health__head' },
+					h('span', { className: 'dcp-plat__name' }, t('healthRoute')),
+					h('span', { className: 'dcp-health__days' }, ...routes[0].days.filter(Boolean).map(d =>
+						h('span', { key: d.date, title: d.date }, String(d.date).slice(-2)))),
+					h('span', { className: 'dcp-health__rate' }, t('healthRate'))) : null,
+				...routes.map(r => {
+					const rate = Number.isFinite(r.successRate) ? r.successRate + '% · ' + count(r) : t('healthNone');
+					return h('div', { key: r.key, className: 'dcp-health__row' },
+						h('span', { className: 'dcp-plat__name', title: r.displayName || r.key }, r.displayName || r.key),
+						h('span', { className: 'dcp-health__days' }, ...r.days.filter(Boolean).map(d => {
+							const [tone, mark] = d.failed ? (d.served ? ['warn', '!'] : ['err', '×']) : (d.served ? ['ok', '✓'] : ['idle', '–']);
+							const label = d.date + ' · ' + (d.served || d.failed ? count(d) : t('healthNone'));
+							return h('span', { key: d.date, className: 'dcp-health__day dcp-health__day--' + tone,
+								title: label, role: 'img', 'aria-label': label }, mark);
+						})),
+						h('span', { className: 'dcp-health__rate', title: rate }, rate));
+				}));
 		}
 
 		// 余额快照决定可计入的钱包，账本只提供历史速率。共享槽各自记录直扣，
@@ -47,7 +50,7 @@
 				if (!wallets.has(key)) wallets.set(key, { key, route: r, balance: Math.max(0, balance), spent: 0 });
 			}
 			const h = react.createElement;
-			const title = h('div', { className: 'dcp-sec__title dcp-usage__h3' }, t('forecastTitle'));
+			const title = h('h3', { className: 'dcp-sec__title' }, t('forecastTitle'));
 			const muted = message => h('div', { className: 'dcp-usage__muted' }, message);
 			if (!wallets.size) return h('div', { className: 'dcp-forecast' }, title, muted(t('forecastNone')));
 			const owners = new Map(routes.filter(Boolean).map(r => [r.key, r.balanceOwner || r.key]));
@@ -72,6 +75,7 @@
 			const rows = [...wallets.values()];
 			const date = shanghaiDateStr;
 			const tag = message => h('span', { className: 'dcp-tag dcp-tag--warn' }, message);
+			const tags = (...items) => items.some(Boolean) ? h('div', { className: 'dcp-forecast__tags' }, ...items) : null;
 			function estimate(balance, spent) {
 				if (balance === 0) return { label: t('forecastEmpty') };
 				if (dayCount < 3) return { label: t('forecastWait') };
@@ -79,7 +83,7 @@
 				const avg = spent / dayCount;
 				const days = balance / avg;
 				const label = days > 365 ? t('forecastFar') : days < 0.1 ? t('forecastSoon')
-					: t('forecastDays', { n: fmt(Math.round(days * 10) / 10) });
+					: t('forecastDays', { n: fmt(days >= 10 ? Math.round(days) : Math.round(days * 10) / 10) });
 				const end = now + days * dayMs;
 				const rate = t('forecastDaily', { n: avg < 0.01 ? '<0.01' : fmt(avg) });
 				return { label, end, low: days <= 3, detail: days > 365 ? rate : rate + ' · ' + t('forecastEnd', { date: date(end) }) };
@@ -95,24 +99,24 @@
 				if (risk) expiryRisk = true;
 				const expiryText = risk ? (route.expiryEstimated ? t('expiryEstimated') + ' ' : '') +
 					t('forecastExpiry', { date: date(expiry) }) : '';
-				return h('div', { key, className: 'dcp-usage__plat' },
-					h('div', { className: 'dcp-usage__plat-head' },
-						h('span', { className: 'dcp-usage__plat-name' }, route.displayName || key),
-						h('strong', { className: 'dcp-row__num' }, result.label)),
+				return h('div', { key, className: 'dcp-forecast__row' },
+					h('div', { className: 'dcp-route-card__line' },
+						h('span', { className: 'dcp-row__name' }, route.displayName || key),
+						h('span', { className: 'dcp-row__num' }, result.label)),
 					muted([route.balanceOwner ? t('forecastShared') : '', left(balance), result.detail].filter(Boolean).join(' · ')),
-					result.low ? tag(t('forecastLow')) : null, risk ? tag(expiryText) : null);
+					tags(result.low ? tag(t('forecastLow')) : null, risk ? tag(expiryText) : null));
 			});
-			return h('div', { className: 'dcp-forecast dcp-usage__stat' }, title,
-				h('div', { className: 'dcp-usage__stat-value' }, total.label),
+			return h('section', { className: 'dcp-forecast' }, title,
+				h('div', { className: 'dcp-forecast__value' }, total.label),
 				muted([left(balance), t('forecastToday', { n: fmt(today) }), total.detail].filter(Boolean).join(' · ')),
-				total.low ? tag(t('forecastLow')) : null, expiryRisk ? tag(t('forecastRisk')) : null,
-				dayCount >= 3 ? muted(t('forecastBasis', { n: dayCount })) : null,
-				h('details', null, h('summary', { className: 'dcp-sec__title', style: { cursor: 'pointer', marginTop: '8px' } },
-					t('forecastBreakdown', { n: rows.length })), ...breakdown));
+				tags(total.low ? tag(t('forecastLow')) : null, expiryRisk ? tag(t('forecastRisk')) : null),
+				h('details', null, h('summary', null, t('forecastBreakdown', { n: rows.length })), ...breakdown,
+					dayCount >= 3 ? muted(t('forecastBasis', { n: dayCount })) : null));
 		}
 
 		function PoolUsageSection(props) {
 		const { fmt, pct } = props;
+		const h = react.createElement;
 		function tokenTotal(obj) {
 		const tok = obj && obj.tokens ? obj.tokens : {};
 		return Number(tok.total) || (Number(tok.input || 0) + Number(tok.output || 0));
@@ -124,6 +128,12 @@
 		const [hoveredDay, setHoveredDay] = react.useState(null);
 		const hasDay = Boolean(doc?.windows?.day);
 		const memo = (fn, deps) => (typeof react.useMemo === 'function' ? react.useMemo(fn, deps) : fn());
+		// 上万的数字缩写成「万 / 亿」或 K / M，完整数值放在 title。宿主没有紧凑格式时按原样显示。
+		const short = memo(() => {
+			let compact;
+			try { compact = new Intl.NumberFormat(t('numberLocale'), { notation: 'compact', maximumFractionDigits: 1 }); } catch { /* 旧宿主 */ }
+			return value => (compact && Math.abs(Number(value)) >= 10000 ? compact.format(Number(value)) : fmt(value));
+		}, [t, fmt]);
 		const forecastEl = memo(() => (!hasDay || props.failed ? null : poolForecast(doc, props)), [hasDay, props.failed, doc, props.routes, props.measuredBalance, t, fmt]);
 		const healthEl = memo(() => (!hasDay ? null : poolRouteHealth(doc.health, t, fmt)), [hasDay, doc && doc.health, t, fmt]);
 		const bodyMemo = memo(() => {
@@ -134,109 +144,102 @@
 		const idleCount = platforms.filter(isIdlePlat).length;
 		const shownPlatforms = showIdle ? platforms : platforms.filter((p) => !isIdlePlat(p));
 		const maxPlat = Math.max(1, ...platforms.map((p) => Number(p.requests) || 0));
-		const stat = (label, value, sub) => react.createElement('div', { key: label, className: 'dcp-usage__stat', title: label + ': ' + value + (sub ? ' (' + sub + ')' : '') },
-		react.createElement('div', { className: 'dcp-usage__stat-label' }, label),
-		react.createElement('div', { className: 'dcp-usage__stat-value' }, value),
-		sub ? react.createElement('div', { className: 'dcp-usage__stat-sub' }, sub) : null);
+		const stat = (label, value, full, sub) => h('div', { key: label, className: 'dcp-usage__stat' },
+			h('div', { className: 'dcp-usage__stat-label' }, label),
+			h('div', { className: 'dcp-usage__stat-value', title: full }, value),
+			sub ? h('div', { className: 'dcp-usage__stat-sub' }, sub) : null);
 		const inTok = Number(w.tokens && w.tokens.input) || 0;
 		const cacheTok = Number(w.tokens && w.tokens.cacheRead) || 0;
 		const cacheHit = (inTok + cacheTok) > 0 ? Math.round((cacheTok / (inTok + cacheTok)) * 100) : null;
 		const reqOk = Number(w.served) || 0;
 		const reqFail = Number(w.failed) || 0;
 		const reqRate = (reqOk + reqFail) > 0 ? Math.round((reqOk / (reqOk + reqFail)) * 100) : null;
-		const rangeShort = String(w.from || '').slice(5) + ' ~ ' + String(w.to || '').slice(5);
+		const rangeShort = [...new Set([w.from, w.to].map(d => String(d || '').slice(5)))].filter(Boolean).join(' ~ ');
 		const allCredits = Number(doc.windows && doc.windows.all && doc.windows.all.credits) || 0;
 		const curCredits = Number(props.currentCredits);
-		const creditsInflated = Number.isFinite(curCredits) && curCredits > 0 && allCredits > curCredits * 3 && (allCredits - curCredits) > 1000;
-		const statsGrid = react.createElement('div', { className: 'dcp-usage__grid' },
-		stat(t('usageCredits'), fmt(w.credits)),
-		stat(t('usageTokens'), fmt(tokenTotal(w))),
-		stat(t('usageInput'), fmt(w.tokens && w.tokens.input)),
-		stat(t('usageOutput'), fmt(w.tokens && w.tokens.output)),
-		stat(t('usageCache'), fmt(w.tokens && w.tokens.cacheRead), cacheHit !== null ? t('cacheHitRate', { value: cacheHit }) : ''),
-		stat(t('usageRequests'), fmt(w.requests) + ' / ' + fmt(w.failed), reqRate !== null ? t('usageSuccess', { value: reqRate }) : ''));
-		const platformList = platforms.length === 0
-		? react.createElement('div', { className: 'dcp-empty' }, t('usageEmpty'))
-		: react.createElement('div', null, ...shownPlatforms.map((p) => {
-		const credits = Number(p.credits) || 0;
-		const reqs = Number(p.requests) || 0;
-		const models = Array.isArray(p.models) ? p.models.filter(Boolean).slice(0, 3) : [];
-		const width = pct(reqs, maxPlat);
-		const sharePct = (Number(w.requests) || 0) > 0 ? Math.round((reqs / (Number(w.requests) || 1)) * 100) : 0;
-		const servedN = Number(p.served) || 0;
-		const failedN = Number(p.failed) || 0;
-		const okRate = (servedN + failedN) > 0 ? Math.round((servedN / (servedN + failedN)) * 100) : null;
-		const rateClass = okRate === null ? '' : (okRate >= 95 ? 'dcp-rate-pill dcp-rate-pill--ok' : (okRate >= 70 ? 'dcp-rate-pill dcp-rate-pill--warn' : 'dcp-rate-pill dcp-rate-pill--err'));
-		const modelStr = models.length > 0 ? ' · ' + models.map((m) => String(m.name)).join(', ') : '';
-		return react.createElement('div', { key: p.key, className: 'dcp-usage__plat' },
-		react.createElement('div', { className: 'dcp-usage__plat-head' },
-		react.createElement('span', { className: 'dcp-usage__plat-name' }, String(p.displayName || p.key)),
-		react.createElement('span', { className: 'dcp-row__num' }, fmt(tokenTotal(p)) + ' tok · ' + fmt(reqs) + ' req')),
-		react.createElement('div', { className: 'dcp-row__bar' },
-		react.createElement('div', { className: 'dcp-row__barfill', style: { width: width + '%' } })),
-		react.createElement('div', { className: 'dcp-usage__muted', title: modelStr ? t('usageTopModels') + ': ' + models.map((m) => String(m.name)).join(', ') : '' },
-		react.createElement('span', null, fmt(credits) + ' cr · ok ' + fmt(p.served) + ' · '),
-		react.createElement('span', { className: failedN > 0 ? 'dcp-usage__fail' : undefined }, 'fail ' + fmt(p.failed)),
-		okRate === null ? null : react.createElement('span', { className: rateClass }, t('usageSuccess', { value: okRate })),
-		react.createElement('span', null, t('usageShare', { value: sharePct }) + modelStr)));
-		}));
+		const creditsInflated = win === 'all' && Number.isFinite(curCredits) && curCredits > 0 && allCredits > curCredits * 3 && (allCredits - curCredits) > 1000;
+		const statsGrid = h('div', { className: 'dcp-usage__grid' },
+			stat(t('usageCredits'), short(w.credits), fmt(w.credits), t('usageDrop')),
+			stat(t('usageRequests'), short(w.requests), fmt(w.requests), [
+				reqRate !== null ? t('usageSuccess', { value: reqRate }) : '', t('usageFailedCount', { n: fmt(reqFail) }),
+			].filter(Boolean).join(' · ')),
+			stat(t('usageTokens'), short(tokenTotal(w)), fmt(tokenTotal(w)),
+				t('usageSplit', { input: short(inTok), output: short(Number(w.tokens && w.tokens.output) || 0) })),
+			stat(t('usageCache'), cacheHit === null ? '—' : cacheHit + '%', fmt(cacheTok), t('usageCacheRead', { n: short(cacheTok) })));
+		const cell = (value, title, className) => h('span', { role: 'cell', className: 'dcp-plat__num' + (className ? ' ' + className : ''), title }, value);
+		const platformList = platforms.length === 0 ? h('div', { className: 'dcp-empty' }, t('usageEmpty'))
+			: h('div', { role: 'table', 'aria-label': t('usageByPlatform') },
+				h('div', { className: 'dcp-plat__row dcp-plat__row--head', role: 'row' },
+					h('span', { role: 'columnheader' }, t('usagePlatform')),
+					...[['usageRequests'], ['usageTokensShort'], ['usageCreditsShort', 'dcp-plat__credits'], ['healthRate']].map(([k, extra]) =>
+						h('span', { key: k, role: 'columnheader', className: 'dcp-plat__num' + (extra ? ' ' + extra : '') }, t(k)))),
+				...shownPlatforms.map((p) => {
+					const reqs = Number(p.requests) || 0;
+					const models = Array.isArray(p.models) ? p.models.filter(Boolean).slice(0, 3).map((m) => String(m.name)).join(' · ') : '';
+					const sharePct = (Number(w.requests) || 0) > 0 ? Math.round((reqs / (Number(w.requests) || 1)) * 100) : 0;
+					const servedN = Number(p.served) || 0;
+					const failedN = Number(p.failed) || 0;
+					const okRate = (servedN + failedN) > 0 ? Math.round((servedN / (servedN + failedN)) * 100) : null;
+					return h('div', { key: p.key, className: 'dcp-plat__row', role: 'row' },
+						h('span', { role: 'cell', className: 'dcp-plat__name', title: String(p.displayName || p.key) }, String(p.displayName || p.key)),
+						cell(short(reqs), fmt(reqs)),
+						cell(short(tokenTotal(p)), fmt(tokenTotal(p))),
+						cell(short(Number(p.credits) || 0), fmt(Number(p.credits) || 0), 'dcp-plat__credits'),
+						cell(okRate === null ? '—' : okRate + '%', t('healthCount', { ok: fmt(servedN), total: fmt(servedN + failedN) }),
+							okRate === null || okRate >= 95 ? '' : (okRate >= 70 ? 'dcp-warn' : 'dcp-err')),
+						h('span', { className: 'dcp-plat__bar', title: t('usageShare', { value: sharePct }) },
+							h('span', { className: 'dcp-plat__fill', style: { display: 'block', width: pct(reqs, maxPlat) + '%' } })),
+						models ? h('span', { className: 'dcp-plat__models', title: models }, t('usageTopModels') + ' ' + models) : null);
+				}));
 		return { w, rangeShort, statsGrid, creditsInflated, platformList, idleCount };
-		}, [hasDay, doc, win, showIdle, props.currentCredits, t, fmt, pct]);
+		}, [hasDay, doc, win, showIdle, props.currentCredits, t, fmt, pct, short]);
 		const trendMeta = memo(() => {
-		if (!hasDay) return { trend: [], maxTrend: 1, peakTrendReqs: 0 };
+		if (!hasDay) return { trend: [], peakTrendReqs: 0 };
 		const trend = Array.isArray(doc.trend) ? doc.trend.filter(Boolean) : [];
-		const maxTrend = Math.max(1, ...trend.map((d) => Number(d.requests) || 0));
-		const peakTrendReqs = trend.reduce((m, d) => Math.max(m, Number(d.requests) || 0), 0);
-		return { trend, maxTrend, peakTrendReqs };
+		return { trend, peakTrendReqs: trend.reduce((m, d) => Math.max(m, Number(d.requests) || 0), 0) };
 		}, [hasDay, doc && doc.trend]);
+		const retryButton = () => h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: props.busy, onClick: props.reload }, props.busy ? t('refreshing') : t('retry'));
 		if (!hasDay) {
-		if (!props.failed && doc === undefined) return poolPendingRows(t);
-		return react.createElement('div', { className: 'dcp-sec' },
-		react.createElement('div', { className: 'dcp-empty' }, t('usageFailed')),
-		react.createElement('div', { style: { display: 'flex', justifyContent: 'center' } },
-		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: props.busy, onClick: props.reload }, props.busy ? t('refreshing') : t('retry'))));
+			if (!props.failed && doc === undefined) return poolPendingRows(t);
+			return h('div', { className: 'dcp-empty' }, t('usageFailed'), h('div', { style: { marginTop: '10px' } }, retryButton()));
 		}
-		const keys = ['day', 'week', 'month', 'all'];
 		const labels = { day: 'usageDay', week: 'usageWeek', month: 'usageMonth', all: 'usageAll' };
 		const { w, rangeShort, statsGrid, creditsInflated, platformList, idleCount } = bodyMemo;
-		const { trend, maxTrend, peakTrendReqs } = trendMeta;
-		return react.createElement('div', { className: 'dcp-usage' },
-		props.failed ? react.createElement('div', { className: 'dcp-toast dcp-toast--err', role: 'status', style: { marginBottom: '8px' } },
-			react.createElement('span', { className: 'dcp-toast__text' }, t('usageFailed')),
-			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', disabled: props.busy, onClick: props.reload }, props.busy ? t('refreshing') : t('retry'))) : null,
-		forecastEl,
-		react.createElement('div', { className: 'dcp-usage__tabs' },
-		...keys.map((k) => react.createElement('button', {
-		key: k, type: 'button', className: k === win ? 'dcp-usage__tab dcp-usage__tab--on' : 'dcp-usage__tab',
-		onClick: () => setWin(k),
-		}, t(labels[k]))),
-		react.createElement('span', { className: 'dcp-usage__range', title: t('usageRange') + ' ' + String(w.from) + ' ～ ' + String(w.to) + ' · ' + String(doc.timezone) }, rangeShort)),
-		statsGrid,
-		creditsInflated ? react.createElement('div', { className: 'dcp-usage__warn' }, t('usageWarn')) : null,
-		react.createElement('div', { className: 'dcp-sec__title dcp-usage__h3' }, t('usageByPlatform')),
-		platformList,
-		idleCount > 0 ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => setShowIdle((v) => !v) }, showIdle ? t('hideIdle') : t('showIdle', { count: idleCount })) : null,
-		healthEl,
-		react.createElement('div', { className: 'dcp-usage__h3' },
-		react.createElement('span', { className: 'dcp-sec__title' }, t('usageTrend')),
-		react.createElement('span', { className: 'dcp-usage__trend-readout' }, hoveredDay ? (String(hoveredDay.date).slice(5) + ' · ' + fmt(hoveredDay.requests) + ' req · ' + fmt(hoveredDay.credits) + ' cr') : (peakTrendReqs > 0 ? t('trendPeak', { value: fmt(peakTrendReqs) }) : ''))),
-		react.createElement('div', { className: 'dcp-usage__trend' }, ...trend.map((d) => {
-		const h = Math.max(4, Math.round(((Number(d.requests) || 0) / maxTrend) * 100));
-		const active = hoveredDay && hoveredDay.date === d.date;
-		return react.createElement('button', {
-		key: d.date, type: 'button',
-		className: active ? 'dcp-usage__trend-col dcp-usage__trend-col--active' : 'dcp-usage__trend-col',
-		title: String(d.date) + ' · ' + fmt(d.requests) + ' req · ' + fmt(d.credits) + ' cr',
-		'aria-label': String(d.date) + ' · ' + fmt(d.requests) + ' req · ' + fmt(d.credits) + ' cr',
-		onMouseEnter: () => setHoveredDay(d),
-		onMouseLeave: () => setHoveredDay((cur) => (cur && cur.date === d.date ? null : cur)),
-		onFocus: () => setHoveredDay(d),
-		onBlur: () => setHoveredDay((cur) => (cur && cur.date === d.date ? null : cur)),
-		}, react.createElement('div', { className: 'dcp-usage__trend-bar', style: { height: h + '%', opacity: (Number(d.requests) || 0) > 0 ? 1 : 0.25 } }));
-		})),
-		react.createElement('div', { className: 'dcp-usage__trend-labels' },
-		react.createElement('span', null, trend.length > 0 ? String(trend[0].date).slice(5) : ''),
-		react.createElement('span', null, trend.length > 0 ? String(trend[trend.length - 1].date).slice(5) : '')),
-		react.createElement('div', { className: 'dcp-usage__foot' },
-		t('usageLedger') + ': ' + String((doc.ledger && doc.ledger.days) || 0) + ' d · ' + t('usageNote')));
+		const { trend, peakTrendReqs } = trendMeta;
+		const readout = d => t('trendReadout', { date: String(d.date).slice(5), requests: fmt(d.requests), credits: fmt(d.credits) });
+		const leave = d => setHoveredDay((cur) => (cur && cur.date === d.date ? null : cur));
+		return h('div', { className: 'dcp-usage' },
+			props.failed ? h('div', { className: 'dcp-live dcp-live--err', role: 'status', style: { margin: '0 0 16px' } }, h('span', null, t('usageFailed')), retryButton()) : null,
+			forecastEl,
+			h('div', { className: 'dcp-usage__bar' },
+				h('div', { className: 'dcp-segs', role: 'group' }, ...Object.keys(labels).map((k) => h('button', {
+					key: k, type: 'button', className: k === win ? 'dcp-seg dcp-seg--on' : 'dcp-seg',
+					'aria-pressed': k === win ? 'true' : 'false', onClick: () => setWin(k),
+				}, t(labels[k])))),
+				h('span', { className: 'dcp-usage__range', title: t('usageRange') + ' ' + String(w.from) + ' ～ ' + String(w.to) + ' · ' + String(doc.timezone) }, rangeShort)),
+			statsGrid,
+			creditsInflated ? h('div', { className: 'dcp-usage__warn' }, t('usageWarn')) : null,
+			h('section', { className: 'dcp-sec' },
+				h('div', { className: 'dcp-sec__head' }, h('h3', { className: 'dcp-sec__title' }, t('usageByPlatform')),
+					idleCount > 0 ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--ghost dcp-btn--sm dcp-btn--end', 'aria-pressed': showIdle ? 'true' : 'false', onClick: () => setShowIdle((v) => !v) },
+						showIdle ? t('hideIdle') : t('showIdle', { count: idleCount })) : null),
+				platformList),
+			h('section', { className: 'dcp-sec' },
+				h('div', { className: 'dcp-sec__head' }, h('h3', { className: 'dcp-sec__title' }, t('usageTrend')),
+					h('span', { className: 'dcp-usage__trend-readout' }, hoveredDay ? readout(hoveredDay) : (peakTrendReqs > 0 ? t('trendPeak', { value: fmt(peakTrendReqs) }) : ''))),
+				h('div', { className: 'dcp-usage__trend' }, ...trend.map((d) => {
+					const reqs = Number(d.requests) || 0;
+					return h('button', {
+						key: d.date, type: 'button',
+						className: hoveredDay && hoveredDay.date === d.date ? 'dcp-usage__trend-col dcp-usage__trend-col--active' : 'dcp-usage__trend-col',
+						'aria-label': readout(d),
+						onMouseEnter: () => setHoveredDay(d), onMouseLeave: () => leave(d),
+						onFocus: () => setHoveredDay(d), onBlur: () => leave(d),
+					}, reqs > 0 ? h('div', { className: 'dcp-usage__trend-bar', style: { height: Math.max(4, Math.round((reqs / Math.max(1, peakTrendReqs)) * 100)) + '%' } }) : null);
+				})),
+				h('div', { className: 'dcp-usage__trend-labels' },
+					h('span', null, trend.length > 0 ? String(trend[0].date).slice(5) : ''),
+					h('span', null, trend.length > 0 ? String(trend[trend.length - 1].date).slice(5) : ''))),
+			healthEl,
+			h('div', { className: 'dcp-usage__foot' }, t('usageLedger', { n: String((doc.ledger && doc.ledger.days) || 0) }) + ' · ' + t('usageNote')));
 		}

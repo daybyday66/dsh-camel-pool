@@ -28,13 +28,12 @@
 		const LOW_CREDIT = 500;
 		const COLLAPSED_COUNT = 8;
 		const EXPIRY_PREVIEW_COUNT = 2;
+		const ATTENTION_PREVIEW_COUNT = 3;
 
 		const zh = {
 		nav: '驼峰积分池',
 		panelTitle: '驼峰积分池',
-		caTitle: 'CodeArts 积分池',
 		caShort: 'CodeArts',
-		caOk: '正常',
 		caTokenExpired: '凭据已过期，需重新登录',
 		caReadFailed: '积分/额度接口暂时异常',
 		caNetwork: '网络异常，自动续期重试中',
@@ -45,7 +44,6 @@
 		caSignedOut: '未接入',
 		caRelogin: '重新登录',
 		caLoggingIn: '准备中…',
-		caRefresh: '刷新余额',
 		caLoginFailed: 'CodeArts 登录启动失败：{error}',
 		caRetryFailed: 'CodeArts 重试失败：{error}',
 		expiryTitle: '近期到期',
@@ -62,7 +60,6 @@
 		reloadRoute: '刷新此路由',
 		viewPackages: '查看积分包',
 		clearFilter: '清除筛选',
-		expiryNone: '暂无到期数据',
 		expiryMissing: '{count} 条未提供到期',
 		expiryEstimated: '估算',
 		expiryMore: '+{count} 项',
@@ -74,6 +71,14 @@
 		routeCreditsUnknownHint: '暂未读到实时余额，点击刷新重试',
 		triggerHint: '查看积分池剩余额度、渠道路由与套餐明细',
 		remaining: '积分池可用余额',
+		balance: '可用余额',
+		creditUnit: '积分',
+		numberLocale: 'zh-CN',
+		distNote: '从左到右依次扣费，颜色对应下方编号',
+		rankTitle: '扣费顺序第 {n} 位',
+		rankNone: '暂不参与扣费排序',
+		attnTitle: '需要处理',
+		attnMore: '还有 {count} 条',
 		loading: '读取中…',
 		prefReadFailed: '设置暂时无法读取',
 		prefSaving: '正在保存设置…',
@@ -101,18 +106,20 @@
 		autoCheckinOff: '已关闭',
 		autoCheckinHint: '打开界面时自动领取可领签到',
 		autoCheckinShort: '打开界面自动领签到',
-		active: '运行中',
 		inactive: '已关闭',
 		disabledHint: '积分池已关闭，下拉恢复各平台原生分组',
 		effortAuto: '自动最高思考档',
 		order: '全池参考顺序',
 		orderCredits: '积分优先，按到期排序',
-		orderHint: '在「模型」页展开模型，查看预计尝试顺序。',
+		orderHint: '全池参考顺序。在「模型」页展开模型，查看它的预计尝试顺序。',
 		orderVoucher: '代金券优先',
-		models: '{count} 模型',
-		routes: '{count} 路由',
+		models: '{count} 个模型',
+		routes: '{count} 条路由',
 		routesTitle: '渠道路由',
 		noRoutes: '暂无路由',
+		noRoutesHint: '添加一个渠道后，余额和可用模型会汇总到这里。',
+		noModels: '暂无可用模型',
+		noModelMatch: '没有匹配的模型',
 		accountsTitle: '套餐明细',
 		searchPlaceholder: '搜索渠道或套餐…',
 		hideZero: '仅看可用 ({count})',
@@ -120,12 +127,10 @@
 		showAll: '展开全部 {count} 项',
 		showLess: '收起',
 		noMatch: '没有匹配的套餐',
-		broken: '熔断 {count}',
-		brokenNone: '无熔断',
+		broken: '{count} 条冷却中',
 		voucher: '代金券',
-		remainingShort: '{value}',
 		unlimitedQuota: '不限额',
-		packages: '{count} 套餐',
+		packages: '{count} 个套餐',
 		patch: '内核 {patch}',
 		fetchedAt: '更新于 {time}',
 		justNow: '刚刚',
@@ -157,15 +162,12 @@
 		freeUntil: '免费至 {time}',
 		freeLeft: '剩 {d}天{h}小时',
 		freeNow: '限时免费',
-		noOffers: '当前没有限时免费模型',
 		modelOffers: '限时免费',
 		expiry: '到期 {time}',
-		rate: '倍率 {value}',
-		sortBy: '列表排序',
+		rate: '{value}×',
+		rateTitle: '积分倍率',
 		modelLibrary: '模型库',
 		curatedCount: '精选 {count}',
-		curatedBadge: '白名单',
-		routeSource: '来源',
 		libFree: '免费',
 		libHint: '对话模型下拉即此列表',
 		showRoutes: '显示路由来源',
@@ -177,8 +179,9 @@
 		burnExpiring: '当日积分优先烧',
 		burnExpiringHint: '打开后优先消耗当天午夜就作废的签到余额（如华为每日 100 积分），烧完自动切别的路由；默认开启',
 		burnExpiringShort: '优先消耗当日作废签到额度',
-		libOptsTitle: '路由与显示偏好',
-		usageTitle: '用量统计',
+		prefsGeneral: '通用',
+		prefsOrder: '扣费顺序',
+		prefsModels: '模型列表',
 		forecastTitle: '积分还能用多久',
 		forecastBasis: '按截至昨天的 {n} 天日均估算（上海时间）。只计余额明确的钱包，不含未来补充或到期变动。',
 		forecastBreakdown: '查看分渠道预测（{n} 个钱包）',
@@ -197,7 +200,6 @@
 		forecastShared: '共享钱包',
 		forecastExpiry: '最近一笔 {date} 到期',
 		forecastRisk: '部分积分可能先到期',
-		detailTitle: '设置与套餐',
 		tabOverview: '概览',
 		tabModels: '模型',
 		tabUsage: '用量',
@@ -208,22 +210,27 @@
 		usageAll: '累计',
 		usageRange: '区间',
 		usageCredits: '积分消耗',
+		usageCreditsShort: '积分',
+		usageDrop: '按余额下降估算',
 		usageTokens: 'Token 合计',
-		usageInput: '输入',
-		usageOutput: '输出',
-		usageCache: '缓存命中',
-		usageRequests: '请求 / 失败',
-		usageByPlatform: '按平台分布',
+		usageTokensShort: 'Token',
+		usageSplit: '输入 {input} · 输出 {output}',
+		usageCache: '缓存命中率',
+		usageCacheRead: '缓存读取 {n}',
+		usageRequests: '请求',
+		usageFailedCount: '失败 {n}',
+		usagePlatform: '平台',
+		usageByPlatform: '按平台',
 		healthTitle: '渠道健康度 · 近 7 天',
 		healthHint: '按尝试次数统计，含历史路由。✓ 全部成功　! 部分失败　× 全部失败　– 无样本',
 		healthCount: '成功 {ok} / {total} 次',
 		healthNone: '无样本',
 		healthRoute: '渠道',
-		healthRate: '成功率 · 成功次数 / 尝试次数',
+		healthRate: '成功率',
 		usageEmpty: '暂无用量记录',
 		usageTopModels: '常用',
 		usageTrend: '近 14 天趋势',
-		usageLedger: '账本',
+		usageLedger: '账本已记录 {n} 天',
 		usageNote: '积分为余额下降量估算，含套餐重置/赠包过期等非消费变动，仅供参考；Token 取响应 usage 字段',
 		usageWarn: '累计积分消耗含非消费性余额变动（套餐重置 / 赠送包过期），仅供参考，不等于实际扣费',
 		usageFailed: '用量读取失败',
@@ -279,17 +286,19 @@
 		addKeepAccount: '这次登录只接受当前账号 {id}；要换号请点旁边的「换号」',
 		deviceCollision: '撞设备号',
 		deviceCollisionHint: '本槽与桌面端共用同一个设备号（{id}）但账号不同。两边续期会把对方判成 20403 —— 续期已停在这里，点「换号」用本槽自己的设备号重登一次即可自愈。',
-		breakerTitle: '熔断冷却中',
-		breakerClearAll: '全部重置',
-		breakerClearOne: '清冷却',
-		breakerCleared: '已重置 {count} 条熔断冷却',
-		breakerClearFail: '重置冷却失败：{error}',
-		breakerLeft: '熔断 {sec}s',
+		breakerClearAll: '全部解除',
+		breakerClearOne: '解除冷却',
+		breakerCleared: '已解除 {count} 条冷却',
+		breakerClearFail: '解除冷却失败：{error}',
+		breakerLeft: '冷却 {sec}s',
 		breakerQuota: '额度或限流',
 		breakerRate: '请求限流',
 		breakerRestricted: '账号暂时受限',
 		breakerPause: '本地暂停 {duration}',
 		modelDenied: '无权访问此模型',
+		modelPaused: '连续拒答，暂排最后',
+		pausedModels: '{count} 个模型连续拒答',
+		libLimited: '{count} 条路由受限',
 		deniedModels: '{count} 个模型无权限',
 		burningNow: '同档优先',
 		burnToday: '当日先烧 {value}',
@@ -298,8 +307,8 @@
 		routePriority: '优先级 {p}',
 		routeHiddenModels: '隐藏 {count}',
 		routeDroppedModels: '过滤 {count}',
+		modelIdCopy: '复制模型 ID',
 		modelIdCopied: '已复制模型 ID：{id}',
-		cacheHitRate: '命中率 {value}%',
 		mergeModels: '合并同名模型',
 		mergeModelsShort: '跨渠道同名模型合并成一条',
 		mergeModelsHint: '开启后跨渠道同名模型自动聚合；关闭后各渠道独立列出，便于绕过异常路由',
@@ -321,16 +330,15 @@
 		checkinSummaryFail: ' · 失败 {failed}',
 		prefSaveFailed: '偏好保存失败：{error}',
 		copyFailed: '剪贴板不可用',
-		trendPeak: '峰值 {value} req',
+		trendPeak: '峰值 {value} 次请求',
+		trendReadout: '{date} · {requests} 次请求 · {credits} 积分',
 		dismiss: '关闭提示',
 		reqTimeout: '请求超时（{sec}s）',
 		};
 		const en = {
 		nav: 'Camel Pool',
 		panelTitle: 'Camel Pool',
-		caTitle: 'CodeArts pool',
 		caShort: 'CodeArts',
-		caOk: 'OK',
 		caTokenExpired: 'Credential expired, sign in again',
 		caReadFailed: 'Credits endpoint temporarily unavailable',
 		caNetwork: 'Network unavailable; renewal retry scheduled',
@@ -341,7 +349,6 @@
 		caSignedOut: 'Not connected',
 		caRelogin: 'Sign in again',
 		caLoggingIn: 'Preparing…',
-		caRefresh: 'Refresh',
 		caLoginFailed: 'Failed to start CodeArts login: {error}',
 		caRetryFailed: 'CodeArts retry failed: {error}',
 		expiryTitle: 'Expiring soon',
@@ -358,7 +365,6 @@
 		reloadRoute: 'Refresh this route',
 		viewPackages: 'View credit packs',
 		clearFilter: 'Clear filter',
-		expiryNone: 'No expiry data',
 		expiryMissing: '{count} without expiry',
 		expiryEstimated: 'est.',
 		expiryMore: '+{count} more',
@@ -370,6 +376,14 @@
 		routeCreditsUnknownHint: 'Live balance not available yet; click Refresh to retry',
 		triggerHint: 'Show pooled credits, routes and package details',
 		remaining: 'Available Pool Credits',
+		balance: 'Available credits',
+		creditUnit: 'credits',
+		numberLocale: 'en-US',
+		distNote: 'Spent left to right. Colors match the numbers below.',
+		rankTitle: 'Position {n} in spend order',
+		rankNone: 'Not in spend order',
+		attnTitle: 'Needs attention',
+		attnMore: '{count} more',
 		loading: 'Loading…',
 		prefReadFailed: 'Settings unavailable',
 		prefSaving: 'Saving settings…',
@@ -397,18 +411,20 @@
 		autoCheckinOff: 'Off',
 		autoCheckinHint: 'Claim available check-ins automatically when the UI opens',
 		autoCheckinShort: 'Auto-claim on open',
-		active: 'Active',
 		inactive: 'Disabled',
 		disabledHint: 'Pool is disabled; the picker falls back to native per-channel groups',
 		effortAuto: 'Highest effort (auto)',
 		order: 'Pool order',
 		orderCredits: 'Credits first, by expiry',
-		orderHint: 'Expand a model in the library to see its attempt order.',
+		orderHint: 'Pool-wide reference order. Expand a model in the library to see its own attempt order.',
 		orderVoucher: 'Voucher first',
 		models: '{count} models',
 		routes: '{count} routes',
 		routesTitle: 'Channel routes',
 		noRoutes: 'No routes',
+		noRoutesHint: 'Add a channel to see its balance and models here.',
+		noModels: 'No models available',
+		noModelMatch: 'No matching models',
 		accountsTitle: 'Package details',
 		searchPlaceholder: 'Search channel or package…',
 		hideZero: 'Available ({count})',
@@ -416,10 +432,8 @@
 		showAll: 'Show all {count}',
 		showLess: 'Collapse',
 		noMatch: 'No matching package',
-		broken: 'broken {count}',
-		brokenNone: 'Healthy',
+		broken: '{count} cooling down',
 		voucher: 'voucher',
-		remainingShort: '{value}',
 		unlimitedQuota: 'Unlimited',
 		packages: '{count} pkgs',
 		patch: 'kernel {patch}',
@@ -453,15 +467,12 @@
 		freeUntil: 'Free until {time}',
 		freeLeft: '{d}d {h}h left',
 		freeNow: 'Limited-time free',
-		noOffers: 'No limited-time free models right now',
 		modelOffers: 'Free offers',
 		expiry: 'exp {time}',
-		rate: 'rate {value}',
-		sortBy: 'List order',
+		rate: '{value}×',
+		rateTitle: 'Credit rate',
 		modelLibrary: 'Model library',
 		curatedCount: '{count} curated',
-		curatedBadge: 'allowlist',
-		routeSource: 'via',
 		libFree: 'Free',
 		libHint: 'Mirrors conversation model picker',
 		showRoutes: 'Show route source',
@@ -473,8 +484,9 @@
 		burnExpiring: 'Burn expiring first',
 		burnExpiringHint: 'When on, same-day check-in credits (e.g. Huawei daily 100) are consumed before other routes; on by default',
 		burnExpiringShort: 'Prioritize same-day expiring credits',
-		libOptsTitle: 'Routing & display preferences',
-		usageTitle: 'Usage',
+		prefsGeneral: 'General',
+		prefsOrder: 'Spend order',
+		prefsModels: 'Model list',
 		forecastTitle: 'How long will credits last?',
 		forecastBasis: 'Based on {n} days through yesterday (Shanghai time). Includes known balances only and excludes future top-ups and expirations.',
 		forecastBreakdown: 'By channel ({n} wallets)',
@@ -493,7 +505,6 @@
 		forecastShared: 'Shared wallet',
 		forecastExpiry: 'Next expiry {date}',
 		forecastRisk: 'Some credits may expire first',
-		detailTitle: 'Settings & packages',
 		tabOverview: 'Overview',
 		tabModels: 'Models',
 		tabUsage: 'Usage',
@@ -504,22 +515,27 @@
 		usageAll: 'All time',
 		usageRange: 'Range',
 		usageCredits: 'Credits used',
+		usageCreditsShort: 'Credits',
+		usageDrop: 'Estimated from balance drops',
 		usageTokens: 'Total tokens',
-		usageInput: 'Input',
-		usageOutput: 'Output',
-		usageCache: 'Cache read',
-		usageRequests: 'Requests / failed',
+		usageTokensShort: 'Tokens',
+		usageSplit: 'In {input} · Out {output}',
+		usageCache: 'Cache hit rate',
+		usageCacheRead: '{n} read from cache',
+		usageRequests: 'Requests',
+		usageFailedCount: '{n} failed',
+		usagePlatform: 'Platform',
 		usageByPlatform: 'By platform',
 		healthTitle: 'Route health · Last 7 days',
 		healthHint: 'Daily attempts, including past routes. ✓ All succeeded   ! Some failed   × All failed   – No data',
 		healthCount: '{ok} / {total} succeeded',
 		healthNone: 'No data',
 		healthRoute: 'Route',
-		healthRate: 'Rate · Successes / Attempts',
+		healthRate: 'Success',
 		usageEmpty: 'No usage yet',
 		usageTopModels: 'Top',
 		usageTrend: 'Last 14 days',
-		usageLedger: 'Ledger',
+		usageLedger: '{n} days in ledger',
 		usageNote: 'credits estimated from balance drops (includes plan resets / bonus expiry), tokens from response usage',
 		usageWarn: 'Cumulative credits include non-consumption balance changes (plan resets / bonus expiry); for reference only, not actual billing',
 		usageFailed: 'Failed to load usage',
@@ -575,7 +591,6 @@
 		addKeepAccount: 'This login only accepts the current account {id}; use "Switch account" next to it to change accounts',
 		deviceCollision: 'device clash',
 		deviceCollisionHint: 'This slot shares the desktop app device id ({id}) but not its account. Either side renewing would get the other marked 20403, so renewal is stopped here — click "Switch account" to log in with a device id of this slot\'s own and it heals itself.',
-		breakerTitle: 'Active breakers',
 		breakerClearAll: 'Reset all',
 		breakerClearOne: 'Reset',
 		breakerCleared: 'Cleared {count} breaker(s)',
@@ -585,6 +600,9 @@
 		breakerRate: 'Rate limited',
 		breakerRestricted: 'Account temporarily restricted',
 		breakerPause: 'Paused locally for {duration}',
+		modelPaused: 'Repeated refusals, tried last',
+		pausedModels: '{count} model(s) paused after refusals',
+		libLimited: '{count} route(s) limited',
 		modelDenied: 'Model access denied',
 		deniedModels: 'Model access denied ({count})',
 		burningNow: 'Preferred in tier',
@@ -594,8 +612,8 @@
 		routePriority: 'Priority {p}',
 		routeHiddenModels: 'Hidden {count}',
 		routeDroppedModels: 'Filtered {count}',
+		modelIdCopy: 'Copy model ID',
 		modelIdCopied: 'Copied model ID: {id}',
-		cacheHitRate: 'Hit {value}%',
 		mergeModels: 'Merge same models',
 		mergeModelsShort: 'Combine identical models across channels',
 		mergeModelsHint: 'When on, identical models merge into one entry; when off, each channel lists separately',
@@ -617,7 +635,8 @@
 		checkinSummaryFail: ' · failed {failed}',
 		prefSaveFailed: 'Failed to save preference: {error}',
 		copyFailed: 'Clipboard unavailable',
-		trendPeak: 'Peak {value} req',
+		trendPeak: 'Peak {value} requests',
+		trendReadout: '{date} · {requests} requests · {credits} credits',
 		dismiss: 'Dismiss',
 		reqTimeout: 'Request timed out ({sec}s)',
 		};
@@ -707,12 +726,25 @@
 		document.head.appendChild(node);
 		}
 		const POOL_ICON = react.createElement('svg', {
-		width: '15', height: '15', viewBox: '0 0 16 16', fill: 'none',
-		stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+		width: '16', height: '16', viewBox: '0 0 16 16', fill: 'none',
+		stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
 		},
 		react.createElement('path', { d: 'M2 11.5h12M3 11.5V8m3.3 3.5V5.5m3.4 6V7m3.3 4.5V3.5' }),
 		react.createElement('path', { d: 'M2.5 3.2c2-1.6 4-1.6 5.5 0 1.5-1.6 3.5-1.6 5.5 0' }),
 		);
+
+		const h = react.createElement;
+		const glyph = (d, size, className) => h('svg', {
+			width: size, height: size, viewBox: '0 0 16 16', fill: 'none', className,
+			stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+		}, h('path', { d }));
+		const REFRESH_PATH = 'M13.2 8a5.2 5.2 0 1 1-1.5-3.7M13.4 2.2v2.6h-2.6';
+		const CLOSE_PATH = 'M4 4l8 8M12 4l-8 8';
+		const chevron = open => glyph('M6 3.5 10.5 8 6 12.5', 12, 'dcp-chev' + (open ? ' dcp-chev--open' : ''));
+		// 顺序色只由扣费名次决定：余额条的色段和路由列表的编号块必须取同一个值，第 5 位起合并为中性色。
+		const seqClass = rank => 'dcp-seq--' + (rank > 0 ? Math.min(rank, 5) : 0);
+		const routeRank = r => { const n = Number(r?.consumeRank); return n > 0 ? n : 0; };
+		const byRank = (a, b) => (routeRank(a) || Infinity) - (routeRank(b) || Infinity) || 0;
 
 		/** 只认我们自己那份状态文档，脏数据一律不进 state。 */
 		function isPoolDoc(v) {
@@ -777,7 +809,10 @@
 				}
 			}
 			if (Array.isArray(shared.doc?.models)) {
-				for (const model of shared.doc.models) consider(model?.accessDenied);
+				for (const model of shared.doc.models) {
+					consider(model?.accessDenied);
+					consider(model?.contentPaused);
+				}
 			}
 			if (!Number.isFinite(first)) return;
 			breakerDeadline = shared.at + first;
@@ -1302,6 +1337,7 @@
 		const [copied, setCopied] = react.useState(false);
 		const [expanded, setExpanded] = react.useState(false);
 		const [expOpen, setExpOpen] = react.useState(false);
+		const [attnOpen, setAttnOpen] = react.useState(false);
 		const [hideZero, setHideZero] = react.useState(true);
 		const [showAllRoutes, setShowAllRoutes] = react.useState(false);
 		const [openRouteKey, setOpenRouteKey] = react.useState('');
@@ -1511,11 +1547,6 @@
 		const hasError = st.error !== '';
 		const hasSynthetic = routes.some((r) => r && r.syntheticBalance === true && !r.fallbackReason);
 		const emptyCredits = doc !== undefined && !hasSynthetic && !poolHasReading(doc, routes);
-		let maxRemaining = 0;
-		for (const r of routes) {
-			const n = routeRemaining(r);
-			if (Number.isFinite(n) && n > maxRemaining) maxRemaining = n;
-		}
 		const q = String(query || '').trim().toLowerCase();
 		const nowMs = Date.now();
 		const accountRemain = a => Number(a?.remain ?? a?.remaining);
@@ -1565,59 +1596,60 @@
 		const offerModels = (doc === undefined || !Array.isArray(doc.models)) ? [] : doc.models.filter((m) => m && (m.free === true || (m.freeUntil !== undefined && Date.parse(String(m.freeUntil)) > Date.now()))).slice(0, 12);
 		const singleCouponNo = couponCount === 1 ? String((allCoupons[0] && (allCoupons[0].no || allCoupons[0].id)) || '') : '';
 		const voucherUsedPct = voucherBudget > 0 ? Math.max(0, Math.min(100, Math.round((voucherSpend / voucherBudget) * 100))) : 0;
-		const voucherSummary = voucherRoutes.length === 0 ? null : react.createElement('div', { className: 'dcp-card' },
-		react.createElement('div', { className: 'dcp-card__head' },
-		react.createElement('span', { className: 'dcp-card__title' },
-		t('voucherBalance'),
-		react.createElement('span', { className: 'dcp-tag dcp-tag--voucher', title: singleCouponNo }, t('coupons', { count: couponCount })),
-		),
-		react.createElement('span', { className: 'dcp-card__value' }, fmt(voucherTotalRemain)),
-		),
-		react.createElement('div', { className: 'dcp-card__sub', title: soonest !== '' ? clockIso(soonest) : '' },
-		t('voucherBudget', { value: fmt(voucherBudget) }) + ' · ' + t('voucherSpend', { value: fmt(voucherSpend) }) + (soonest !== '' ? ' · ' + t('expiresSoonest', { time: shortClock(soonest) }) : '') + (singleCouponNo ? ' · #' + singleCouponNo : ''),
-		),
-		voucherBudget > 0 ? react.createElement('div', { className: 'dcp-card__bar', title: voucherUsedPct + '%' },
-		react.createElement('div', { className: 'dcp-card__barfill', style: { width: (100 - voucherUsedPct) + '%' } })) : null,
-		couponCount > 1 ? allCoupons.map((c, j) => react.createElement('div', { className: 'dcp-card__row', key: String(j) },
-		react.createElement('span', { className: 'dcp-card__rowname' }, String((c && (c.no || c.id || c.description)) || t('voucher'))),
-		react.createElement('span', { className: 'dcp-row__num', title: c && c.expiryTime ? clockIso(c.expiryTime) : '' }, fmt(c && c.remaining) + (c && c.expiryTime ? ' · ' + shortClock(c.expiryTime) : '')),
-		)) : null,
+		const voucherSummary = voucherRoutes.length === 0 ? null : h('div', { className: 'dcp-card' },
+			h('div', { className: 'dcp-card__head' },
+				h('span', { className: 'dcp-card__title', title: singleCouponNo }, t('voucherBalance')),
+				h('span', { className: 'dcp-card__value' }, fmt(voucherTotalRemain))),
+			voucherBudget > 0 ? h('div', { className: 'dcp-meter', title: t('voucherSpend', { value: voucherUsedPct + '%' }) },
+				h('div', { className: 'dcp-meter__fill', style: { width: (100 - voucherUsedPct) + '%' } })) : null,
+			h('div', { className: 'dcp-card__sub', title: soonest !== '' ? clockIso(soonest) : '' }, [
+				t('coupons', { count: couponCount }), t('voucherSpend', { value: fmt(voucherSpend) }), t('voucherBudget', { value: fmt(voucherBudget) }),
+				soonest !== '' ? t('expiresSoonest', { time: shortClock(soonest) }) : '',
+			].filter(Boolean).join(' · ')),
+			couponCount > 1 ? allCoupons.map((c, j) => h('div', { className: 'dcp-card__row', key: String(j) },
+				h('span', { className: 'dcp-card__rowname' }, String((c && (c.no || c.id || c.description)) || t('voucher'))),
+				h('span', { className: 'dcp-row__num', title: c && c.expiryTime ? clockIso(c.expiryTime) : '' },
+					fmt(c && c.remaining) + (c && c.expiryTime ? ' · ' + shortClock(c.expiryTime) : '')))) : null,
 		);
-		const offersList = offerModels.length === 0 ? null : react.createElement('div', { className: 'dcp-offers' },
-		react.createElement('span', { className: 'dcp-offers__label' }, t('modelOffers')),
-		offerModels.map((m, i) => {
-		const left = freeLeft(m.freeUntil);
-		const sub = left !== '' ? t('freeLeft', left) : (m && m.freeLabel ? String(m.freeLabel) : t('freeNow'));
-		return react.createElement('span', {
-		className: 'dcp-offers__chip', key: String((m && m.id) || '') + ':' + i,
-		title: [m && m.freeLabel ? String(m.freeLabel) : '', m && m.freeUntil ? t('freeUntil', { time: clockIso(m.freeUntil) }) : ''].filter(Boolean).join(' · '),
-		},
-		react.createElement('span', null, String((m && (((!mergeOn || m.unmerged === true) ? (m.routeName || m.name) : m.name) || m.id)) || '?')),
-		react.createElement('span', { className: 'dcp-offers__sub' }, sub),
+		const offersList = offerModels.length === 0 ? null : h('div', { className: 'dcp-offers' },
+			h('span', { className: 'dcp-offers__label' }, t('modelOffers')),
+			offerModels.map((m, i) => {
+				const left = freeLeft(m.freeUntil);
+				const sub = left !== '' ? t('freeLeft', left) : (m && m.freeLabel ? String(m.freeLabel) : t('freeNow'));
+				return h('span', {
+					className: 'dcp-offers__chip', key: String((m && m.id) || '') + ':' + i,
+					title: [m && m.freeLabel ? String(m.freeLabel) : '', m && m.freeUntil ? t('freeUntil', { time: clockIso(m.freeUntil) }) : ''].filter(Boolean).join(' · '),
+				},
+				h('span', null, String((m && (((!mergeOn || m.unmerged === true) ? (m.routeName || m.name) : m.name) || m.id)) || '?')),
+				h('span', { className: 'dcp-offers__sub' }, sub));
+			}),
 		);
-		}),
-		);
-		function auxSwitchRow(labelKey, shortKey, hintKey, on, onToggle, spanFull) {
-		return react.createElement('button', {
-		type: 'button', className: 'dcp-switch dcp-switch--aux' + (spanFull ? ' dcp-switch--span' : ''), onClick: onToggle,
-		disabled: !prefsReady, 'aria-busy': st.prefsBusy ? 'true' : 'false', 'aria-pressed': on ? 'true' : 'false',
-		title: t(hintKey),
-		'aria-label': t(labelKey) + ': ' + (on ? t('autoCheckinOn') : t('autoCheckinOff')),
-		},
-		react.createElement('span', { className: 'dcp-switch__text' }, t(labelKey),
-		react.createElement('span', { className: 'dcp-switch__hint' }, t(shortKey))),
-		react.createElement('span', { className: on ? 'dcp-switch__track dcp-switch__track--on' : 'dcp-switch__track' },
-		react.createElement('span', { className: 'dcp-switch__knob' })),
-		);
+		function auxSwitchRow(labelKey, shortKey, hintKey, on, onToggle) {
+			return h('button', {
+				key: labelKey, type: 'button', className: 'dcp-switch dcp-switch--aux', onClick: onToggle,
+				disabled: !prefsReady, 'aria-busy': st.prefsBusy ? 'true' : 'false', 'aria-pressed': on ? 'true' : 'false',
+				title: t(hintKey),
+				'aria-label': t(labelKey) + ': ' + (on ? t('autoCheckinOn') : t('autoCheckinOff')),
+			},
+			h('span', { className: 'dcp-switch__text' },
+				h('span', { className: 'dcp-switch__label' }, t(labelKey)),
+				h('span', { className: 'dcp-switch__hint' }, t(shortKey))),
+			h('span', { className: on ? 'dcp-switch__track dcp-switch__track--on' : 'dcp-switch__track' },
+				h('span', { className: 'dcp-switch__knob' })));
 		}
-		const auxPool = auxSwitchRow('poolEnabled', 'poolEnabledShort', 'poolEnabledHint', poolOn, () => void setPref('poolEnabled', !poolOn), true);
-		const auxAutoCheckin = auxSwitchRow('autoCheckin', 'autoCheckinShort', 'autoCheckinHint', autoOn, () => void setAutoCheckin(!autoOn), false);
-		const auxBurn = auxSwitchRow('burnExpiring', 'burnExpiringShort', 'burnExpiringHint', burnOn, () => void setPref('poolBurnExpiringFirst', !burnOn), false);
-		const auxVoucher = auxSwitchRow('voucherFirstPref', 'voucherFirstShort', 'voucherFirstHint', voucherPrefOn, () => void setPref('poolVoucherFirst', !voucherPrefOn), false);
-		const auxCost = auxSwitchRow('costFirst', 'costFirstShort', 'costFirstHint', costOn, () => void setPref('poolCostFirst', !costOn), false);
-		const auxMerge = auxSwitchRow('mergeModels', 'mergeModelsShort', 'mergeModelsHint', mergeOn, () => void setPref('poolMergeModels', !mergeOn), false);
-		const auxShowRoutes = auxSwitchRow('showRoutes', 'showRoutesShort', 'showRoutesHint', showRoutesOn, () => void setPref('poolShowRoutes', !showRoutesOn), false);
-		const auxBoost = auxSwitchRow('autoBoost', 'autoBoostShort', 'autoBoostHint', boostOn, () => void setPref('poolAutoBoostEffort', !boostOn), false);
+		const prefGroups = [
+			['prefsGeneral',
+				auxSwitchRow('poolEnabled', 'poolEnabledShort', 'poolEnabledHint', poolOn, () => void setPref('poolEnabled', !poolOn)),
+				auxSwitchRow('autoCheckin', 'autoCheckinShort', 'autoCheckinHint', autoOn, () => void setAutoCheckin(!autoOn))],
+			['prefsOrder',
+				auxSwitchRow('burnExpiring', 'burnExpiringShort', 'burnExpiringHint', burnOn, () => void setPref('poolBurnExpiringFirst', !burnOn)),
+				auxSwitchRow('voucherFirstPref', 'voucherFirstShort', 'voucherFirstHint', voucherPrefOn, () => void setPref('poolVoucherFirst', !voucherPrefOn))],
+			['prefsModels',
+				auxSwitchRow('mergeModels', 'mergeModelsShort', 'mergeModelsHint', mergeOn, () => void setPref('poolMergeModels', !mergeOn)),
+				auxSwitchRow('costFirst', 'costFirstShort', 'costFirstHint', costOn, () => void setPref('poolCostFirst', !costOn)),
+				auxSwitchRow('showRoutes', 'showRoutesShort', 'showRoutesHint', showRoutesOn, () => void setPref('poolShowRoutes', !showRoutesOn)),
+				auxSwitchRow('autoBoost', 'autoBoostShort', 'autoBoostHint', boostOn, () => void setPref('poolAutoBoostEffort', !boostOn))],
+		];
 
 		const onResetBreaker = async (routeKey) => {
 		const busyKey = routeKey || '*';
@@ -1782,22 +1814,31 @@
 				if (panelAlive.current) setCaBusy(false);
 			}
 		}
-		const codeartsBar = (doc === undefined || caHealthy) ? null : react.createElement('div', {
-			className: 'dcp-cabar dcp-cabar--warn', role: 'status',
-		},
-			react.createElement('span', { className: 'dcp-cabar__label' }, qt('caTitle')),
-			react.createElement('span', { className: 'dcp-cabar__value', title: caErr || '' },
-			react.createElement('span', { className: 'dcp-cabar__tag' }, caReason)),
-			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm dcp-btn--primary', disabled: caBusy, onClick: caNeedsLogin || !caLoggedIn ? caLogin : caRetry }, caBusy ? (caNeedsLogin ? qt('caLoggingIn') : qt('caRetrying')) : (caNeedsLogin || !caLoggedIn ? qt('caRelogin') : qt('caRetry'))));
+		// 从没接入过 CodeArts 的用户不提醒。登录过、报过错，或池里已有它的路由才算在用。
+		const caInUse = caLoggedIn || caStale || caErr !== '' || routes.some(r => r.key === 'codearts');
+		const caAlert = doc !== undefined && !caHealthy && caInUse;
+		const caAsksLogin = caNeedsLogin || !caLoggedIn;
+		const attnRow = (key, tone, name, detail, action, title) => h('div', { className: 'dcp-attn__row', key, title },
+			h('span', { className: tone === 'err' ? 'dcp-dot dcp-dot--err' : 'dcp-dot', 'aria-hidden': 'true' }),
+			h('span', { className: 'dcp-attn__name' }, name),
+			h('span', { className: 'dcp-attn__text' }, detail),
+			action);
+		const codeartsRow = !caAlert ? null : attnRow('codearts', caErrKind === 'auth' ? 'err' : 'warn', qt('caShort'), caReason,
+			h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: caBusy, 'aria-busy': caBusy ? 'true' : 'false', onClick: caAsksLogin ? caLogin : caRetry },
+				caBusy ? qt(caNeedsLogin ? 'caLoggingIn' : 'caRetrying') : qt(caAsksLogin ? 'caRelogin' : 'caRetry')),
+			caErr || undefined);
 
-		const head = react.createElement('div', { className: 'dcp-head' },
-		react.createElement('span', { className: 'dcp-head__badge', 'aria-hidden': 'true' }, POOL_ICON),
-		react.createElement('span', { className: 'dcp-head__title' },
-		react.createElement('span', { id: 'dcp-title' }, t('panelTitle')),
-		(!st.busy && st.at > 0) ? react.createElement('span', { className: 'dcp-head__state', title: t('fetchedAt', { time: clock(st.at) }) }, ago(st.at, t)) : null,
-		),
-		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', 'data-dcp-autofocus': '1', onClick: () => { if (inUsage) usagePane.reload(); void st.reload(); }, disabled: st.busy, 'aria-busy': st.busy ? 'true' : 'false' }, st.busy ? t('refreshing') : t('refresh')),
-		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--icon', onClick: onClose, 'aria-label': t('close'), title: t('close') }, '×'),
+		const refreshAll = () => { if (inUsage) usagePane.reload(); void st.reload(); };
+		const head = h('div', { className: 'dcp-head' },
+			h('span', { className: 'dcp-head__ico' }, POOL_ICON),
+			h('span', { className: 'dcp-head__title', id: 'dcp-title' }, t('panelTitle')),
+			h('span', { className: 'dcp-head__state', title: st.at > 0 ? t('fetchedAt', { time: clock(st.at) }) : undefined },
+				st.busy ? t('refreshing') : (st.at > 0 ? ago(st.at, t) : '')),
+			h('button', {
+				type: 'button', className: 'dcp-iconbtn', 'data-dcp-autofocus': '1', onClick: refreshAll,
+				disabled: st.busy, 'aria-busy': st.busy ? 'true' : 'false', 'aria-label': t('refresh'), title: t('refresh') + ' (R)',
+			}, glyph(REFRESH_PATH, 16, st.busy ? 'dcp-spin' : undefined)),
+			h('button', { type: 'button', className: 'dcp-iconbtn', onClick: onClose, 'aria-label': t('close'), title: t('close') }, glyph(CLOSE_PATH, 16)),
 		);
 		const tabList = [['overview', 'tabOverview'], ['models', 'tabModels'], ['usage', 'tabUsage'], ['detail', 'tabDetail']];
 		const onTabKeyDown = (e, idx) => {
@@ -1814,33 +1855,33 @@
 		if (el && typeof el.focus === 'function') el.focus();
 		}
 		};
-		const overviewAlert = broken.length > 0 || (doc !== undefined && !caHealthy);
-		const tabs = react.createElement('div', { className: 'dcp-tabs', role: 'tablist' },
-		...tabList.map(([k, label], idx) =>
-		react.createElement('button', {
-		key: k, type: 'button', role: 'tab', id: 'dcp-tab-' + k,
-		className: view === k ? 'dcp-tab dcp-tab--on' : 'dcp-tab',
-		'aria-selected': view === k ? 'true' : 'false',
-		'aria-controls': 'dcp-tabpanel',
-		tabIndex: view === k ? 0 : -1,
-		onKeyDown: (e) => onTabKeyDown(e, idx),
-		onClick: () => setView(k),
-		}, t(label), (k === 'overview' && overviewAlert) ? react.createElement('span', { className: 'dcp-tab__dot', 'aria-hidden': 'true' }) : null)));
+		const overviewAlert = broken.length > 0 || caAlert;
+		const tabs = h('div', { className: 'dcp-tabs', role: 'tablist', 'aria-labelledby': 'dcp-title' },
+			...tabList.map(([k, label], idx) => h('button', {
+				key: k, type: 'button', role: 'tab', id: 'dcp-tab-' + k,
+				className: view === k ? 'dcp-tab dcp-tab--on' : 'dcp-tab',
+				'aria-selected': view === k ? 'true' : 'false',
+				'aria-controls': 'dcp-tabpanel',
+				tabIndex: view === k ? 0 : -1,
+				onKeyDown: (e) => onTabKeyDown(e, idx),
+				onClick: () => setView(k),
+			}, t(label), (k === 'overview' && overviewAlert) ? h('span', { className: 'dcp-dot', title: t('attnTitle') }) : null)));
 		const showAlertLive = hasError || isStale;
 		const statusError = st.error === 'unexpected payload' ? t('badStatus') : st.error;
-		const live = react.createElement('div', {
-		className: hasError ? 'dcp-live dcp-live--err' : (showAlertLive ? 'dcp-live' : 'dcp-live dcp-live--sr'),
-		role: 'status', 'aria-live': 'polite',
+		const live = h('div', {
+			className: hasError ? 'dcp-live dcp-live--err' : (showAlertLive ? 'dcp-live' : 'dcp-live dcp-live--sr'),
+			role: 'status', 'aria-live': 'polite',
 		},
-		react.createElement('span', null, hasError ? (t('errorTitle') + ' · ' + statusError + (doc ? ' · ' + t('keptSnapshot') : '')) : (doc === undefined ? t('loading') : (isStale ? t('stale') : (st.busy ? t('refreshing') : t('updatedLive'))))),
-		hasError ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => void st.reload() }, t('retry')) : null,
+		h('span', null, hasError ? (t('errorTitle') + ' · ' + statusError + (doc ? ' · ' + t('keptSnapshot') : '')) : (doc === undefined ? t('loading') : (isStale ? t('stale') : (st.busy ? t('refreshing') : t('updatedLive'))))),
+		showAlertLive ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: st.busy, onClick: () => void st.reload() }, t(hasError ? 'retry' : 'refresh')) : null,
 		);
 		const activeToast = st.prefError ? { ok: false, text: t('prefSaveFailed', { error: st.prefError }) } : toast;
-		const toastBar = activeToast === null ? null : react.createElement('div', {
-		className: activeToast.ok ? 'dcp-toast' : 'dcp-toast dcp-toast--err', role: 'status',
+		const toastBar = activeToast === null ? null : h('div', {
+			className: activeToast.ok ? 'dcp-toast' : 'dcp-toast dcp-toast--err', role: 'status',
 		},
-		react.createElement('span', { className: 'dcp-toast__text', title: activeToast.title || activeToast.text }, activeToast.text),
-		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', onClick: () => { showToast(null); if (st.prefError) patch({ prefError: '' }); }, 'aria-label': t('dismiss') }, '×'),
+		h('span', { className: 'dcp-dot', 'aria-hidden': 'true' }),
+		h('span', { className: 'dcp-toast__text', title: activeToast.title || activeToast.text }, activeToast.text),
+		h('button', { type: 'button', className: 'dcp-iconbtn dcp-iconbtn--sm', onClick: () => { showToast(null); if (st.prefError) patch({ prefError: '' }); }, 'aria-label': t('dismiss') }, glyph(CLOSE_PATH, 12)),
 		);
 
 		const expRoutes = countedRoutes.filter(r => !r.syntheticBalance && routeRemaining(r) > 0);
@@ -1860,107 +1901,91 @@
 		const expChips = expVisible.map(({ r, info }) => {
 			const name = String(r.displayName || r.key);
 			const time = creditClock(info.ms, true, nowMs);
-			return react.createElement('button', {
+			return h('button', {
 				type: 'button', key: r.key, title: info.title, onClick: () => jumpToRoute(r.key),
 				className: 'dcp-expbar__chip' + (info.urgent ? ' dcp-expbar__chip--soon' : ''),
 				'aria-label': [qt('expiryJump', { name }), info.amountText, info.relative, time, info.source].filter(Boolean).join(' · '),
 			},
-			react.createElement('span', { className: 'dcp-expbar__name' }, name),
-			info.amountText ? react.createElement('span', { className: 'dcp-expbar__amount' }, info.amountText) : null,
-			react.createElement('span', { className: 'dcp-expbar__time' },
-				react.createElement('span', { className: 'dcp-expbar__relative' }, info.relative),
-				react.createElement('time', { dateTime: new Date(info.ms).toISOString() }, time),
-				info.source ? react.createElement('span', { className: 'dcp-expbar__source' }, info.source) : null),
-			react.createElement('span', { 'aria-hidden': 'true' }, '›'));
+			h('span', { className: 'dcp-expbar__name' }, name),
+			info.amountText ? h('span', { className: 'dcp-expbar__amount' }, info.amountText) : null,
+			h('span', { className: 'dcp-expbar__time' },
+				h('span', { className: 'dcp-expbar__relative' }, info.relative),
+				h('time', { dateTime: new Date(info.ms).toISOString() }, time),
+				info.source ? h('span', null, info.source) : null));
 		});
-		const expiryBar = expRoutes.length === 0 ? null : react.createElement('section', { className: 'dcp-expbar', 'aria-label': qt('expiryTitle') },
-			react.createElement('div', { className: 'dcp-expbar__head' },
-				react.createElement('strong', null, qt('expiryTitle')),
-				react.createElement('span', null, qt('expiryZone')),
-				missing > 0 ? react.createElement('span', null, qt('expiryMissing', { count: missing })) : null,
-				expHiddenCount > 0 ? react.createElement('button', {
-					type: 'button', className: 'dcp-expbar__toggle', 'aria-expanded': expOpen, onClick: () => setExpOpen(v => !v),
+		const expiryBar = expRoutes.length === 0 ? null : h('section', { className: 'dcp-sec', 'aria-label': qt('expiryTitle') },
+			h('div', { className: 'dcp-sec__head' },
+				h('h3', { className: 'dcp-sec__title' }, qt('expiryTitle')),
+				h('span', { className: 'dcp-sec__note' }, qt('expiryZone') + (missing > 0 ? ' · ' + qt('expiryMissing', { count: missing }) : '')),
+				expHiddenCount > 0 ? h('button', {
+					type: 'button', className: 'dcp-expbar__toggle dcp-btn dcp-btn--ghost dcp-btn--sm dcp-btn--end',
+					'aria-expanded': expOpen, onClick: () => setExpOpen(v => !v),
 				}, expOpen ? t('showLess') : qt('expiryMore', { count: expHiddenCount })) : null),
 			expChips);
 
-		const distColors = ['#34d399', '#60a5fa', '#fbbf24', '#a78bfa', '#22d3ee', '#f472b6', '#a3e635'];
-		const distRoutes = countedRoutes.filter((r) => r.syntheticBalance !== true && Number.isFinite(Number(r.remaining)) && Number(r.remaining) > 0);
+		// 色段按扣费先后排开，颜色和下方路由的编号块一致。键盘与读屏走路由列表，这里只给一句概括。
+		const distRoutes = countedRoutes.filter((r) => r.syntheticBalance !== true && Number.isFinite(Number(r.remaining)) && Number(r.remaining) > 0).sort(byRank);
 		const distSum = distRoutes.reduce((s, r) => s + Number(r.remaining), 0);
-		const distBar = distSum > 0 && distRoutes.length > 1
-			? react.createElement('div', { className: 'dcp-dist' },
-				distRoutes.map((r, idx) => {
-					const rem = Number(r.remaining);
-					const share = Math.max(1, Math.round((rem / distSum) * 100));
-					return react.createElement('div', {
-						key: String(r.key || idx),
-						className: 'dcp-dist__seg',
-						role: 'button',
-						tabIndex: 0,
-						style: { width: (rem / distSum * 100) + '%', background: distColors[idx % distColors.length], cursor: 'pointer' },
-						title: String((r && (r.displayName || r.key)) || '?') + ': ' + fmt(rem) + ' (' + share + '%)',
-						onClick: () => setOpenRouteKey((prev) => (prev === String(r.key || '') ? '' : String(r.key || ''))),
-						onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenRouteKey((prev) => (prev === String(r.key || '') ? '' : String(r.key || ''))); } },
-					});
-				}))
-			: null;
+		const distText = r => String(r.displayName || r.key || '?') + ' ' + fmt(Number(r.remaining)) +
+			' (' + Math.max(1, Math.round((Number(r.remaining) / distSum) * 100)) + '%)';
+		const distBar = distSum > 0 && distRoutes.length > 1 ? h(react.Fragment, null,
+			h('div', { className: 'dcp-dist', role: 'img', 'aria-label': t('distNote') + ' ' + distRoutes.map(distText).join(' · ') },
+				distRoutes.map((r, idx) => h('div', {
+					key: String(r.key || idx),
+					className: 'dcp-dist__seg ' + seqClass(routeRank(r)) + (openRouteKey === r.key ? ' dcp-dist__seg--open' : ''),
+					style: { width: (Number(r.remaining) / distSum * 100) + '%' },
+					title: distText(r),
+					onClick: () => jumpToRoute(r.key),
+				}))),
+			h('div', { className: 'dcp-dist__note' }, t('distNote'))) : null;
 
-		const totalCard = react.createElement('div', { className: isOff ? 'dcp-total dcp-total--off' : 'dcp-total' },
-		react.createElement('div', { className: 'dcp-total__top' },
-		react.createElement('span', { className: 'dcp-total__label' }, t('remaining')),
-		react.createElement('div', { className: 'dcp-total__badges' },
-		react.createElement('span', { className: isOff ? 'dcp-tag' : 'dcp-tag dcp-tag--ok' }, isOff ? t('inactive') : t('active')),
-		broken.length > 0
-		? react.createElement('span', { className: 'dcp-tag dcp-tag--warn' }, t('broken', { count: broken.length }))
-		: react.createElement('span', { className: 'dcp-tag' }, t('brokenNone')),
-		),
-		),
-		react.createElement('div', { className: 'dcp-total__main' },
-		react.createElement('div', { className: isOff ? 'dcp-total__value dcp-total__value--off' : 'dcp-total__value' }, doc === undefined ? (hasError ? t('unavailable') : t('loading')) : (emptyCredits ? t('unavailable') : (hasSynthetic && total === 0 ? t('unlimitedQuota') : fmt(total)))),
-		react.createElement('div', { className: 'dcp-meta' },
-		react.createElement('span', { className: 'dcp-meta__item' }, t('models', { count: models })),
-		react.createElement('span', { className: 'dcp-meta__item' }, '· ' + t('routes', { count: routes.length })),
-		react.createElement('span', { className: 'dcp-meta__item' }, '· ' + t('packages', { count: accounts.length })),
-		),
-		),
-		distBar,
-		(isOff || emptyCredits) ? react.createElement('div', { className: 'dcp-total__sub' },
-			isOff ? t('disabledHint') : st.busy ? t('probing') : routes.length === 0 ? t('noRoutes')
-				: models > 0 && routes.some(r => r?.consumeRank > 0) ? t('noMeteredRoutes') : t('routeCreditsUnknownHint'),
-			(!isOff && routes.length === 0 && !addOpen) ? react.createElement('button', {
-				type: 'button', className: 'dcp-btn dcp-btn--xs dcp-btn--primary', style: { marginLeft: '8px' },
-				onClick: () => { setAddOpen(true); void addReload(); },
-			}, '＋ ' + t('addRoute')) : null) : null,
-		voucherSummary,
-		react.createElement('div', { className: 'dcp-hero-actions' },
-		react.createElement('button', {
-		type: 'button', className: 'dcp-btn dcp-btn--solid dcp-btn--sm', title: t('checkinHint'),
-		onClick: () => void onCheckin(), disabled: claim === 'busy', 'aria-busy': claim === 'busy' ? 'true' : 'false',
-		}, claim === 'busy' ? t('checkinBusy') : claim === 'done' ? t('checkinDone') : claim === 'failed' ? t('checkinFailed') : t('checkinAll')),
-		react.createElement('button', {
-		type: 'button', className: addOpen === true ? 'dcp-btn dcp-btn--primary dcp-btn--sm' : 'dcp-btn dcp-btn--sm',
-		onClick: addToggle, 'aria-expanded': addOpen === true ? 'true' : 'false',
-		}, addOpen === true ? t('addRouteHide') : '＋ ' + t('addRoute')),
-		react.createElement('button', {
-		type: 'button', className: 'dcp-btn dcp-btn--sm', style: { marginLeft: 'auto' },
-		onClick: onCopy, disabled: doc === undefined,
-		}, copied ? t('copied') : t('copy')),
-		),
+		const readable = doc !== undefined && !emptyCredits && !(hasSynthetic && total === 0);
+		// 一条路由都没有时只引导接入，不摆出一排零。
+		const unset = doc !== undefined && routes.length === 0;
+		const totalText = readable ? fmt(total) : unset ? t('noRoutes')
+			: (doc === undefined ? t(hasError ? 'unavailable' : 'loading') : t(emptyCredits ? 'unavailable' : 'unlimitedQuota'));
+		const checkinLabel = t({ busy: 'checkinBusy', done: 'checkinDone', failed: 'checkinFailed' }[claim] || 'checkinAll');
+		const totalCard = h('section', { className: 'dcp-total', 'aria-label': t('remaining') },
+			h('div', { className: 'dcp-total__label' }, t('balance'), isOff ? h('span', { className: 'dcp-tag', style: { marginLeft: '8px' } }, t('inactive')) : null),
+			h('div', { className: 'dcp-total__main' },
+				h('div', { className: 'dcp-total__value' + (readable ? '' : ' dcp-total__value--text') + (isOff ? ' dcp-total__value--off' : '') }, totalText),
+				readable ? h('span', { className: 'dcp-total__unit' }, t('creditUnit')) : null,
+				doc === undefined || unset ? null : h('div', { className: 'dcp-meta' }, [t('models', { count: models }), t('routes', { count: routes.length }), t('packages', { count: accounts.length })].join(' · '))),
+			distBar,
+			(isOff || emptyCredits) ? h('div', { className: 'dcp-total__sub' },
+				isOff ? t('disabledHint') : unset ? t('noRoutesHint') : st.busy ? t('probing')
+					: models > 0 && routes.some(r => r?.consumeRank > 0) ? t('noMeteredRoutes') : t('routeCreditsUnknownHint')) : null,
+			voucherSummary,
+			h('div', { className: 'dcp-actions' },
+				unset ? null : h('button', {
+					type: 'button', className: 'dcp-btn dcp-btn--solid', title: t('checkinHint'),
+					onClick: () => void onCheckin(), disabled: claim === 'busy', 'aria-busy': claim === 'busy' ? 'true' : 'false',
+				}, checkinLabel),
+				h('button', {
+					type: 'button', className: addOpen === true ? 'dcp-btn dcp-btn--on' : (unset ? 'dcp-btn dcp-btn--solid' : 'dcp-btn'),
+					onClick: addToggle, 'aria-expanded': addOpen === true ? 'true' : 'false',
+				}, addOpen === true ? t('addRouteHide') : '＋ ' + t('addRoute')),
+				doc === undefined || unset ? null : h('button', { type: 'button', className: 'dcp-btn dcp-btn--ghost dcp-btn--end', onClick: onCopy }, copied ? t('copied') : t('copy'))),
 		);
 
 		const brokenByKey = new Map();
 		for (const b of broken) { if (b && b.key) brokenByKey.set(String(b.key), b); }
 		const breakerLabel = b => b?.reason === 'account-restricted' ? t('breakerRestricted')
 			: b?.reason === 'rate-limit' ? t('breakerRate') : b?.kind === 'quota' ? t('breakerQuota') : b?.kind;
-		const deniedModels = new Map();
-		for (const model of Array.isArray(doc?.models) ? doc.models : []) {
-			if (!Array.isArray(model?.accessDenied)) continue;
-			for (const item of model.accessDenied) {
-				if (!item?.key) continue;
-				const names = deniedModels.get(item.key) || [];
-				names.push(String(model.baseName || model.name || model.id));
-				deniedModels.set(item.key, names);
+		const modelsByRoute = field => {
+			const out = new Map();
+			for (const model of Array.isArray(doc?.models) ? doc.models : []) {
+				for (const item of Array.isArray(model?.[field]) ? model[field] : []) {
+					if (!item?.key) continue;
+					const names = out.get(item.key) || [];
+					names.push(String(model.baseName || model.name || model.id));
+					out.set(item.key, names);
+				}
 			}
-		}
+			return out;
+		};
+		const deniedModels = modelsByRoute('accessDenied');
+		const refusedModels = modelsByRoute('contentPaused');
 		const brokenKeys = new Set(brokenByKey.keys());
 		const routeNameByKey = new Map();
 		const fallbackByKey = new Map();
@@ -1974,28 +1999,30 @@
 		for (const item of balanceList) {
 			if (item && typeof item.routeKey === 'string' && item.routeKey !== '') burningKeys.add(item.routeKey);
 		}
-		const breakerBar = broken.length === 0 ? null : react.createElement('div', { className: 'dcp-brkbar', role: 'status' },
-		react.createElement('div', { className: 'dcp-brkbar__head' },
-		react.createElement('span', { className: 'dcp-brkbar__title' }, t('breakerTitle') + ' · ' + t('broken', { count: broken.length })),
-		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', disabled: brkBusy !== '', onClick: () => void onResetBreaker('') }, t('breakerClearAll')),
-		),
-		react.createElement('div', { className: 'dcp-brkbar__list' }, broken.map((b) => {
-		const k = String((b && b.key) || '');
-		const nm = routeNameByKey.get(k) || k;
-		return react.createElement('span', { className: 'dcp-brkbar__chip', key: k, title: k + ' · ' + String((b && b.kind) || '') },
-		react.createElement('span', null, nm),
-		react.createElement(BreakerCountdown, { leftMs: b && b.leftMs, fetchedAt: st.at, kind: breakerLabel(b), onZero: refreshDueBreakers }),
-		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', disabled: brkBusy !== '', onClick: () => void onResetBreaker(k) }, t('breakerClearOne')),
-		);
-		})),
-		);
+		// 需要处理的事集中在一处：CodeArts 凭据在前，冷却在后。倒计时每秒变化，不放进播报区。
+		const brokenShown = attnOpen ? broken : broken.slice(0, ATTENTION_PREVIEW_COUNT);
+		const brokenRest = broken.length - ATTENTION_PREVIEW_COUNT;
+		const breakerBar = broken.length === 0 ? null : h('div', { className: 'dcp-brkbar' },
+			brokenShown.map((b) => {
+				const k = String((b && b.key) || '');
+				return attnRow(k, 'warn', routeNameByKey.get(k) || k,
+					h(BreakerCountdown, { leftMs: b && b.leftMs, fetchedAt: st.at, kind: breakerLabel(b), onZero: refreshDueBreakers }),
+					h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: brkBusy !== '', onClick: () => void onResetBreaker(k) }, t('breakerClearOne')),
+					k + ' · ' + String((b && b.kind) || ''));
+			}),
+			broken.length > 2 ? h('div', { className: 'dcp-attn__foot' },
+				brokenRest > 0 ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--ghost dcp-btn--sm', 'aria-expanded': attnOpen ? 'true' : 'false', onClick: () => setAttnOpen(v => !v) },
+					attnOpen ? t('showLess') : t('attnMore', { count: brokenRest })) : null,
+				h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm dcp-btn--end', disabled: brkBusy !== '', onClick: () => void onResetBreaker('') }, t('breakerClearAll'))) : null);
+		const attention = !codeartsRow && !breakerBar ? null
+			: h('section', { className: 'dcp-attn', 'aria-label': t('attnTitle') }, codeartsRow, breakerBar);
 		// 有可选模型且未报告异常的路由可能不提供余额。缺少读数不代表余额为零。
 		const listedWithoutBalance = r => Number(r?.modelCount) > 0 && !r.fallbackReason && !r.signedOut && !r.creditsUnknown && !r.error;
 		const filteredRoutes = routes.filter((r) => {
 			const rem = routeRemaining(r);
 			return (Number.isFinite(rem) ? rem > 0 : Number(r?.modelCount) > 0) ||
 				Boolean(r && (r.balanceOwner || r.error || r.creditsUnknown || r.stale || r.syntheticBalance)) ||
-				brokenKeys.has(String(r?.key)) || deniedModels.has(r?.key);
+				brokenKeys.has(String(r?.key)) || deniedModels.has(r?.key) || refusedModels.has(r?.key);
 		});
 		const visibleRoutes = showAllRoutes ? routes : filteredRoutes;
 		const hiddenRouteCount = routes.length - filteredRoutes.length;
@@ -2018,98 +2045,94 @@
 			for (const keys of seen.values()) if (keys.length > 1) for (const k of keys) dup[k] = keys;
 			return dup;
 		})();
-		const routeRows = visibleRoutes.map((r) => {
+		const routeRows = visibleRoutes.slice().sort(byRank).map((r) => {
 		const rKey = String((r && r.key) || '');
 		const remain = routeRemaining(r);
 		const hasNum = Number.isFinite(remain);
 		const err = r && r.error;
 		const brk = brokenByKey.get(rKey);
 		const blocked = deniedModels.get(rKey);
-		const isBurning = burningKeys.has(rKey) && Number(r.consumeRank) > 0;
+		const refused = refusedModels.get(rKey);
+		const rank = routeRank(r);
+		const isBurning = burningKeys.has(rKey) && rank > 0;
 		const isBurnFirst = r && r.burnFirst === true;
 		const bucketAt = toEpochMs(r.expiringAt);
 		const hasToday = r.expiringToday !== false && Number(r.expiring) > 0 && bucketAt > nowMs &&
 			bucketAt <= (Math.floor((nowMs + 28800000) / 86400000) + 1) * 86400000 - 28800000;
-		const rank = Number.isFinite(Number(r && r.consumeRank)) ? Number(r.consumeRank) : 0;
 		const isRouteOpen = openRouteKey === rKey && rKey !== '';
 		const unknownCredits = r?.creditsUnknown === true || r?.fallbackReason === 'unknown';
 		const offline = r?.signedOut === true || r?.fallbackReason === 'offline';
 		const low = hasNum && remain > 0 && remain < LOW_CREDIT;
 		const totalN = Number(r && r.total);
-		const width = hasNum && Number.isFinite(totalN) && totalN > 0 ? Math.max(0, Math.min(100, (remain / totalN) * 100)) : pct(hasNum ? remain : 0, maxRemaining);
-		const barClass = err || brk ? 'dcp-row__barfill dcp-row__barfill--err' : (low ? 'dcp-row__barfill dcp-row__barfill--low' : 'dcp-row__barfill');
-		const dotClass = err || brk ? 'dcp-row__dot dcp-row__dot--err' : (low || offline || unknownCredits || (r && r.stale === true) ? 'dcp-row__dot dcp-row__dot--warn' : (isBurning ? 'dcp-row__dot dcp-pulse' : 'dcp-row__dot'));
 		const expiry = expiryInfo(r, nowMs, qt);
 		const policyText = r.expiryPolicy ? String(r.expiryPolicy) : '';
 		const noteText = r.expiryNote ? String(r.expiryNote) : '';
 		const packKey = r.balanceOwner || rKey;
 		const hasPacks = accounts.some(a => a?.route === packKey);
 		const showExpiry = !r.syntheticBalance && hasNum && remain > 0;
-		const expLabel = expiry ? [expiry.source, expiry.ms > nowMs ? t('expiry', { time: creditClock(expiry.ms, true) }) : t('expiryPast'),
-			expiry.ms > nowMs ? expiry.amountText : ''].filter(Boolean).join(' · ') : t('expiryUnknown');
-		const remainStr = hasNum ? fmt(remain) + (Number.isFinite(totalN) && totalN > 0 ? ' / ' + fmt(totalN) : '') : (r?.syntheticBalance && !r.fallbackReason ? t('unlimitedQuota') : (listedWithoutBalance(r) ? t('routeNoReading') : '—'));
+		// 来自上游的到期时间是常态，只有登记或估算的才注明来源。缺到期时间放到展开区说明。
+		const expLabel = !showExpiry || !expiry ? '' : expiry.ms <= nowMs ? t('expiryPast')
+			: [t('expiry', { time: creditClock(expiry.ms, true) }), expiry.amountText, r.expirySource === 'upstream' ? '' : expiry.source].filter(Boolean).join(' · ');
+		const tag = (key, tone, text, title) => h('span', { key, className: 'dcp-tag' + (tone ? ' dcp-tag--' + tone : ''), title }, text);
 		const tags = [
-			isBurnFirst ? react.createElement('span', { key: 'bf', className: 'dcp-tag dcp-tag--burn' }, t('burnFirstBadge')) : null,
-			r && r.voucher === true ? react.createElement('span', { key: 'v', className: 'dcp-tag dcp-tag--voucher' }, t('voucher')) : null,
-			r?.syntheticBalance && !r.fallbackReason ? react.createElement('span', { key: 'syn', className: 'dcp-tag dcp-tag--ok' }, t('unlimitedQuota')) : null,
-			hasToday ? react.createElement('span', { key: 'td', className: 'dcp-tag dcp-tag--warn', title: creditClock(bucketAt) + ' UTC+8' }, t('burnToday', { value: fmt(r.expiring) })) : null,
-			isBurning ? react.createElement('span', { key: 'bn', className: 'dcp-tag dcp-tag--burn' }, t('burningNow')) : null,
-			brk ? react.createElement('span', { key: 'bk', className: 'dcp-tag dcp-tag--err', title: String(brk.kind || '') }, brk.kind === 'quota' ? breakerLabel(brk) + ' · ' : '', react.createElement(BreakerCountdown, { leftMs: brk.leftMs, fetchedAt: st.at, kind: breakerLabel(brk), format: t })) : null,
-			blocked ? react.createElement('span', { key: 'denied', className: 'dcp-tag dcp-tag--warn', title: blocked.join(' / ') }, t('deniedModels', { count: blocked.length })) : null,
-			offline ? react.createElement('span', { key: 'off', className: 'dcp-tag dcp-tag--warn' }, t('fallback_offline')) : null,
-			err ? react.createElement('span', { key: 'er', className: 'dcp-tag dcp-tag--err', title: String(err) }, t('routeError')) : (unknownCredits ? react.createElement('span', { key: 'uk', className: 'dcp-tag dcp-tag--warn', title: t('routeCreditsUnknownHint') }, t('routeCreditsUnknown')) : (low ? react.createElement('span', { key: 'lw', className: 'dcp-tag dcp-tag--warn' }, t('lowCredit')) : null)),
+			isBurnFirst ? tag('bf', 'accent', t('burnFirstBadge')) : null,
+			r && r.voucher === true ? tag('v', '', t('voucher')) : null,
+			hasToday && !(expLabel && expiry.ms === bucketAt) ? tag('td', 'warn', t('burnToday', { value: fmt(r.expiring) }), creditClock(bucketAt) + ' UTC+8') : null,
+			isBurning ? tag('bn', 'accent', t('burningNow')) : null,
+			brk ? h('span', { key: 'bk', className: 'dcp-tag dcp-tag--warn', title: String(brk.kind || '') }, brk.kind === 'quota' ? breakerLabel(brk) + ' · ' : '', h(BreakerCountdown, { leftMs: brk.leftMs, fetchedAt: st.at, kind: breakerLabel(brk), format: t })) : null,
+			blocked ? tag('denied', '', t('deniedModels', { count: blocked.length }), blocked.join(' / ')) : null,
+			refused ? tag('refused', '', t('pausedModels', { count: refused.length }), refused.join(' / ')) : null,
+			offline ? tag('off', 'warn', t('fallback_offline')) : null,
+			err ? tag('er', 'err', t('routeError'), String(err)) : (unknownCredits ? tag('uk', '', t('routeCreditsUnknown'), t('routeCreditsUnknownHint')) : (low ? tag('lw', 'warn', t('lowCredit')) : null)),
 			sameAccountKeys[rKey] !== undefined
-				? react.createElement('span', { key: 'sa', className: 'dcp-tag dcp-tag--warn', title: t('sameAccountHint', { keys: sameAccountKeys[rKey].join(' / ') }) }, t(r.includedInTotal ? 'countedOnce' : 'sameAccount'))
-				: null,
-			hasNum && r.includedInTotal === false ? react.createElement('span', { key: 'omit', className: 'dcp-tag dcp-tag--warn' }, t('excludedBalance')) : null,
+				? tag('sa', '', t(r.includedInTotal ? 'countedOnce' : 'sameAccount'), t('sameAccountHint', { keys: sameAccountKeys[rKey].join(' / ') })) : null,
+			hasNum && r.includedInTotal === false ? tag('omit', '', t('excludedBalance')) : null,
 			r && r.identity && r.identity.deviceCollision === true
-				? react.createElement('span', { key: 'dc', className: 'dcp-tag dcp-tag--err', title: t('deviceCollisionHint', { id: String((r && r.identity && r.identity.deviceId) || '') }) }, t('deviceCollision'))
-				: null,
-			r && r.stale === true ? react.createElement('span', { key: 'st', className: 'dcp-tag dcp-tag--warn', title: String((r && r.error) || '') || t('routeStaleHint') }, t('routeStale', { time: shortClock(r.lastGoodAt) || '—' })) : null,
+				? tag('dc', 'err', t('deviceCollision'), t('deviceCollisionHint', { id: String((r && r.identity && r.identity.deviceId) || '') })) : null,
+			r && r.stale === true ? tag('st', 'warn', t('routeStale', { time: shortClock(r.lastGoodAt) || '—' }), String((r && r.error) || '') || t('routeStaleHint')) : null,
 		].filter(Boolean);
-		const cardClass = 'dcp-route-card' + (err || brk ? ' dcp-route-card--err' : ((isBurning || rank === 1) ? ' dcp-route-card--burn' : ''));
-		return react.createElement('div', { className: cardClass, key: rKey },
-		react.createElement('button', {
-		type: 'button', className: 'dcp-route-card__top',
-		ref: node => { if (node) routeButtons.current.set(rKey, node); else routeButtons.current.delete(rKey); },
-		'aria-expanded': isRouteOpen ? 'true' : 'false',
-		onClick: () => setOpenRouteKey((cur) => (cur === rKey ? '' : rKey)),
-		},
-		rank > 0 ? react.createElement('span', { className: rank === 1 ? 'dcp-rank dcp-rank--first' : 'dcp-rank' }, '#' + rank) : null,
-		react.createElement('span', { className: dotClass, 'aria-hidden': 'true' }),
-		react.createElement('span', { className: 'dcp-row__name', title: String((r && (r.displayName || r.key)) || '?') }, String((r && (r.displayName || r.key)) || '?')),
-		react.createElement('span', { className: 'dcp-row__num' }, t('remainingShort', { value: remainStr })),
-		),
-		hasNum ? react.createElement('div', { className: 'dcp-row__bar' }, react.createElement('div', { className: barClass, style: { width: width + '%' } })) : null,
-		tags.length > 0 ? react.createElement('div', { className: 'dcp-route-card__tags' }, ...tags) : null,
-		(showExpiry || brk || err) ? react.createElement('div', { className: 'dcp-row__sub' },
-		showExpiry ? react.createElement('span', { className: 'dcp-expiry', title: expiry?.title }, expLabel) : null,
-		err ? react.createElement('span', { className: 'dcp-err', title: String(err) }, String(err)) : null,
-		brk ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--xs', disabled: brkBusy !== '', onClick: () => void onResetBreaker(rKey) }, t('breakerClearOne')) : null,
-		) : null,
-		isRouteOpen ? react.createElement('div', { className: 'dcp-route-card__detail' },
-			(doc?.pool?.supportsRouteRefresh || hasPacks) ? react.createElement('div', { className: 'dcp-route-card__actions' },
-				doc?.pool?.supportsRouteRefresh === true ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: st.busy,
-					onClick: () => void loadPool(true, rKey) }, st.busy ? t('refreshing') : t('reloadRoute')) : null,
-				hasPacks ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => {
-					setPackageRoute(packKey);
-					setQuery('');
-					setExpanded(false);
-					setHideZero(accounts.some(a => a?.route === packKey && livePack(a)));
-					setView('detail');
-					later(() => {
-						packageSearch.current?.focus?.({ preventScroll: true });
-						packageSearch.current?.closest?.('.dcp-sec')?.scrollIntoView?.({ block: 'start' });
-					}, 0);
-				} }, t('viewPackages')) : null) : null,
-			react.createElement('span', null, t('models', { count: Number(r && r.modelCount) || 0 })),
-			Number(r && r.hiddenModelCount) > 0 ? react.createElement('span', null, t('routeHiddenModels', { count: Number(r.hiddenModelCount) })) : null,
-			Array.isArray(r && r.droppedModels) && r.droppedModels.length > 0 ? react.createElement('span', { title: r.droppedModels.join(', ') }, t('routeDroppedModels', { count: r.droppedModels.length })) : null,
-			react.createElement('span', null, t('routePriority', { p: Number(r && r.priority) || 0 })),
-			react.createElement('span', { style: { fontFamily: 'var(--cp-mono)' } }, rKey),
-			noteText ? react.createElement('span', { style: { flexBasis: '100%' } }, noteText) : null,
-			policyText ? react.createElement('span', { style: { flexBasis: '100%' } }, policyText) : null,
-		) : null,
+		const name = String((r && (r.displayName || r.key)) || '?');
+		return h('div', { className: 'dcp-route-card', key: rKey },
+			h('button', {
+				type: 'button', className: 'dcp-route-card__top',
+				ref: node => { if (node) routeButtons.current.set(rKey, node); else routeButtons.current.delete(rKey); },
+				'aria-expanded': isRouteOpen ? 'true' : 'false',
+				onClick: () => setOpenRouteKey((cur) => (cur === rKey ? '' : rKey)),
+			},
+			h('span', { className: 'dcp-seq ' + seqClass(rank), title: rank > 0 ? t('rankTitle', { n: rank }) : t('rankNone') }, rank > 0 ? String(rank) : '–'),
+			h('span', { className: 'dcp-route-card__main' },
+				h('span', { className: 'dcp-route-card__line' },
+					h('span', { className: 'dcp-row__name', title: name }, name),
+					hasNum ? h('span', { className: 'dcp-row__num' }, fmt(remain), Number.isFinite(totalN) && totalN > 0 ? h('span', { className: 'dcp-row__of' }, ' / ' + fmt(totalN)) : null)
+						: h('span', { className: 'dcp-row__num dcp-row__num--off' }, r?.syntheticBalance && !r.fallbackReason ? t('unlimitedQuota') : (listedWithoutBalance(r) ? t('routeNoReading') : '—'))),
+				expLabel || tags.length > 0 ? h('span', { className: 'dcp-route-card__info' }, expLabel ? h('span', { className: expiry.urgent ? 'dcp-warn' : undefined, title: expiry.title }, expLabel) : null, ...tags) : null,
+				err ? h('span', { className: 'dcp-route-card__error', title: String(err) }, String(err)) : null),
+			chevron(isRouteOpen)),
+			isRouteOpen ? h('div', { className: 'dcp-route-card__detail' },
+				h('span', null, t('models', { count: Number(r && r.modelCount) || 0 })),
+				Number(r && r.hiddenModelCount) > 0 ? h('span', null, t('routeHiddenModels', { count: Number(r.hiddenModelCount) })) : null,
+				Array.isArray(r && r.droppedModels) && r.droppedModels.length > 0 ? h('span', { title: r.droppedModels.join(', ') }, t('routeDroppedModels', { count: r.droppedModels.length })) : null,
+				h('span', null, t('routePriority', { p: Number(r && r.priority) || 0 })),
+				h('span', { className: 'dcp-route-card__id' }, rKey),
+				showExpiry && !expiry ? h('span', { className: 'dcp-route-card__wide' }, t('expiryUnknown')) : null,
+				noteText ? h('span', { className: 'dcp-route-card__wide' }, noteText) : null,
+				policyText ? h('span', { className: 'dcp-route-card__wide' }, policyText) : null,
+				(doc?.pool?.supportsRouteRefresh === true || hasPacks || brk) ? h('div', { className: 'dcp-route-card__actions' },
+					doc?.pool?.supportsRouteRefresh === true ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: st.busy,
+						onClick: () => void loadPool(true, rKey) }, st.busy ? t('refreshing') : t('reloadRoute')) : null,
+					hasPacks ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => {
+						setPackageRoute(packKey);
+						setQuery('');
+						setExpanded(false);
+						setHideZero(accounts.some(a => a?.route === packKey && livePack(a)));
+						setView('detail');
+						later(() => {
+							packageSearch.current?.focus?.({ preventScroll: true });
+							packageSearch.current?.closest?.('.dcp-sec')?.scrollIntoView?.({ block: 'start' });
+						}, 0);
+					} }, t('viewPackages')) : null,
+					brk ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: brkBusy !== '', onClick: () => void onResetBreaker(rKey) }, t('breakerClearOne')) : null) : null,
+			) : null,
 		);
 		});
 
@@ -2142,7 +2165,7 @@
 					: (unavailable ? t('addUnavailable') : t('addSignedOut')),
 				),
 				react.createElement('button', {
-					type: 'button', className: 'dcp-btn dcp-btn--sm' + (signedIn ? '' : ' dcp-btn--primary'),
+					type: 'button', className: 'dcp-btn dcp-btn--sm' + (signedIn ? '' : ' dcp-btn--solid'),
 					disabled: busy || rebinding || unavailable, onClick: () => addLogin(c),
 					title: unavailable ? t('addRestartHint', { id: String(c.id) }) : (typeof c.userId === 'string' && c.userId !== '' ? t('addKeepAccount', { id: c.userId }) : ''),
 				}, busy ? t('addLoggingIn') : (signedIn ? t('addRelogin') : t('addLogin'))),
@@ -2195,7 +2218,7 @@
 			addField('apiPath', t('addCustomPath')),
 			addField('models', t('addCustomModels')),
 			addField('key', t('addCustomKey'), { type: 'password', autoComplete: 'off' }),
-			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--primary dcp-btn--sm', disabled: addBusy === 'custom', onClick: addSubmitCustom }, addBusy === 'custom' ? t('addCreating') : t('addCustomSubmit')),
+			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--solid', disabled: addBusy === 'custom', onClick: addSubmitCustom }, addBusy === 'custom' ? t('addCreating') : t('addCustomSubmit')),
 		);
 		const addCodeartsRows = addOf('codearts').length > 0
 			? addOf('codearts').map(addSlotRow)
@@ -2219,29 +2242,27 @@
 			if (addTab === 'qoder') return react.createElement('div', { className: 'dcp-add__card' }, addOf('qoder').length > 0 ? addOf('qoder').map(addPatForm) : react.createElement('div', { className: 'dcp-add__hint' }, t('addEmpty')), addNewSlot('qoder'));
 			return react.createElement('div', { className: 'dcp-add__card' }, react.createElement('div', { className: 'dcp-add__hint' }, t('addCustomIntro')), addCustomForm);
 		};
-		const addSec = addOpen !== true ? null : react.createElement('div', { className: 'dcp-add' },
-			react.createElement('div', { className: 'dcp-add__hint' }, t('addIntro')),
-			react.createElement('div', { className: 'dcp-add__tabs', role: 'tablist' },
-				addPlatforms.map(([pk, pl]) => react.createElement('button', {
+		const addSec = addOpen !== true ? null : h('div', { className: 'dcp-add' },
+			h('div', { className: 'dcp-add__hint' }, t('addIntro')),
+			h('div', { className: 'dcp-add__tabs', role: 'tablist' },
+				addPlatforms.map(([pk, pl]) => h('button', {
 					key: pk, type: 'button', role: 'tab', 'aria-selected': addTab === pk ? 'true' : 'false',
 					className: addTab === pk ? 'dcp-add__tab dcp-add__tab--on' : 'dcp-add__tab',
 					onClick: () => { setAddTab(pk); setFieldError(''); setAddNote(undefined); },
-				}, pl)),
-			),
-			addListBusy === true && addList === undefined ? react.createElement('div', { className: 'dcp-add__hint' }, t('addLoading')) : addBodyByTab(),
-			addNote === undefined ? null : react.createElement('div', { role: addNote.ok ? 'status' : 'alert', className: 'dcp-add__msg' + (addNote.ok === true ? ' dcp-add__msg--ok' : ' dcp-add__msg--err') }, addNote.text),
+				}, pl))),
+			addListBusy === true && addList === undefined ? h('div', { className: 'dcp-add__hint' }, t('addLoading')) : addBodyByTab(),
+			addNote === undefined ? null : h('div', { role: addNote.ok ? 'status' : 'alert', className: 'dcp-add__msg' + (addNote.ok === true ? ' dcp-add__msg--ok' : ' dcp-add__msg--err') }, addNote.text),
 		);
 
 		const hasBurnFirst = Array.isArray(doc && doc.pool && doc.pool.burnFirst) && doc.pool.burnFirst.length > 0;
-		const routesSec = react.createElement('div', { className: 'dcp-sec' },
-		react.createElement('div', { className: 'dcp-sec__head' },
-		react.createElement('span', { className: 'dcp-sec__title' }, t('routesTitle')),
-		react.createElement('span', { className: 'dcp-tag dcp-tag--ok', title: t('orderHint') }, t('order') + ' · ' + (hasBurnFirst ? t('orderBurnFirst') : (voucherFirst ? t('orderVoucher') : t('orderCredits')))),
-		hiddenRouteCount > 0 ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => setShowAllRoutes((v) => !v) }, showAllRoutes ? t('showLess') : t('showAll', { count: routes.length })) : null,
-		),
-		addSec,
-		doc ? routesSecEmpty(routes.length, t) : null,
-		routes.length > 0 ? react.createElement('div', { className: 'dcp-routes-list' }, routeRows) : null,
+		const routesSec = routes.length === 0 ? null : h('section', { className: 'dcp-sec' },
+			h('div', { className: 'dcp-sec__head' },
+				h('h3', { className: 'dcp-sec__title' }, t('routesTitle')),
+				h('span', { className: 'dcp-sec__note', title: t('orderHint') },
+					hasBurnFirst ? t('orderBurnFirst') : (voucherFirst ? t('orderVoucher') : t('orderCredits'))),
+				hiddenRouteCount > 0 ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--ghost dcp-btn--sm dcp-btn--end', onClick: () => setShowAllRoutes((v) => !v) },
+					showAllRoutes ? t('showLess') : t('showAll', { count: routes.length })) : null),
+			h('div', null, routeRows),
 		);
 
 		// —— 模型库独立页签 ——
@@ -2256,149 +2277,131 @@
 		return hay.includes(libQ);
 		});
 		const latchesMap = (doc && doc.pool && doc.pool.latches && typeof doc.pool.latches === 'object') ? doc.pool.latches : {};
-		const librarySec = react.createElement('div', { className: 'dcp-sec dcp-lib' },
-		offersList,
-		react.createElement('div', { className: 'dcp-lib__head' },
-		react.createElement('span', { className: 'dcp-sec__title' }, t('modelLibrary')),
-		boostOn ? react.createElement('span', { className: 'dcp-lib__effort', title: t('libHint') }, t('effortAuto')) : null,
-		react.createElement('span', { className: 'dcp-lib__count' }, t('curatedCount', { count: libModels.length })),
-		),
-		libModels.length > 0 ? react.createElement('div', { className: 'dcp-filterbar' },
-		react.createElement('input', {
-		className: 'dcp-input', type: 'search', value: libQuery, placeholder: t('libSearchPlaceholder'),
-		'aria-label': t('libSearchPlaceholder'),
-		onChange: (e) => setLibQuery(e && e.target ? e.target.value : ''),
-		}),
-		react.createElement('div', { className: 'dcp-lib__pills' },
-		...[['all', 'libFilterAll'], ['free', 'libFilterFree'], ['reasoning', 'libFilterReasoning']].map(([fk, fl]) =>
-		react.createElement('button', {
-		key: fk, type: 'button',
-		className: libFilter === fk ? 'dcp-lib__pill dcp-lib__pill--on' : 'dcp-lib__pill',
-		onClick: () => setLibFilter(fk),
-		}, t(fl))))) : null,
-		libModels.length === 0
-		? react.createElement('div', { className: 'dcp-empty' }, doc === undefined ? (hasError ? t('unavailable') : t('loading')) : t('noRoutes'))
-		: (libFiltered.length === 0
-		? react.createElement('div', { className: 'dcp-empty' }, t('noMatch'))
-		: react.createElement('div', { className: 'dcp-lib__list' }, libFiltered.map((m, i) => {
-		const mId = String((m && m.id) || '');
-		const nm = String((m && m.baseName) || (m && m.name) || mId || '?');
-		const labels = (m && Array.isArray(m.channelLabels)) ? m.channelLabels : [];
-		const cRoutes = (m && Array.isArray(m.routes)) ? m.routes : [];
-		const free = !!(m && m.free === true);
-		const rateN = (m && m.rate !== undefined) ? Number(m.rate) : NaN;
-		const isOpen = libOpenId === mId && mId !== '';
-		const attempts = isOpen && Array.isArray(m.attemptOrder) ? m.attemptOrder : null;
-		const shownRoutes = attempts ? attempts.concat(cRoutes.filter((k) => !attempts.includes(k))) : cRoutes;
-		const activeLatch = mId && typeof latchesMap[mId] === 'string' ? latchesMap[mId] : '';
-		const ctxK = Number(m && m.contextWindow) > 0 ? Math.round(Number(m.contextWindow) / 1000) : 0;
-		return react.createElement('div', { className: 'dcp-lib__item', key: mId + ':' + i },
-		react.createElement('button', {
-		type: 'button', className: 'dcp-lib__row', 'aria-expanded': isOpen ? 'true' : 'false',
-		onClick: () => setLibOpenId((cur) => (cur === mId ? '' : mId)),
-		},
-		react.createElement('span', { className: i < 5 ? 'dcp-lib__rank dcp-lib__rank--top' : 'dcp-lib__rank' }, String(i + 1)),
-		react.createElement('div', { className: 'dcp-lib__main' },
-		react.createElement('span', { className: 'dcp-lib__name', title: String((m && m.routeName) || nm) }, nm),
-		(showRoutesOn || !mergeOn || (m && m.unmerged === true)) && labels.length > 0
-		? react.createElement('div', { className: 'dcp-lib__src' },
-		labels.map((L, k) => react.createElement('span', { className: 'dcp-lib__chip', key: String(k) }, String(L))),
-		)
-		: null,
-		),
-		react.createElement('div', { className: 'dcp-lib__tags' },
-		free ? react.createElement('span', { className: 'dcp-lib__free' }, t('libFree')) : null,
-		Number.isFinite(rateN) && rateN > 0 ? react.createElement('span', { className: 'dcp-lib__rate' }, t('rate', { value: fmt(rateN) })) : null,
-		)),
-		isOpen ? react.createElement('div', { className: 'dcp-lib__sub' },
-		react.createElement('span', null, t(attempts ? 'libAttempt' : 'libRoutesDetail') + ':'),
-		...(shownRoutes.length > 0 ? shownRoutes : labels).map((rk, rkIdx) => {
-		const rkStr = String(rk);
-		const isLatch = activeLatch !== '' && rkStr === activeLatch;
-		const breaker = brokenByKey.get(rkStr);
-		const denied = Array.isArray(m.accessDenied) && m.accessDenied.find(item => item?.key === rkStr);
-		const cooling = !!denied || (attempts ? rkIdx >= attempts.length : !!breaker);
-		const prefix = attempts && !cooling ? '#' + (rkIdx + 1) + ' ' : '';
-		const reason = fallbackByKey.get(rkStr);
-		const state = denied ? t('modelDenied') : cooling ? (breaker?.reason ? breakerLabel(breaker) : t('libCooling'))
-			: (reason ? t('fallback_' + reason) : '');
-		const pause = denied || breaker;
-		return react.createElement('span', {
-		key: rkStr + ':' + rkIdx,
-		className: isLatch && !cooling && !reason ? 'dcp-lib__chip dcp-lib__chip--latch' : 'dcp-lib__chip',
-		}, prefix + (routeNameByKey.get(rkStr) || rkStr), state ? ' · ' + state : '',
-		cooling && pause?.leftMs > 0 ? react.createElement(BreakerCountdown, { leftMs: pause.leftMs, fetchedAt: st.at }) : null,
-		isLatch ? ' · ' + t('libLatch') : '');
-		}),
-		ctxK > 0 ? react.createElement('span', { className: 'dcp-lib__rate' }, t('libCtx', { k: ctxK })) : null,
-		mId !== '' ? react.createElement('button', {
-			type: 'button', className: 'dcp-btn dcp-btn--xs',
-			style: { marginLeft: 'auto', fontFamily: 'var(--cp-mono)' },
-			onClick: () => onCopyModelId(mId),
-		}, mId) : null,
-		) : null,
-		);
-		}))),
+		const libraryRow = (m, i) => {
+			const mId = String(m.id || '');
+			const nm = String(m.baseName || m.name || mId || '?');
+			const labels = Array.isArray(m.channelLabels) ? m.channelLabels : [];
+			const cRoutes = Array.isArray(m.routes) ? m.routes : [];
+			const deniedList = Array.isArray(m.accessDenied) ? m.accessDenied : [];
+			const refusedList = Array.isArray(m.contentPaused) ? m.contentPaused : [];
+			const limited = new Set([...deniedList, ...refusedList].map(item => item?.key).filter(Boolean)).size;
+			const rateN = m.rate !== undefined ? Number(m.rate) : NaN;
+			const isOpen = libOpenId === mId && mId !== '';
+			const attempts = isOpen && Array.isArray(m.attemptOrder) ? m.attemptOrder : null;
+			const shownRoutes = attempts ? attempts.concat(cRoutes.filter((k) => !attempts.includes(k))) : cRoutes;
+			const activeLatch = mId && typeof latchesMap[mId] === 'string' ? latchesMap[mId] : '';
+			const ctxK = Number(m.contextWindow) > 0 ? Math.round(Number(m.contextWindow) / 1000) : 0;
+			const chips = !isOpen ? null : (shownRoutes.length > 0 ? shownRoutes : labels).map((rk, rkIdx) => {
+				const rkStr = String(rk);
+				const isLatch = activeLatch !== '' && rkStr === activeLatch;
+				const breaker = brokenByKey.get(rkStr);
+				const denied = deniedList.find(item => item?.key === rkStr);
+				// 连续拒答的路由仍留在尝试顺序末尾，与已排除的冷却路由不同，所以保留编号。
+				const refused = !denied && refusedList.find(item => item?.key === rkStr);
+				const cooling = !!denied || (attempts ? rkIdx >= attempts.length : !!breaker);
+				const prefix = attempts && !cooling ? '#' + (rkIdx + 1) + ' ' : '';
+				const reason = fallbackByKey.get(rkStr);
+				const state = denied ? t('modelDenied') : cooling ? (breaker?.reason ? breakerLabel(breaker) : t('libCooling'))
+					: refused ? t('modelPaused') : (reason ? t('fallback_' + reason) : '');
+				const pause = denied || (refused && !cooling ? refused : breaker);
+				return h('span', {
+					key: rkStr + ':' + rkIdx,
+					className: 'dcp-lib__chip' + (cooling || refused || reason ? ' dcp-lib__chip--off' : (isLatch ? ' dcp-lib__chip--latch' : '')),
+				}, prefix + (routeNameByKey.get(rkStr) || rkStr), state ? ' · ' + state : '',
+				(cooling || refused) && pause?.leftMs > 0 ? h(BreakerCountdown, { leftMs: pause.leftMs, fetchedAt: st.at }) : null,
+				isLatch ? ' · ' + t('libLatch') : '');
+			});
+			return h('div', { className: 'dcp-lib__item', key: mId + ':' + i },
+				h('button', {
+					type: 'button', className: 'dcp-lib__row', 'aria-expanded': isOpen ? 'true' : 'false',
+					onClick: () => setLibOpenId((cur) => (cur === mId ? '' : mId)),
+				},
+				h('span', { className: 'dcp-lib__rank' }, String(i + 1)),
+				h('div', { className: 'dcp-lib__main' },
+					h('div', { className: 'dcp-lib__name', title: String(m.routeName || nm) }, nm),
+					(showRoutesOn || !mergeOn || m.unmerged === true) && labels.length > 0
+						? h('div', { className: 'dcp-lib__src' }, labels.map(String).join(' · ')) : null),
+				h('div', { className: 'dcp-lib__tags' },
+					limited > 0 ? h('span', { className: 'dcp-tag dcp-tag--warn' }, t('libLimited', { count: limited })) : null,
+					m.free === true ? h('span', { className: 'dcp-tag dcp-tag--ok' }, t('libFree')) : null,
+					Number.isFinite(rateN) && rateN > 0 ? h('span', { className: 'dcp-lib__rate', title: t('rateTitle') }, t('rate', { value: fmt(rateN) })) : null),
+				chevron(isOpen)),
+				isOpen ? h('div', { className: 'dcp-lib__sub' },
+					h('span', { className: 'dcp-lib__subhead' }, t(attempts ? 'libAttempt' : 'libRoutesDetail')),
+					...chips,
+					h('div', { className: 'dcp-lib__foot' },
+						h('span', null, ctxK > 0 ? t('libCtx', { k: ctxK }) : ''),
+						mId !== '' ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm dcp-btn--mono', title: t('modelIdCopy'), onClick: () => onCopyModelId(mId) }, mId) : null)) : null,
+			);
+		};
+		const librarySec = h('section', { className: 'dcp-sec' },
+			offersList,
+			h('div', { className: 'dcp-sec__head' },
+				h('h3', { className: 'dcp-sec__title' }, t('modelLibrary')),
+				h('span', { className: 'dcp-sec__note', title: t('libHint') }, t('curatedCount', { count: libModels.length })),
+				boostOn ? react.createElement('span', { className: 'dcp-lib__effort', title: t('autoBoostHint') }, t('effortAuto')) : null),
+			libModels.length > 0 ? h('div', { className: 'dcp-filterbar' },
+				h('input', {
+					className: 'dcp-input', type: 'search', value: libQuery, placeholder: t('libSearchPlaceholder'),
+					'aria-label': t('libSearchPlaceholder'),
+					onChange: (e) => setLibQuery(e && e.target ? e.target.value : ''),
+				}),
+				h('div', { className: 'dcp-segs', role: 'group' },
+					...[['all', 'libFilterAll'], ['free', 'libFilterFree'], ['reasoning', 'libFilterReasoning']].map(([fk, fl]) => h('button', {
+						key: fk, type: 'button', 'aria-pressed': libFilter === fk ? 'true' : 'false',
+						className: libFilter === fk ? 'dcp-seg dcp-seg--on' : 'dcp-seg',
+						onClick: () => setLibFilter(fk),
+					}, t(fl))))) : null,
+			libModels.length === 0
+				? h('div', { className: 'dcp-empty' }, doc === undefined ? (hasError ? t('unavailable') : t('loading')) : t('noModels'))
+				: (libFiltered.length === 0 ? h('div', { className: 'dcp-empty' }, t('noModelMatch')) : h('div', null, libFiltered.map(libraryRow))),
 		);
 
 		// —— 设置与套餐页签 ——
-		const prefsAndCheckinSec = react.createElement('div', { className: 'dcp-sec' },
-		react.createElement('div', { className: 'dcp-sec__head' },
-		react.createElement('span', { className: 'dcp-sec__title' }, t('libOptsTitle')),
-		react.createElement('button', {
-		type: 'button', className: 'dcp-btn dcp-btn--primary dcp-btn--sm', title: t('checkinHint'),
-		onClick: () => void onCheckin(), disabled: claim === 'busy', 'aria-busy': claim === 'busy' ? 'true' : 'false',
-		}, claim === 'busy' ? t('checkinBusy') : claim === 'done' ? t('checkinDone') : claim === 'failed' ? t('checkinFailed') : t('checkinAll')),
-		),
-		st.prefReadError ? react.createElement('div', { className: 'dcp-pref-feedback dcp-pref-feedback--err', role: 'alert' },
-			react.createElement('span', { title: st.prefReadError }, t('prefReadFailed')),
-			react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => void loadPrefs() }, t('retry')))
-		: (st.prefsBusy || st.prefSaved || !st.prefs) ? react.createElement('div', { className: 'dcp-pref-feedback', role: 'status' },
-			st.prefsBusy ? t('prefSaving') : (st.prefSaved ? t('prefSaved') : t('loading'))) : null,
-		react.createElement('div', { className: 'dcp-lib__opts' },
-		auxPool, auxAutoCheckin, auxBurn, auxVoucher, auxCost, auxMerge, auxShowRoutes, auxBoost,
-		),
-		);
+		const prefFeedback = st.prefReadError ? h('div', { className: 'dcp-pref-feedback dcp-pref-feedback--err', role: 'alert' },
+			h('span', { title: st.prefReadError }, t('prefReadFailed')),
+			h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => void loadPrefs() }, t('retry')))
+			: (st.prefsBusy || st.prefSaved || !st.prefs) ? h('div', { className: 'dcp-pref-feedback', role: 'status' },
+				st.prefsBusy ? t('prefSaving') : (st.prefSaved ? t('prefSaved') : t('loading'))) : null;
+		const prefsSec = prefGroups.map(([titleKey, ...rows], i) => h('section', { className: 'dcp-sec', key: titleKey },
+			h('div', { className: 'dcp-sec__head' }, h('h3', { className: 'dcp-sec__title' }, t(titleKey)), i === 0 ? prefFeedback : null),
+			rows));
 
-		const accountsSec = accounts.length === 0 ? null : react.createElement('div', { className: 'dcp-sec' },
-		react.createElement('div', { className: 'dcp-sec__head' },
-		react.createElement('span', { className: 'dcp-sec__title' }, t('accountsTitle') + ' · ' + t('packages', { count: groupedAccounts.length }) + ' · ' + t('expiryZone')),
-		matchingAccounts.length > positiveCount ? react.createElement('button', {
-		type: 'button', className: hideZero ? 'dcp-btn dcp-btn--primary dcp-btn--sm' : 'dcp-btn dcp-btn--sm',
-		onClick: () => setHideZero((v) => !v),
-		}, hideZero ? t('showZero', { count: matchingAccounts.length }) : t('hideZero', { count: positiveCount })) : null,
-		),
-		react.createElement('div', { className: 'dcp-filterbar' },
-		react.createElement('input', { className: 'dcp-input', type: 'search', ref: packageSearch, value: query, placeholder: t('searchPlaceholder'),
-		onChange: (e) => setQuery(e && e.target ? e.target.value : ''), 'aria-label': t('searchPlaceholder') }),
-		),
-		packageRoute ? react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm',
-			onClick: () => setPackageRoute(''), 'aria-label': t('clearFilter') }, packageRoute + ' ×') : null,
-		groupedAccounts.length === 0 ? react.createElement('div', { className: 'dcp-empty' }, t('noMatch')) : null,
-		shown.map((g, i) => {
-		const a = g.sample;
-		const info = cleanAccountLabel(a, i);
-		const isZero = (Number.isFinite(g.remain) && g.remain <= 0) || g.earliestMs <= nowMs;
-		const expS = g.earliestMs === undefined ? t('expiryUnknown') : (g.earliestMs <= nowMs ? t('expiryPast') + ' · ' : '') + shortClock(g.earliestMs);
-		return react.createElement('div', { className: isZero ? 'dcp-row dcp-row--zero' : 'dcp-row', key: String((a && a.route) || '') + ':' + accountPkgName(a) + ':' + i, title: info.full + (g.count > 1 ? ' · ×' + g.count : '') },
-		info.badge ? react.createElement('span', { className: 'dcp-tag' }, info.badge) : null,
-		react.createElement('span', { className: 'dcp-row__name' }, info.name),
-		g.count > 1 ? react.createElement('span', { className: 'dcp-tag' }, '×' + g.count) : null,
-		react.createElement('span', { className: 'dcp-row__num' }, fmt(g.remain) + (g.hasSize ? ' / ' + fmt(g.size) : '')),
-		expS ? react.createElement('span', { className: 'dcp-expiry', title: g.earliestMs === undefined ? '' : creditClock(g.earliestMs) + ' UTC+8' }, expS) : null,
+		const accountsSec = accounts.length === 0 ? null : h('section', { className: 'dcp-sec' },
+			h('div', { className: 'dcp-sec__head' },
+				h('h3', { className: 'dcp-sec__title' }, t('accountsTitle')),
+				h('span', { className: 'dcp-sec__note' }, t('packages', { count: groupedAccounts.length }) + ' · ' + t('expiryZone')),
+				matchingAccounts.length > positiveCount ? react.createElement('button', {
+					type: 'button', className: 'dcp-btn dcp-btn--ghost dcp-btn--sm dcp-btn--end', 'aria-pressed': hideZero ? 'true' : 'false',
+					onClick: () => setHideZero((v) => !v),
+				}, hideZero ? t('showZero', { count: matchingAccounts.length }) : t('hideZero', { count: positiveCount })) : null),
+			h('div', { className: 'dcp-filterbar' },
+				h('input', { className: 'dcp-input', type: 'search', ref: packageSearch, value: query, placeholder: t('searchPlaceholder'),
+					onChange: (e) => setQuery(e && e.target ? e.target.value : ''), 'aria-label': t('searchPlaceholder') }),
+				packageRoute ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--on',
+					onClick: () => setPackageRoute(''), 'aria-label': t('clearFilter'), title: t('clearFilter') }, routeNameByKey.get(packageRoute) || packageRoute, glyph(CLOSE_PATH, 10)) : null),
+			groupedAccounts.length === 0 ? h('div', { className: 'dcp-empty' }, t('noMatch')) : null,
+			shown.map((g, i) => {
+				const a = g.sample;
+				const info = cleanAccountLabel(a, i);
+				const isZero = (Number.isFinite(g.remain) && g.remain <= 0) || g.earliestMs <= nowMs;
+				const expS = g.earliestMs === undefined ? '—' : (g.earliestMs <= nowMs ? t('expiryPast') + ' · ' : '') + shortClock(g.earliestMs);
+				return h('div', { className: isZero ? 'dcp-row dcp-row--zero' : 'dcp-row', key: String((a && a.route) || '') + ':' + accountPkgName(a) + ':' + i, title: info.full + (g.count > 1 ? ' · ×' + g.count : '') },
+					info.badge ? h('span', { className: 'dcp-tag' }, info.badge) : null,
+					h('span', { className: 'dcp-row__name' }, info.name),
+					g.count > 1 ? h('span', { className: 'dcp-row__of' }, '×' + g.count) : null,
+					h('span', { className: 'dcp-row__num' }, fmt(g.remain), g.hasSize ? h('span', { className: 'dcp-row__of' }, ' / ' + fmt(g.size)) : null),
+					h('span', { className: 'dcp-expiry', title: g.earliestMs === undefined ? t('expiryUnknown') : creditClock(g.earliestMs) + ' UTC+8' }, expS));
+			}),
+			q !== '' || groupedAccounts.length <= COLLAPSED_COUNT ? null : h('button', { type: 'button', className: 'dcp-more', 'aria-expanded': expanded ? 'true' : 'false', onClick: () => setExpanded(!expanded) },
+				expanded ? t('showLess') : t('showAll', { count: groupedAccounts.length })),
 		);
-		}),
-		expanded || q !== '' || groupedAccounts.length <= COLLAPSED_COUNT ? null : react.createElement('button', { type: 'button', className: 'dcp-more', onClick: () => setExpanded(true) }, t('showAll', { count: groupedAccounts.length })),
-		expanded ? react.createElement('button', { type: 'button', className: 'dcp-more', onClick: () => setExpanded(false) }, t('showLess')) : null,
-		);
-		const note = react.createElement('div', { className: 'dcp-note' },
-		react.createElement('span', { className: 'dcp-note__text' }, doc === undefined ? '' : t('patch', { patch: String(doc.patch || '-') }) + ' · ' + t('fetchedAt', { time: clock(st.at) })),
-		react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: onCopy, disabled: doc === undefined }, copied ? t('copied') : t('copy')),
-		);
+		const note = doc === undefined ? null : h('div', { className: 'dcp-note' },
+			t('patch', { patch: String(doc.patch || '-') }) + ' · ' + t('fetchedAt', { time: clock(st.at) }));
 
 		const overview = doc === undefined && !hasError ? poolPendingRows(t)
-			: react.createElement(react.Fragment, null, totalCard, breakerBar, expiryBar, routesSec);
-		const detail = react.createElement(react.Fragment, null, prefsAndCheckinSec, accountsSec, note);
+			: h(react.Fragment, null, totalCard, addSec, attention, expiryBar, routesSec);
+		const detail = h(react.Fragment, null, prefsSec, accountsSec, note);
 		const body = inUsage
 		? react.createElement(PoolUsageSection, { t, fmt, pct, doc: usagePane.doc, failed: usagePane.failed, busy: usagePane.busy,
 			reload: usagePane.reload, currentCredits: total, routes: st.error ? undefined : routes,
@@ -2416,16 +2419,13 @@
 			const tag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
 			if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 			e.preventDefault();
-			if (inUsage) usagePane.reload();
-			void st.reload();
+			refreshAll();
 		};
-		return react.createElement('div', { className: 'dcp-pop-inner', onKeyDown: onPanelKeyDown, style: { display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%' } },
-		head, tabs, codeartsBar, toastBar, inUsage ? null : live,
+		return react.createElement('div', { className: 'dcp-pop-inner', onKeyDown: onPanelKeyDown },
+		head, tabs, inUsage ? null : live,
 		react.createElement('div', { key: view, className: 'dcp-body', id: 'dcp-tabpanel', role: 'tabpanel', 'aria-busy': (inUsage ? usagePane.busy : st.busy) ? 'true' : 'false', 'aria-labelledby': 'dcp-tab-' + view }, body),
+		toastBar,
 		);
-		}
-		function routesSecEmpty(len, t) {
-		return len === 0 ? react.createElement('div', { className: 'dcp-empty' }, t('noRoutes')) : null;
 		}
 
 		function AutoEffortWatcher(props) {
@@ -2601,16 +2601,16 @@
 		'aria-expanded': open ? 'true' : 'false', 'aria-controls': POOL_PANEL_ID,
 		'aria-busy': st.busy ? 'true' : 'false', onClick: toggle,
 		},
-		react.createElement('span', { className: tone === 'warn' ? 'dcp-side__ico dcp-side__ico--warn' : 'dcp-side__ico' }, POOL_ICON),
+		react.createElement('span', { className: 'dcp-side__ico' }, POOL_ICON),
 		wide ? react.createElement('span', { className: 'dcp-side__label' }, t('nav')) : null,
-		wide ? react.createElement('span', { className: hasError || isOff ? 'dcp-side__value dcp-side__value--off' : (doc === undefined ? 'dcp-side__value dcp-side__value--warn' : 'dcp-side__value') }, badge) : null,
-		react.createElement('span', { className: 'dcp-side__dot dcp-side__dot--' + (tone === 'warn' ? 'warn' : (tone === 'off' ? 'off' : 'ok')) }),
+		wide ? react.createElement('span', { className: hasError || isOff || doc === undefined ? 'dcp-side__value dcp-side__value--off' : 'dcp-side__value' }, badge) : null,
+		tone === 'warn' ? react.createElement('span', { className: 'dcp-side__dot dcp-side__dot--warn' }) : null,
 		),
 		open ? portal(
 		react.createElement('div', {
 		ref: panel, id: POOL_PANEL_ID, className: 'dcp-pop dshc-glass', role: 'dialog', 'aria-modal': 'false',
 		'aria-labelledby': 'dcp-title', 'aria-label': t('dialogLabel'), tabIndex: -1, onKeyDown: onPanelKey,
-		style: { left: p.left + 'px', top: p.top + 'px', width: p.width + 'px', maxHeight: p.height + 'px' },
+		style: { left: p.left + 'px', top: p.top + 'px', width: p.width + 'px', height: p.height + 'px' },
 		},
 		react.createElement(PoolCreditsPanel, { t, onClose: () => { closeReasonRef.current = 'button'; setOpen(false); } }),
 		),

@@ -5,6 +5,7 @@
 			Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 
 		const react = require("react");
+		const h = react.createElement;
 
 		//#region 常量
 		const STATUS_PATH = "/plugins/dsh-connect/status";
@@ -32,6 +33,12 @@
 			return time;
 		}
 
+		/** 行内只写日期，今年省略年份；精确到分钟的时间放在悬停提示里。 */
+		function shortDate(time) {
+			const parsed = Date.parse(time);
+			return Number.isNaN(parsed) ? time : creditClock(parsed, true).slice(0, -6);
+		}
+
 		const CHECKIN_STATES = {
 			busy: { key: "checkinBusy", tone: "muted" },
 			claimable: { key: "checkinClaim", tone: "action" },
@@ -40,7 +47,7 @@
 			manual: { key: "checkinManual", tone: "warn" },
 			unsupported: { key: "checkinUnsupported", tone: "muted" },
 			unavailable: { key: "checkinUnavailable", tone: "muted" },
-			"signed-out": { key: "checkinNone", tone: "muted" },
+			"signed-out": { key: "checkinUnknown", tone: "muted" },
 			unknown: { key: "checkinUnknown", tone: "muted" },
 			failed: { key: "checkinRetry", tone: "error" },
 		};
@@ -48,68 +55,51 @@
 
 		//#region 样式
 		const HUB_CSS = [
-			".dshc-surface{box-sizing:border-box;padding:12px var(--cp-gutter,14px);border-radius:var(--cp-radius-card,12px);border:1px solid var(--cp-border-1,rgba(127,127,127,.22));background:var(--cp-bg-1,#fff);color:var(--cp-text-1,#222);font-family:var(--cp-font);font-size:13px;display:flex;flex-direction:column;max-height:min(74vh,740px);overflow:hidden}",
-			".dshc-head{display:flex;align-items:center;gap:var(--cp-gap-md,8px);flex:none;padding-bottom:10px;border-bottom:1px solid var(--cp-border-2,rgba(127,127,127,.14))}",
-			".dshc-title{font-weight:700;font-size:var(--cp-size-title,14px);line-height:20px;margin-right:auto;color:var(--cp-text-1)}",
-			".dshc-seg{display:inline-flex;gap:3px;padding:3px;border-radius:9px;background:var(--cp-bg-2);border:1px solid var(--cp-border-2)}",
-			".dshc-seg__btn{border:1px solid transparent;border-radius:6px;background:transparent;color:var(--cp-text-2);font:inherit;font-size:12px;font-weight:500;line-height:18px;padding:3px 11px;cursor:pointer;transition:background .15s ease,color .15s ease,box-shadow .15s ease}",
-			".dshc-seg__btn:hover{color:var(--cp-text-1)}",
-			".dshc-seg__btn:focus-visible{outline:2px solid var(--cp-brand);outline-offset:1px}",
-			".dshc-seg__btn--on{background:color-mix(in srgb,var(--cp-brand) 16%,var(--cp-bg-1));border-color:var(--cp-brand-border);box-shadow:0 1px 2px rgba(0,0,0,.12);color:var(--cp-brand);font-weight:600}",
-			".dshc-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px;flex:none;padding:9px 0 8px;border-bottom:1px solid var(--cp-border-2);font-size:11.5px;font-variant-numeric:tabular-nums}",
-			".dshc-stat{display:inline-flex;align-items:center;gap:var(--cp-gap-sm,4px);padding:2px 8px;border-radius:999px;background:var(--cp-bg-2);border:1px solid var(--cp-border-2);color:var(--cp-text-2);font-weight:500}",
-			".dshc-stat--ok{background:var(--cp-ok-soft);color:var(--cp-ok);border-color:var(--cp-ok-border)}",
-			".dshc-stat--warn{background:var(--cp-warn-soft);color:var(--cp-warn);border-color:var(--cp-warn-border)}",
-			".dshc-body{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding:10px 2px 6px;display:flex;flex-direction:column;gap:8px;scrollbar-width:thin}",
-			".dshc-card-row{display:flex;flex-direction:column;gap:7px;padding:10px 11px;border-radius:10px;border:1px solid var(--cp-border-2);background:var(--cp-bg-2);transition:border-color .15s ease,background .15s ease}",
-			".dshc-row-head{display:flex;align-items:center;gap:7px;min-height:24px;flex-wrap:wrap}",
-			".dshc-row-sub{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-size:11.5px}",
-			".dshc-dot{width:8px;height:8px;border-radius:50%;flex:none}",
-			".dshc-name{font-weight:600;font-size:13px;color:var(--cp-text-1)}",
-			".dshc-account{color:var(--cp-text-3);font-size:12px;font-variant-numeric:tabular-nums}",
-			".dshc-spacer{margin-left:auto}",
-			".dshc-quota{color:var(--cp-text-2);font-weight:600;font-variant-numeric:tabular-nums}",
-			".dshc-muted{color:var(--cp-text-3);font-size:11.5px}",
-			".dshc-ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
-			".dshc-btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--cp-gap-sm,4px);font:inherit;font-size:11.5px;font-weight:500;line-height:18px;height:25px;padding:0 10px;border-radius:7px;border:1px solid var(--cp-border-1);background:var(--cp-bg-2);color:var(--cp-text-1);cursor:pointer;white-space:nowrap;flex:none}",
-			".dshc-btn:hover:not(:disabled){background:var(--cp-hover);color:var(--cp-text-1)}",
-			".dshc-btn:focus-visible{outline:2px solid var(--cp-brand);outline-offset:1px}",
-			".dshc-btn:disabled{opacity:.5;cursor:default}",
-			".dshc-btn--primary{border-color:var(--cp-brand-border);background:var(--cp-brand-soft);color:var(--cp-brand)}",
-			".dshc-btn--warn{border-color:color-mix(in srgb,var(--cp-warn) 40%,transparent);color:var(--cp-warn);background:var(--cp-warn-soft)}",
-			".dshc-btn--danger{border-color:color-mix(in srgb,var(--cp-err) 45%,transparent);color:var(--cp-err);background:var(--cp-err-soft)}",
-			".dshc-btn--dashed{border-style:dashed;cursor:default;background:transparent}",
-			".dshc-pill{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:600;background:var(--cp-bg-3);color:var(--cp-text-3)}",
-			".dshc-pill--ok{background:var(--cp-ok-soft);color:var(--cp-ok)}",
-			".dshc-pill--warn{background:var(--cp-warn-soft);color:var(--cp-warn)}",
-			".dshc-pill--err{background:var(--cp-err-soft);color:var(--cp-err)}",
-			".dshc-bar{height:4px;border-radius:999px;background:color-mix(in srgb,var(--cp-text-3) 20%,transparent);overflow:hidden}",
-			".dshc-bar__fill{height:100%;border-radius:999px;background:var(--cp-brand)}",
-			".dshc-models{display:flex;flex-direction:column;gap:4px;margin-top:2px;padding:8px 10px;border-radius:8px;border:1px solid var(--cp-border-2);background:var(--cp-bg-1)}",
-			".dshc-models__list{display:flex;flex-direction:column;gap:3px;max-height:190px;overflow-y:auto;scrollbar-width:thin}",
-			".dshc-model-item{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;line-height:20px;padding:1px 4px;border-radius:5px}",
-			".dshc-model-item:hover{background:var(--cp-hover)}",
-			".dshc-input{box-sizing:border-box;font:inherit;font-size:var(--cp-size-body,12px);padding:5px 9px;border-radius:7px;border:1px solid var(--cp-border-1);background:var(--cp-bg-1);color:var(--cp-text-1);min-width:0}",
-			".dshc-input:focus-visible{outline:2px solid var(--cp-brand);outline-offset:1px;border-color:var(--cp-brand)}",
-			".dshc-textarea{flex:1 1 auto;min-width:0;font:inherit;font-size:12px;line-height:17px;padding:6px 9px;border-radius:7px;border:1px solid var(--cp-border-1);background:var(--cp-bg-1);color:var(--cp-text-1);resize:vertical}",
-			".dshc-textarea:focus-visible{outline:2px solid var(--cp-brand);outline-offset:1px;border-color:var(--cp-brand)}",
-			".dshc-hint{padding:9px 11px;border-radius:9px;border:1px solid var(--cp-border-2);background:var(--cp-bg-2);color:var(--cp-text-3);font-size:11.5px;line-height:1.55}",
-			".dshc-tip{position:absolute;right:calc(100% + 8px);top:50%;transform:translateY(-50%);z-index:50;width:224px;box-sizing:border-box;padding:6px 9px;border-radius:8px;white-space:normal;overflow-wrap:anywhere;font-size:11.5px;line-height:16px;text-align:left;background:var(--cp-bg-1);border:1px solid var(--cp-border-1);box-shadow:var(--dsw-shadow-lv2,0 6px 20px rgba(0,0,0,.18))}",
-			".dshc-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none;padding-top:10px;border-top:1px solid var(--cp-border-2)}",
-			".dshc-primary-btn{flex:1 1 auto;font:inherit;font-size:13px;font-weight:600;line-height:20px;min-height:34px;padding:6px 14px;border-radius:8px;border:none;background:var(--cp-brand-solid,#2f6df0);color:var(--cp-brand-fg,#fff);cursor:pointer;transition:opacity .15s ease,background .15s ease}",
-			".dshc-primary-btn:hover:not(:disabled){background:var(--cp-brand-solid-hover,#407cf6)}",
-			".dshc-primary-btn:focus-visible{outline:2px solid var(--cp-brand);outline-offset:2px}",
-			".dshc-primary-btn:disabled{opacity:.5;cursor:default}",
-			".dshc-switch{display:inline-flex;align-items:center;gap:var(--cp-gap-md,8px);padding:6px 10px;border-radius:var(--cp-radius-control,8px);border:1px solid var(--cp-border-2);background:var(--cp-bg-2);color:var(--cp-text-1);font:inherit;font-size:var(--cp-size-body,12px);font-weight:500;cursor:pointer}",
-			".dshc-switch:hover:not(:disabled){background:var(--cp-hover)}",
-			".dshc-switch:focus-visible{outline:2px solid var(--cp-brand);outline-offset:1px}",
-			".dshc-switch__track{width:28px;height:16px;border-radius:999px;background:color-mix(in srgb,var(--cp-text-3) 34%,transparent);position:relative;transition:background .15s ease}",
-			".dshc-switch__track--on{background:var(--cp-brand-solid,#2f6df0)}",
-			".dshc-switch__knob{position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.22);transition:transform .15s ease}",
-			".dshc-switch__track--on .dshc-switch__knob{transform:translateX(12px)}",
-			".dshc-form{display:flex;flex-direction:column;gap:var(--cp-gap-md,8px);padding:11px;border:1px solid var(--cp-border-1);border-radius:10px;background:var(--cp-bg-2)}",
-			".dshc-form__row{display:flex;align-items:center;gap:8px}",
-			".dshc-form__label{width:68px;flex:none;font-size:11.5px;color:var(--cp-text-3)}",
+			".dshc-hub{display:flex;flex-direction:column;gap:12px}",
+			".dshc-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:28px}",
+			".dshc-summary{flex:1 1 200px;min-width:0;display:flex;flex-wrap:wrap;gap:2px 14px;font-size:var(--cp-size-body,12px);color:var(--cp-text-3);font-variant-numeric:tabular-nums}",
+			".dshc-summary b{margin-left:4px;font-weight:600;color:var(--cp-text-1)}",
+			".dshc-row{display:flex;gap:10px;padding:12px 14px;border-bottom:1px solid var(--cp-border-2)}",
+			".dshc-row:last-child{border-bottom:0}",
+			".dshc-row--off .dshc-name,.dshc-row--off .dshc-quota b{color:var(--cp-text-3)}",
+			".dshc-row>.dshc-dot{margin-top:10px}",
+			".dshc-row__main{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}",
+			".dshc-row__head{display:flex;align-items:center;gap:4px 8px;min-height:28px;flex-wrap:wrap}",
+			".dshc-row__meta{display:flex;align-items:center;gap:2px 12px;min-height:24px;flex-wrap:wrap;font-size:var(--cp-size-body,12px);color:var(--cp-text-3);font-variant-numeric:tabular-nums}",
+			".dshc-row__acts{margin-left:auto;display:inline-flex;align-items:center;gap:4px;flex:none}",
+			".dshc-row__meta .dshc-row__acts{margin-right:-8px;gap:0}",
+			".dshc-name{font-weight:600;color:var(--cp-text-1);overflow-wrap:anywhere}",
+			".dshc-account{min-width:0;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--cp-size-body,12px);color:var(--cp-text-3)}",
+			".dshc-quota b{font-weight:600;color:var(--cp-text-1)}",
+			".dshc-path{flex:1 1 160px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--cp-mono);font-size:var(--cp-size-caption,11px)}",
+			".dshc-models{display:flex;flex-direction:column;gap:8px;margin-top:4px;padding:8px 12px 10px;border-radius:10px;background:var(--cp-bg-2)}",
+			".dshc-models__head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
+			".dshc-models__head .dshc-row__acts{margin-right:-8px}",
+			".dshc-models__list{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:0 16px;max-height:240px;overflow-y:auto;padding-right:8px;margin-right:-8px}",
+			".dshc-check{display:flex;align-items:center;gap:8px;min-width:0;min-height:28px;font-size:var(--cp-size-body,12px);color:var(--cp-text-1);cursor:pointer}",
+			".dshc-check__end{margin-left:auto;flex:none;color:var(--cp-text-3);font-variant-numeric:tabular-nums}",
+			".dshc-field{display:flex;align-items:center;gap:8px;min-width:0}",
+			".dshc-field--top{align-items:flex-start}",
+			".dshc-field .dshc-input{flex:1 1 auto}",
+			".dshc-field__label{width:64px;flex:none;font-size:var(--cp-size-body,12px);color:var(--cp-text-2)}",
+			".dshc-field--top .dshc-field__label{padding-top:7px}",
+			".dshc-form{display:flex;flex-direction:column;gap:8px;padding:14px;border:1px solid var(--cp-border-2);border-radius:var(--cp-radius-card,12px)}",
+			".dshc-form__part{display:flex;flex-direction:column;gap:8px}",
+			".dshc-group{display:flex;align-items:center;gap:8px;min-height:28px;margin:4px 0 -4px;font-weight:600;color:var(--cp-text-1)}",
+			".dshc-group .dshc-btn{margin-left:auto;font-weight:400}",
+			".dshc-guide{padding:10px 14px;border-radius:var(--cp-radius-card,12px);background:var(--cp-bg-2);font-size:var(--cp-size-body,12px);color:var(--cp-text-2)}",
+			".dshc-guide summary{font-size:13px;font-weight:500;color:var(--cp-text-1);cursor:pointer}",
+			".dshc-guide p{margin:8px 0 0}",
+			".dshc-guide__prompt{margin:8px 0;padding:8px 10px;border-radius:var(--cp-radius-control,8px);background:var(--cp-raised);color:var(--cp-text-1);overflow-wrap:anywhere;user-select:text}",
+			".dshc-tip{position:absolute;right:0;top:calc(100% + 6px);z-index:50;width:240px;box-sizing:border-box;padding:8px 10px;border:1px solid var(--cp-border-2);border-radius:var(--cp-radius-control,8px);background:var(--cp-raised);box-shadow:var(--dsw-shadow-lv2,0 6px 20px rgba(0,0,0,.18));font-size:var(--cp-size-body,12px);line-height:18px;overflow-wrap:anywhere}",
+			".dshc-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;box-sizing:border-box;padding:11px 14px;border:0;border-radius:inherit;background:transparent;color:var(--cp-text-1);font:inherit;font-weight:500;text-align:left;cursor:pointer}",
+			".dshc-switch:disabled{opacity:.55;cursor:default}",
+			".dshc-switch__track{flex:none;position:relative;width:36px;height:20px;border-radius:999px;corner-shape:round;background:var(--cp-border-1);transition:background-color .15s var(--cp-ease)}",
+			".dshc-switch:hover:not(:disabled) .dshc-switch__track{box-shadow:0 0 0 3px var(--cp-hover)}",
+			".dshc-switch__track--on{background:var(--cp-brand-solid)}",
+			".dshc-switch__knob{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;corner-shape:round;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.20);transition:transform .15s var(--cp-ease)}",
+			".dshc-switch__track--on .dshc-switch__knob{transform:translateX(16px);background:var(--cp-brand-fg)}",
+			"@media (max-width:520px){.dshc-row__meta .dshc-row__acts{margin-left:-8px}.dshc-field__label{width:56px}}",
 		].join("");
 
 		function ensureHubStyle() {
@@ -126,14 +116,6 @@
 			document.head.appendChild(node);
 		}
 
-		const TONE = {
-			ok: "var(--cp-ok, #2e9e6b)",
-			warn: "var(--cp-warn, #d99316)",
-			error: "var(--cp-err, #dc4c46)",
-			action: "var(--cp-brand, #4c7cf3)",
-			muted: "var(--cp-text-3, #8b949e)",
-		};
-		const DOT = { signed: "#2ea043", warn: "#d29922", off: "#8b949e" };
 		//#endregion
 
 		//#region 工具
@@ -162,10 +144,9 @@
 
 		function stateDot(row) {
 			if (row.state === "signed-in") {
-				if (row.checkin !== undefined && row.checkin.state === "claimable") return DOT.warn;
-				return DOT.signed;
+				return row.checkin !== undefined && row.checkin.state === "claimable" ? "warn" : "ok";
 			}
-			return DOT.off;
+			return row.state === "signed-out" ? "off" : "err";
 		}
 
 		function mergeClaim(rows, result) {
@@ -321,7 +302,7 @@
 					"button",
 					{
 						type: "button",
-						className: "dshc-btn",
+						className: "dshc-btn dshc-btn--ghost",
 						disabled: busy,
 						title: t("refreshModelsHint"),
 						onClick: () => void run(),
@@ -332,10 +313,7 @@
 					? null
 					: react.createElement(
 							"span",
-							{
-								className: "dshc-tip",
-								style: { color: note.tone === "error" ? TONE.error : note.tone === "ok" ? TONE.ok : TONE.muted },
-							},
+							{ className: note.tone === "error" ? "dshc-tip dshc-err" : "dshc-tip", role: "status" },
 							note.text,
 						),
 			);
@@ -346,6 +324,7 @@
 			const checkin = row.checkin === undefined ? { state: "unknown" } : row.checkin;
 			const meta = CHECKIN_STATES[checkin.state] ?? CHECKIN_STATES.unknown;
 			const credits = row.credits;
+			const off = row.disabled === true;
 
 			const models = Array.isArray(row.models) ? row.models : [];
 			const disabledCount = models.filter((model) => model.disabled === true).length;
@@ -377,266 +356,131 @@
 					setTraeBusy("");
 				}
 			};
-			const traeDisabled = traeBusy !== "" || row.disabled === true;
-			const traeActions =
-				row.kind !== "trae" || typeof onTraeLogin !== "function"
-					? []
-					: [
-							react.createElement(
-								"button",
-								{
-									key: "trae-renew",
-									type: "button",
-									className: "dshc-btn",
-									disabled: traeDisabled,
-									title: t("traeRenewHint"),
-									onClick: () => void runTrae("renew", onTraeKeepalive),
-								},
-								traeBusy === "renew" ? t("traeRenewBusy") : t("traeRenew"),
-							),
-							react.createElement(
-								"button",
-								{
-									key: "trae-login",
-									type: "button",
-									className: "dshc-btn",
-									disabled: traeDisabled,
-									title: t("traeLoginHint"),
-									onClick: () => void runTrae("login", onTraeLogin),
-								},
-								traeBusy === "login" ? t("traeLoginBusy") : t("traeLoginAction"),
-							),
-						];
-			const doubaoBusy = traeBusy === "doubao-login";
-			const doubaoActions =
-				row.kind !== "doubao" || typeof onDoubaoLogin !== "function"
-					? []
-					: [
-						react.createElement(
-							"button",
-							{
-								key: "doubao-login",
-								type: "button",
-								className: "dshc-btn",
-								disabled: traeBusy !== "" || row.disabled === true,
-								title: t("doubaoLoginHint"),
-								onClick: () => void runTrae("doubao-login", () => onDoubaoLogin(row)),
-							},
-							doubaoBusy ? t("doubaoOpening") : (row.state === "signed-in" ? t("doubaoOpenWindow") : t("doubaoLoginAction")),
-						),
-					];
-			const right =
-				meta.tone === "action" || meta.tone === "error" ? (
-					react.createElement(
-						"button",
-						{
-							key: "act",
+			const actionButton = (key, hint, label, run) => h("button", {
+				key, type: "button", className: "dshc-btn dshc-btn--ghost", disabled: traeBusy !== "" || off, title: hint, onClick: run,
+			}, label);
+			const loginActions = [
+				...(row.kind !== "trae" || typeof onTraeLogin !== "function" ? [] : [
+					actionButton("trae-renew", t("traeRenewHint"), traeBusy === "renew" ? t("traeRenewBusy") : t("traeRenew"), () => void runTrae("renew", onTraeKeepalive)),
+					actionButton("trae-login", t("traeLoginHint"), traeBusy === "login" ? t("traeLoginBusy") : t("traeLoginAction"), () => void runTrae("login", onTraeLogin)),
+				]),
+				...(row.kind !== "doubao" || typeof onDoubaoLogin !== "function" ? [] : [
+					actionButton("doubao-login", t("doubaoLoginHint"),
+						traeBusy === "doubao-login" ? t("doubaoOpening") : (row.state === "signed-in" ? t("doubaoOpenWindow") : t("doubaoLoginAction")),
+						() => void runTrae("doubao-login", () => onDoubaoLogin(row))),
+				]),
+			];
+
+			// 能点的才做成按钮，纯状态只留文字，避免把「不适用」画成一个点不动的按钮。
+			const checkinNode =
+				meta.tone === "action" || meta.tone === "error"
+					? h("button", {
 							type: "button",
-							className: meta.tone === "action" ? "dshc-btn dshc-btn--primary" : "dshc-btn dshc-btn--danger",
+							className: meta.tone === "action" ? "dshc-btn" : "dshc-btn dshc-btn--danger",
 							disabled: busy === true,
 							title: checkin.note ?? t(meta.key),
 							onClick: () => onCheckin(row),
-						},
-						busy === true ? t("checkinBusy") : t(meta.key),
-					)
-				) : checkin.campaignUrl !== undefined ? (
-					react.createElement(
-						"a",
-						{
-							key: "act",
-							href: checkin.campaignUrl,
-							target: "_blank",
-							rel: "noreferrer",
-							className: "dshc-btn dshc-btn--warn",
-							style: { textDecoration: "none" },
-							title: checkin.note === undefined ? t(meta.key) : checkin.note,
-						},
-						t(meta.key),
-					)
-				) : (
-					react.createElement(
-						"span",
-						{
-							key: "act",
-							className: checkin.state === "unsupported" ? "dshc-btn dshc-btn--dashed" : (meta.tone === "ok" ? "dshc-pill dshc-pill--ok" : "dshc-pill"),
-							title: checkin.note,
-						},
-						t(meta.key),
-					)
-				);
+						}, busy === true ? t("checkinBusy") : t(meta.key))
+					: checkin.campaignUrl !== undefined
+						? h("a", { href: checkin.campaignUrl, target: "_blank", rel: "noreferrer", className: "dshc-btn", title: checkin.note ?? t(meta.key) }, t(meta.key))
+						: checkin.state === "signed-out"
+							? null
+							: h("span", { className: meta.tone === "ok" ? "dshc-pill dshc-pill--ok" : "dshc-muted", title: checkin.note }, t(meta.key));
 
-			const quotaText =
-				credits === undefined
-					? row.creditsError !== undefined
-						? t("creditsUnavailable")
-						: row.state === "signed-out"
-							? t("signedOut")
-							: "—"
-					: credits.label !== undefined
-						? `${t("creditsLabel")} ${credits.label}`
-						: t("creditsUnknown");
+			const signedIn = row.state === "signed-in";
+			const progress = credits !== undefined && typeof credits.progress === "number" ? Math.max(0, Math.min(1, credits.progress)) : undefined;
+			const expiry = credits === undefined ? undefined : typeof credits.creditExpiry === "string"
+				? { key: credits.creditExpiryEstimated === true ? "creditExpiryEstimated" : "creditExpiry", time: credits.creditExpiry }
+				: typeof credits.resetAt === "string" ? { key: "resetAt", time: credits.resetAt } : undefined;
+			const expiryTitle = expiry === undefined ? undefined : [
+				formatCycleReset(expiry.time),
+				...(credits.creditExpiryEstimated === true ? [credits.creditExpiryPolicy, ...(Array.isArray(credits.creditExpiryUrls) ? credits.creditExpiryUrls : [])] : []),
+			].filter(Boolean).join("\n");
 
-			const sub =
-				row.state === "signed-in"
-					? [
-							react.createElement("span", { key: "q", className: "dshc-quota" }, quotaText),
-							credits !== undefined && (typeof credits.creditExpiry === "string" || typeof credits.resetAt === "string")
-								? react.createElement("span", { key: "r", className: "dshc-muted", title: credits.creditExpiryEstimated === true ? ([credits.creditExpiryPolicy].concat(Array.isArray(credits.creditExpiryUrls) ? credits.creditExpiryUrls : []).filter(Boolean).join(String.fromCharCode(10))) : "" }, typeof credits.creditExpiry === "string" ? (credits.creditExpiryEstimated === true ? t("creditExpiryEstimated", { time: formatCycleReset(credits.creditExpiry) }) : t("creditExpiry", { time: formatCycleReset(credits.creditExpiry) })) : t("resetAt", { time: formatCycleReset(credits.resetAt) }))
-								: null,
-							credits !== undefined && typeof credits.packages === "number"
-								? react.createElement("span", { key: "pk", className: "dshc-muted" }, t("creditsPackages", { count: String(credits.packages) }))
-								: null,
-							models.length > 0
-								? react.createElement(
-										"button",
-										{
-											key: "m",
-											type: "button",
-											className: disabledCount === 0 ? "dshc-btn" : "dshc-btn dshc-btn--warn",
-											title: t("modelsHint"),
-											onClick: () => setShowModels((value) => !value),
-										},
-										t("modelsSelected", { selected: String(models.length - disabledCount), count: String(models.length) }),
-									)
-								: row.modelCount !== undefined
-									? react.createElement("span", { key: "m", className: "dshc-muted" }, t("models", { count: String(row.modelCount) }))
-									: null,
-							row.maximumContextWindow === undefined
-								? null
-								: react.createElement(
-										"button",
-										{
-											key: "ctx",
-											type: "button",
-											className: row.maximumContextWindow === true ? "dshc-btn dshc-btn--primary" : "dshc-btn",
-											disabled: busy === true,
-											title: t(row.maximumContextWindow === true ? "maxContextOnHint" : "maxContextOffHint"),
-											onClick: () => onToggleMaximumContext(row, row.maximumContextWindow !== true),
-										},
-										t(row.maximumContextWindow === true ? "maxContextOn" : "maxContextOff"),
-									),
-						].filter(Boolean)
-					: [
-							react.createElement(
-								"span",
-								{ key: "e", className: "dshc-muted" },
-								row.state === "signed-out"
-									? `${t("signedOut")} · ${row.credentialHint ?? ""}`
-									: row.error ?? t("unavailable"),
-							),
-						];
+			const facts = signedIn
+				? [
+						credits === undefined
+							? h("span", { key: "q", className: row.creditsError !== undefined ? "dshc-warn" : undefined, title: row.creditsError }, row.creditsError !== undefined ? t("creditsUnavailable") : "—")
+							: h("span", { key: "q", className: "dshc-quota" }, credits.label !== undefined ? `${t("creditsLabel")} ` : t("creditsUnknown"), credits.label !== undefined ? h("b", null, credits.label) : null),
+						progress === undefined ? null : h("span", { key: "b", className: "dshc-bar", "aria-hidden": "true" },
+							h("span", { className: progress <= 0.1 ? "dshc-bar__fill dshc-bar__fill--low" : "dshc-bar__fill", style: { width: `${progress * 100}%` } })),
+						expiry === undefined ? null : h("span", { key: "r", title: expiryTitle }, t(expiry.key, { time: shortDate(expiry.time) })),
+						credits !== undefined && typeof credits.packages === "number" ? h("span", { key: "pk" }, t("creditsPackages", { count: String(credits.packages) })) : null,
+						models.length === 0 && row.modelCount !== undefined ? h("span", { key: "m" }, t("models", { count: String(row.modelCount) })) : null,
+					]
+				: [h("span", { key: "e" }, row.state === "signed-out"
+						? [t("signedOut"), row.credentialHint].filter(Boolean).join(" · ")
+						: row.error ?? t("unavailable"))];
+
+			const toggles = !signedIn ? [] : [
+				row.maximumContextWindow === undefined ? null : h("button", {
+					key: "ctx", type: "button", className: "dshc-btn dshc-btn--ghost dshc-btn--sm",
+					"aria-pressed": row.maximumContextWindow === true ? "true" : "false",
+					disabled: busy === true,
+					title: t(row.maximumContextWindow === true ? "maxContextOnHint" : "maxContextOffHint"),
+					onClick: () => onToggleMaximumContext(row, row.maximumContextWindow !== true),
+				}, t(row.maximumContextWindow === true ? "maxContextOn" : "maxContextOff")),
+				models.length === 0 ? null : h("button", {
+					key: "m", type: "button", className: "dshc-btn dshc-btn--ghost dshc-btn--sm",
+					"aria-expanded": showModels ? "true" : "false", title: t("modelsHint"),
+					onClick: () => setShowModels((value) => !value),
+				}, t("modelsSelected", { selected: String(models.length - disabledCount), count: String(models.length) }),
+					h("span", { className: showModels ? "dshc-chev dshc-chev--open" : "dshc-chev", "aria-hidden": "true" })),
+			].filter(Boolean);
 
 			const mq = modelQuery.trim().toLowerCase();
 			const filteredModels = mq === "" ? models : models.filter((m) => (String(m.name || "") + " " + String(m.id || "")).toLowerCase().includes(mq));
 
-			return react.createElement(
-				"div",
-				{ className: "dshc-card-row" },
-				react.createElement(
-					"div",
-					{ className: "dshc-row-head" },
-					react.createElement("span", {
-						className: "dshc-dot",
-						style: { background: row.disabled === true ? DOT.off : stateDot(row) },
-					}),
-					react.createElement("span", { className: "dshc-name" }, row.displayName),
-					row.productLabel != null && row.productLabel !== ""
-						? react.createElement("span", { key: "p", className: "dshc-pill", title: t("productHint", { product: row.productLabel }) }, row.productLabel)
-						: null,
-					row.disabled === true
-						? react.createElement("span", { className: "dshc-pill" }, t("channelDisabled"))
-						: null,
-					row.account === undefined ? null : react.createElement("span", { className: "dshc-account" }, row.account),
-					react.createElement("span", { className: "dshc-spacer" }),
-					...traeActions,
-					...doubaoActions,
-					right,
-				),
-				react.createElement("div", { className: "dshc-row-sub" }, ...sub),
-				traeNote === undefined ? null : react.createElement("div", { className: "dshc-muted" }, traeNote),
-				credits !== undefined && typeof credits.progress === "number"
-					? react.createElement(
-							"div",
-							{ className: "dshc-bar" },
-							react.createElement("div", {
-								className: "dshc-bar__fill dshc-polish-bar",
-								style: { width: `${Math.max(0, Math.min(1, credits.progress)) * 100}%` },
-							}),
-						)
-					: null,
-				showModels && models.length > 0
-					? react.createElement(
-							"div",
-							{ className: "dshc-models" },
-							react.createElement(
-								"div",
-								{ key: "cap", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", flexWrap: "wrap" } },
-								react.createElement("span", { className: "dshc-muted" }, t("modelsCaption")),
-								react.createElement(
-									"span",
-									{ style: { display: "inline-flex", gap: "5px", flex: "none" } },
-									react.createElement("button", { type: "button", className: "dshc-btn", disabled: busyAll === true, onClick: () => onToggleAll(row, false) }, t("modelsAllOn")),
-									react.createElement("button", { type: "button", className: "dshc-btn", disabled: busyAll === true, title: t("modelsAllOffHint"), onClick: () => onToggleAll(row, true) }, t("modelsAllOff")),
-								),
-							),
-							models.length > 8
-								? react.createElement("input", {
-									type: "search",
-									className: "dshc-input",
-									value: modelQuery,
-									placeholder: t("modelsSearchPlaceholder"),
-									onChange: (e) => setModelQuery(e.target.value),
-								})
-								: null,
-							react.createElement(
-								"div",
-								{ className: "dshc-models__list" },
-								...filteredModels.map((model) =>
-									react.createElement(
-										"label",
-										{ key: model.id, className: "dshc-model-item", title: model.id },
-										react.createElement("input", {
-											type: "checkbox",
-											checked: model.disabled !== true,
-											disabled: busyModel !== undefined,
-											onChange: () => void toggleModel(model),
-										}),
-										react.createElement("span", { style: { color: "var(--cp-text-2)", flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, model.name),
-										typeof model.rate === "string" && model.rate !== ""
-											? react.createElement("span", { className: "dshc-muted", style: { flex: "none" } }, model.rate)
-											: null,
-										react.createElement("span", { className: "dshc-muted", style: { fontVariantNumeric: "tabular-nums" } }, model.id),
-									),
-								),
-							),
-						)
-					: null,
-			);
+			return h("div", { className: off ? "dshc-row dshc-row--off" : "dshc-row" },
+				h("span", { className: `dshc-dot dshc-dot--${off ? "off" : stateDot(row)}`, "aria-hidden": "true" }),
+				h("div", { className: "dshc-row__main" },
+					h("div", { className: "dshc-row__head" },
+						h("span", { className: "dshc-name" }, row.displayName),
+						row.productLabel != null && row.productLabel !== ""
+							? h("span", { className: "dshc-pill", title: t("productHint", { product: row.productLabel }) }, row.productLabel) : null,
+						off ? h("span", { className: "dshc-pill" }, t("channelDisabled")) : null,
+						row.account === undefined ? null : h("span", { className: "dshc-account", title: row.account }, row.account),
+						h("span", { className: "dshc-row__acts" }, ...loginActions, checkinNode)),
+					h("div", { className: "dshc-row__meta" }, ...facts,
+						toggles.length === 0 ? null : h("span", { className: "dshc-row__acts" }, ...toggles)),
+					traeNote === undefined ? null : h("div", { className: "dshc-note", role: "status" }, traeNote),
+					showModels && models.length > 0
+						? h("div", { className: "dshc-models" },
+								h("div", { className: "dshc-models__head" },
+									h("span", { className: "dshc-muted" }, t("modelsCaption")),
+									h("span", { className: "dshc-row__acts" },
+										h("button", { type: "button", className: "dshc-btn dshc-btn--ghost dshc-btn--sm", disabled: busyAll === true, onClick: () => onToggleAll(row, false) }, t("modelsAllOn")),
+										h("button", { type: "button", className: "dshc-btn dshc-btn--ghost dshc-btn--sm", disabled: busyAll === true, title: t("modelsAllOffHint"), onClick: () => onToggleAll(row, true) }, t("modelsAllOff")))),
+								models.length > 8
+									? h("input", {
+											type: "search", className: "dshc-input", value: modelQuery,
+											placeholder: t("modelsSearchPlaceholder"), "aria-label": t("modelsSearchPlaceholder"),
+											onChange: (e) => setModelQuery(e.target.value),
+										})
+									: null,
+								filteredModels.length === 0 ? h("div", { className: "dshc-muted" }, t("modelsNoMatch")) : h("div", { className: "dshc-models__list" },
+									...filteredModels.map((model) =>
+										h("label", { key: model.id, className: "dshc-check", title: model.id },
+											h("input", {
+												type: "checkbox", checked: model.disabled !== true, disabled: busyModel !== undefined,
+												onChange: () => void toggleModel(model),
+											}),
+											h("span", { className: "dshc-ellipsis" }, model.name),
+											typeof model.rate === "string" && model.rate !== "" ? h("span", { className: "dshc-check__end" }, model.rate) : null))))
+						: null));
 		}
 
 		function Preferences(props) {
 			const { prefs, t, onPatch, busy } = props;
 			const on = prefs.autoCheckin === true;
-			return react.createElement(
-				"div",
-				{ style: { display: "flex", gap: "10px", flexWrap: "wrap", paddingTop: "2px" } },
-				react.createElement(
-					"button",
-					{
-						type: "button",
-						className: "dshc-switch",
-						disabled: busy === true,
-						"aria-pressed": on ? "true" : "false",
-						onClick: () => onPatch({ autoCheckin: !on }),
-					},
-					react.createElement("span", null, t("prefAutoCheckin")),
-					react.createElement(
-						"span",
-						{ className: on ? "dshc-switch__track dshc-switch__track--on" : "dshc-switch__track" },
-						react.createElement("span", { className: "dshc-switch__knob" }),
-					),
-				),
-			);
+			return h("div", { className: "dshc-list" },
+				h("button", {
+					type: "button", className: "dshc-switch", disabled: busy === true, "aria-pressed": on ? "true" : "false",
+					onClick: () => onPatch({ autoCheckin: !on }),
+				},
+				h("span", null, t("prefAutoCheckin")),
+				h("span", { className: on ? "dshc-switch__track dshc-switch__track--on" : "dshc-switch__track", "aria-hidden": "true" },
+					h("span", { className: "dshc-switch__knob" }))));
 		}
 
 		function AuthRow(props) {
@@ -644,135 +488,90 @@
 			const [open, setOpen] = react.useState(false);
 			const [confirming, setConfirming] = react.useState(false);
 			const confirmTimer = react.useRef(null);
-			react.useEffect(() => () => { if (confirmTimer.current !== null) clearTimeout(confirmTimer.current); }, []);
+			const stopConfirm = () => { if (confirmTimer.current !== null) clearTimeout(confirmTimer.current); };
+			react.useEffect(() => stopConfirm, []);
 
 			const signedIn = row.state === "signed-in";
 			const configured = row.configured === true;
 			const disabled = row.disabled === true;
 			const canWrite = row.writable === true;
 			const path = row.targetPath === null || row.targetPath === undefined ? row.source ?? "" : row.targetPath;
-			return react.createElement(
-				"div",
-				{ className: "dshc-card-row" },
-				react.createElement(
-					"div",
-					{ className: "dshc-row-head" },
-					react.createElement("span", {
-						className: "dshc-dot",
-						style: { background: signedIn ? DOT.signed : DOT.off },
-					}),
-					renaming === true ? null : react.createElement("span", { className: "dshc-name" }, row.displayName),
+			const small = (label, onClick, extra) => h("button", { type: "button", className: "dshc-btn dshc-btn--ghost dshc-btn--sm", disabled: busy === true, onClick, ...extra }, label);
+			return h("div", { className: disabled ? "dshc-row dshc-row--off" : "dshc-row" },
+				h("span", { className: `dshc-dot dshc-dot--${signedIn && !disabled ? "ok" : "off"}`, "aria-hidden": "true" }),
+				h("div", { className: "dshc-row__main" },
 					renaming === true
-						? react.createElement(
-								"span",
-								{ style: { display: "inline-flex", gap: "5px", flex: "1 1 auto", minWidth: "0" } },
-								react.createElement("input", {
-									value: renameDraft,
-									className: "dshc-input",
-									style: { flex: "1 1 auto" },
-									autoFocus: true,
+						? h("div", { className: "dshc-field" },
+								h("input", {
+									value: renameDraft, className: "dshc-input", autoFocus: true, "aria-label": t("authFormName"),
 									onChange: (event) => onRenameChange(event.target.value),
 									onKeyDown: (event) => {
 										if (event.key === "Enter") onRenameCommit();
 										if (event.key === "Escape") onRenameToggle();
 									},
 								}),
-								react.createElement(
-									"button",
-									{ type: "button", className: "dshc-btn dshc-btn--primary", disabled: renameDraft.trim() === "" || busy === true, onClick: onRenameCommit },
-									t("authRenameOk"),
-								),
-								react.createElement(
-									"button",
-									{ type: "button", className: "dshc-btn", onClick: onRenameToggle },
-									t("authCancel"),
-								),
-							)
-						: react.createElement("span", { className: "dshc-spacer" }),
-					configured && signedIn === true
-						? react.createElement(RefreshModelsButton, { row, t, onUpdated })
-						: null,
-					renaming === true
-						? null
-						: react.createElement("button", { type: "button", className: "dshc-btn", disabled: busy === true, onClick: onRenameToggle, title: t("authRename") }, t("authRename")),
-					react.createElement(
-						"span",
-						{ className: disabled ? "dshc-pill" : (signedIn ? "dshc-pill dshc-pill--ok" : "dshc-pill") },
-						configured ? (disabled ? t("channelDisabled") : (signedIn ? t("authSignedIn") : t("authSignedOut"))) : t("authIdle"),
-					),
-					canWrite
-						? react.createElement(
-								"button",
-								{ type: "button", className: open ? "dshc-btn dshc-btn--primary" : "dshc-btn", disabled: busy === true, onClick: () => setOpen((value) => !value) },
-								open ? t("authCollapse") : configured ? t("authPaste") : t("authAdd"),
-							)
-						: null,
-					configured
-						? react.createElement(
-								"button",
-								{ type: "button", className: "dshc-btn", disabled: busy === true, onClick: () => onAction(disabled ? "enable" : "disable", row) },
-								disabled ? t("channelEnable") : t("channelDisable"),
-							)
-						: null,
-					confirming
-						? react.createElement("button", {
-								type: "button", className: "dshc-btn", disabled: busy === true,
-								onClick: () => { if (confirmTimer.current !== null) clearTimeout(confirmTimer.current); setConfirming(false); },
-							}, t("authCancel"))
-						: null,
-					react.createElement(
-						"button",
-						{
-							type: "button",
-							className: confirming ? "dshc-btn dshc-btn--danger" : "dshc-btn",
-							disabled: busy === true,
-							title: t("authDeleteWarn"),
-							onClick: () => {
+								h("button", { type: "button", className: "dshc-btn dshc-btn--solid", disabled: renameDraft.trim() === "" || busy === true, onClick: onRenameCommit }, t("authRenameOk")),
+								h("button", { type: "button", className: "dshc-btn", onClick: onRenameToggle }, t("authCancel")))
+						: h("div", { className: "dshc-row__head" },
+								h("span", { className: "dshc-name" }, row.displayName),
+								!configured ? null : h("span", { className: signedIn && !disabled ? "dshc-pill dshc-pill--ok" : "dshc-pill" },
+									disabled ? t("channelDisabled") : (signedIn ? t("authSignedIn") : t("authSignedOut"))),
+								h("span", { className: "dshc-row__acts" },
+									configured && signedIn ? h(RefreshModelsButton, { row, t, onUpdated }) : null,
+									canWrite ? h("button", {
+										type: "button", className: open ? "dshc-btn dshc-btn--on" : "dshc-btn", "aria-expanded": open ? "true" : "false",
+										disabled: busy === true, onClick: () => setOpen((value) => !value),
+									}, open ? t("authCollapse") : configured ? t("authPaste") : t("authAdd")) : null)),
+					h("div", { className: "dshc-row__meta" },
+						h("span", { className: configured ? "dshc-path" : "dshc-ellipsis", title: configured ? path : undefined }, configured ? path : t("authSlotHint")),
+						h("span", { className: "dshc-row__acts" },
+							renaming === true ? null : small(t("authRename"), onRenameToggle),
+							configured ? small(disabled ? t("channelEnable") : t("channelDisable"), () => onAction(disabled ? "enable" : "disable", row)) : null,
+							confirming ? small(t("authCancel"), () => { stopConfirm(); setConfirming(false); }) : null,
+							small(confirming ? t("authConfirmDelete") : t("authDelete"), () => {
+								stopConfirm();
 								if (!confirming) {
 									setConfirming(true);
-									if (confirmTimer.current !== null) clearTimeout(confirmTimer.current);
 									confirmTimer.current = setTimeout(() => setConfirming(false), 4000);
 									return;
 								}
-								if (confirmTimer.current !== null) clearTimeout(confirmTimer.current);
 								setConfirming(false);
 								onAction("delete", row);
-							},
-						},
-						confirming ? t("authConfirmDelete") : t("authDelete"),
-					),
-				),
-				react.createElement("div", { className: "dshc-muted dshc-ellipsis", title: path }, configured ? path : t("authSlotHint")),
-				canWrite ? null : react.createElement("div", { className: "dshc-muted", style: { color: TONE.warn } }, t("authNoTarget")),
-				open && canWrite
-					? react.createElement(
-							"div",
-							{ style: { display: "flex", gap: "6px", alignItems: "flex-start" } },
-							react.createElement("textarea", {
-								value: draft,
-								placeholder: row.hint ?? "",
-								rows: 3,
-								className: "dshc-textarea",
-								onChange: (event) => onChange(event.target.value),
-							}),
-							react.createElement(
-								"button",
-								{
-									type: "button",
-									className: "dshc-btn dshc-btn--primary",
-									disabled: busy === true || draft.trim() === "",
-									onClick: onSave,
-								},
-								busy === true ? t("authSaving") : t("authSave"),
-							),
-						)
-					: null,
-				note === undefined ? null : react.createElement("div", { className: "dshc-muted" }, note),
-			);
+							}, { title: t("authDeleteWarn"), ...(confirming ? { className: "dshc-btn dshc-btn--danger dshc-btn--sm" } : {}) }))),
+					canWrite ? null : h("div", { className: "dshc-note dshc-warn" }, t("authNoTarget")),
+					open && canWrite
+						? h("div", { className: "dshc-field dshc-field--top" },
+								h("textarea", { value: draft, placeholder: row.hint ?? "", "aria-label": t("authPaste"), rows: 3, className: "dshc-input dshc-input--area", onChange: (event) => onChange(event.target.value) }),
+								h("button", { type: "button", className: "dshc-btn dshc-btn--solid", disabled: busy === true || draft.trim() === "", onClick: onSave }, busy === true ? t("authSaving") : t("authSave")))
+						: null,
+					note === undefined ? null : h("div", { className: "dshc-note", role: "status" }, note)));
+		}
+
+		/** 认证说明：给 AI 的提示词单独成段，点一下就能复制。 */
+		function AuthGuide(props) {
+			const { t, open } = props;
+			const [copied, setCopied] = react.useState("");
+			const timer = react.useRef(null);
+			react.useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current); }, []);
+			const copy = async () => {
+				let next = "authCopied";
+				try { await navigator.clipboard.writeText(t("authPrompt")); } catch { next = "authCopyFailed"; }
+				setCopied(next);
+				if (timer.current !== null) clearTimeout(timer.current);
+				timer.current = setTimeout(() => setCopied(""), 4000);
+			};
+			return h("details", { className: "dshc-guide", open },
+				h("summary", null, t("authGuideTitle")),
+				h("p", null, t("authIntro")),
+				h("div", { className: "dshc-guide__prompt" }, t("authPrompt")),
+				h("div", { className: "dshc-field" },
+					h("button", { type: "button", className: "dshc-btn", onClick: () => void copy() }, t("authCopy")),
+					h("span", { className: "dshc-muted", role: "status" }, copied === "" ? "" : t(copied))),
+				h("p", null, t("authIntroNote")));
 		}
 
 		function AuthSection(props) {
-			const { t } = props;
+			const { t, reloadKey } = props;
 			const [rows, setRows] = react.useState(undefined);
 			const [loadError, setLoadError] = react.useState("");
 			const [drafts, setDrafts] = react.useState({});
@@ -821,7 +620,7 @@
 					if (aliveRef.current) setLoadError(String((error && error.message) || error || "load failed"));
 				}
 			}, []);
-			react.useEffect(() => { void load(); }, [load]);
+			react.useEffect(() => { void load(); }, [load, reloadKey]);
 
 			const addRef = react.useRef(null);
 			react.useEffect(() => {
@@ -903,20 +702,20 @@
 				if (loadError !== "") {
 					return react.createElement(
 						"div",
-						{ className: "dshc-muted", style: { display: "flex", alignItems: "center", gap: "8px" } },
+						{ className: "dshc-notice dshc-notice--err", role: "alert" },
 						react.createElement("span", null, loadError),
-						react.createElement("button", { type: "button", className: "dshc-btn", onClick: () => void load() }, t("refresh")),
+						react.createElement("button", { type: "button", className: "dshc-btn dshc-btn--sm", onClick: () => void load() }, t("refresh")),
 					);
 				}
-				return react.createElement("div", { className: "dshc-muted" }, t("loading"));
+				return react.createElement("div", { className: "dshc-empty" }, t("loading"));
 			}
 
-			const group = (title, list) =>
-				list.length === 0
-					? []
-					: [
-							react.createElement("div", { key: `h:${title}`, className: "dshc-muted", style: { paddingTop: "4px", fontWeight: 600 } }, title),
-							...list.map((row) =>
+			const group = (title, list, action) =>
+				list.length === 0 && action === undefined
+					? null
+					: h(react.Fragment, { key: title },
+							h("div", { className: "dshc-group" }, title, action),
+							list.length === 0 ? null : h("div", { className: "dshc-list" }, ...list.map((row) =>
 								react.createElement(AuthRow, {
 									key: row.id,
 									row,
@@ -942,17 +741,15 @@
 										void act("update", { channel: row.id, displayName: value });
 									},
 								}),
-							),
-						];
+							)));
 
-			const addForm =
-				adding === false
-					? react.createElement(
+			const addButton = adding
+				? undefined
+				: react.createElement(
 							"button",
 							{
 								type: "button",
-								className: "dshc-btn dshc-btn--primary",
-								style: { alignSelf: "flex-start", marginTop: "4px" },
+								className: "dshc-btn",
 								onClick: () => {
 									setNewKind("workbuddy");
 									setNewId(nextSlot === undefined ? "" : `workbuddy${nextSlot}`);
@@ -962,20 +759,21 @@
 								},
 							},
 							t("authAddChannel"),
-						)
-					: react.createElement(
+						);
+			const addForm = !adding
+				? null
+				: react.createElement(
 							"div",
 							{ ref: addRef, className: "dshc-form" },
 							react.createElement(
 								"label",
-								{ className: "dshc-form__row" },
-								react.createElement("span", { className: "dshc-form__label" }, t("authFormKind")),
+								{ className: "dshc-field" },
+								react.createElement("span", { className: "dshc-field__label" }, t("authFormKind")),
 								react.createElement(
 									"select",
 									{
 										value: newKind,
 										className: "dshc-input",
-										style: { flex: "1 1 auto" },
 										onChange: (event) => {
 											const kind = event.target.value;
 											setNewKind(kind);
@@ -1014,11 +812,11 @@
 							newKind === "workbuddy"
 								? react.createElement(
 										"label",
-										{ className: "dshc-form__row" },
-										react.createElement("span", { className: "dshc-form__label" }, t("authFormRegion")),
+										{ className: "dshc-field" },
+										react.createElement("span", { className: "dshc-field__label" }, t("authFormRegion")),
 										react.createElement(
 											"select",
-											{ value: newRegion, className: "dshc-input", style: { flex: "1 1 auto" }, onChange: (event) => setNewRegion(event.target.value) },
+											{ value: newRegion, className: "dshc-input", onChange: (event) => setNewRegion(event.target.value) },
 											react.createElement("option", { value: "cn" }, t("authRegionCn")),
 											react.createElement("option", { value: "global" }, t("authRegionGlobal")),
 										),
@@ -1027,10 +825,10 @@
 							newKind === "workbuddy" || newKind === "trae" || newKind === "qoder" || newKind === "custom"
 								? react.createElement(
 										"label",
-										{ className: "dshc-form__row" },
-										react.createElement("span", { className: "dshc-form__label" }, t("authFormId")),
+										{ className: "dshc-field" },
+										react.createElement("span", { className: "dshc-field__label" }, t("authFormId")),
 										react.createElement("input", {
-											value: newId, className: "dshc-input", style: { flex: "1 1 auto" },
+											value: newId, className: "dshc-input",
 											placeholder: newKind === "custom" ? t("authCustomIdPlaceholder") : "workbuddy4",
 											onChange: (event) => setNewId(event.target.value.trim()),
 										}),
@@ -1039,7 +837,7 @@
 							newKind === "workbuddy" && newRegion === "global"
 								? react.createElement(
 										"label",
-										{ style: { display: "flex", alignItems: "center", gap: "8px" } },
+										{ className: "dshc-check" },
 										react.createElement("input", { type: "checkbox", checked: newFollowDesktop === true, onChange: (event) => setNewFollowDesktop(event.target.checked) }),
 										react.createElement("span", { className: "dshc-muted" }, t("authFormFollowDesktop")),
 									)
@@ -1047,22 +845,22 @@
 							newKind === "custom"
 								? react.createElement(
 									"div",
-									{ style: { display: "flex", flexDirection: "column", gap: "6px" } },
-									react.createElement("label", { className: "dshc-form__row" },
-										react.createElement("span", { className: "dshc-form__label" }, t("authFormBaseUrl")),
-										react.createElement("input", { value: newBaseUrl, className: "dshc-input", style: { flex: "1 1 auto" }, placeholder: "https://api.example.com/v1", onChange: (event) => setNewBaseUrl(event.target.value.trim()) }),
+									{ className: "dshc-form__part" },
+									react.createElement("label", { className: "dshc-field" },
+										react.createElement("span", { className: "dshc-field__label" }, t("authFormBaseUrl")),
+										react.createElement("input", { value: newBaseUrl, className: "dshc-input", placeholder: "https://api.example.com/v1", onChange: (event) => setNewBaseUrl(event.target.value.trim()) }),
 									),
-									react.createElement("label", { className: "dshc-form__row" },
-										react.createElement("span", { className: "dshc-form__label" }, t("authFormApiPath")),
-										react.createElement("input", { value: newApiPath, className: "dshc-input", style: { flex: "1 1 auto" }, placeholder: "/chat/completions", onChange: (event) => setNewApiPath(event.target.value.trim()) }),
+									react.createElement("label", { className: "dshc-field" },
+										react.createElement("span", { className: "dshc-field__label" }, t("authFormApiPath")),
+										react.createElement("input", { value: newApiPath, className: "dshc-input", placeholder: "/chat/completions", onChange: (event) => setNewApiPath(event.target.value.trim()) }),
 									),
-									react.createElement("label", { className: "dshc-form__row", style: { alignItems: "flex-start" } },
-										react.createElement("span", { className: "dshc-form__label", style: { paddingTop: "5px" } }, t("authFormModels")),
-										react.createElement("textarea", { value: newModels, className: "dshc-textarea", rows: 2, placeholder: t("authCustomModelsPlaceholder"), onChange: (event) => setNewModels(event.target.value) }),
+									react.createElement("label", { className: "dshc-field dshc-field--top" },
+										react.createElement("span", { className: "dshc-field__label" }, t("authFormModels")),
+										react.createElement("textarea", { value: newModels, className: "dshc-input dshc-input--area", rows: 2, placeholder: t("authCustomModelsPlaceholder"), onChange: (event) => setNewModels(event.target.value) }),
 									),
 									react.createElement(
 										"label",
-										{ style: { display: "flex", alignItems: "center", gap: "8px" } },
+										{ className: "dshc-check" },
 										react.createElement("input", { type: "checkbox", checked: newAuthless === true, onChange: (event) => setNewAuthless(event.target.checked) }),
 										react.createElement("span", { className: "dshc-muted" }, t("authCustomAuthless")),
 									),
@@ -1071,22 +869,22 @@
 								: null,
 							react.createElement(
 								"label",
-								{ className: "dshc-form__row" },
-								react.createElement("span", { className: "dshc-form__label" }, t("authFormName")),
+								{ className: "dshc-field" },
+								react.createElement("span", { className: "dshc-field__label" }, t("authFormName")),
 								react.createElement("input", {
-									value: newName, className: "dshc-input", style: { flex: "1 1 auto" },
+									value: newName, className: "dshc-input",
 									placeholder: newKind === "workbuddy" ? "WorkBuddy 账号 4" : newKind === "trae" ? "Trae" : newKind === "qoder" ? "Qoder CN" : newKind === "doubao" ? "豆包工作" : t("authCustomNamePlaceholder"),
 									onChange: (event) => setNewName(event.target.value),
 								}),
 							),
 							react.createElement(
 								"div",
-								{ style: { display: "flex", gap: "6px" } },
+								{ className: "dshc-field" },
 								react.createElement(
 									"button",
 									{
 										type: "button",
-										className: "dshc-btn dshc-btn--primary",
+										className: "dshc-btn dshc-btn--solid",
 										disabled: customFormBlocked,
 										onClick: () => void act("create", {
 											kind: newKind, id: newId, displayName: newName,
@@ -1099,30 +897,29 @@
 								),
 								react.createElement("button", { type: "button", className: "dshc-btn", onClick: () => setAdding(false) }, t("authCancel")),
 							),
-							formNote === undefined ? null : react.createElement("div", { className: "dshc-muted", style: { whiteSpace: "pre-wrap" } }, formNote),
+							formNote === undefined ? null : react.createElement("div", { className: "dshc-note", role: "status" }, formNote),
 						);
 
-			return react.createElement(
-				"div",
-				{ style: { display: "flex", flexDirection: "column", gap: "8px" } },
-				react.createElement("div", { className: "dshc-hint" },
-					react.createElement("div", null, t("authIntro")),
-					react.createElement("div", { style: { marginTop: "4px" } }, t("authMigrate")),
-				),
-				...group(t("authSectionActive"), rows.filter((row) => row.configured === true)),
-				...group(t("authSectionIdle"), rows.filter((row) => row.configured !== true)),
+			const active = rows.filter((row) => row.configured === true);
+			return h(react.Fragment, null,
+				h(AuthGuide, { t, open: active.length === 0 }),
+				group(t("authSectionActive"), active, addButton ?? null),
 				addForm,
+				group(t("authSectionIdle"), rows.filter((row) => row.configured !== true)),
 			);
 		}
 
 		function HubPanel(props) {
-			const { t, status, setStatus, reload, loadError, busy } = props;
+			const { t, status, setStatus, reload, loadError, busy, section } = props;
 			const [claim, setClaim] = react.useState("idle");
 			const [busyId, setBusyId] = react.useState(undefined);
 			const [note, setNote] = react.useState(undefined);
 			const [patchBusy, setPatchBusy] = react.useState(false);
 			const [busyAll, setBusyAll] = react.useState(undefined);
-			const [view, setView] = react.useState("channels");
+			const [ownView, setView] = react.useState("channels");
+			const [authKey, setAuthKey] = react.useState(0);
+			const view = section ?? ownView;
+			const failed = (key, message) => setNote(t(key, { message }));
 			const claimResetTimer = react.useRef(null);
 			const aliveRef = react.useRef(true);
 			react.useEffect(() => {
@@ -1151,7 +948,7 @@
 					if (!aliveRef.current) return;
 					if (body === undefined || !Array.isArray(body.results)) {
 						setClaim("failed");
-						setNote(`HTTP ${response.status}`);
+						failed("checkinFailed", `HTTP ${response.status}`);
 						return;
 					}
 					setStatus((prev) => {
@@ -1165,7 +962,7 @@
 				} catch (error) {
 					if (!aliveRef.current) return;
 					setClaim("failed");
-					setNote(error instanceof Error ? error.message : String(error));
+					failed("checkinFailed", error instanceof Error ? error.message : String(error));
 				} finally {
 					if (aliveRef.current) {
 						claimResetTimer.current = setTimeout(() => { if (aliveRef.current) setClaim("idle"); }, 4000);
@@ -1185,13 +982,13 @@
 					const body = await response.json().catch(() => undefined);
 					if (!aliveRef.current) return;
 					if (!response.ok) {
-						setNote((body && (body.message || body.error)) || `HTTP ${response.status}`);
+						failed("checkinFailed", (body && (body.message || body.error)) || `HTTP ${response.status}`);
 					} else if (body !== undefined) {
 						setStatus((prev) => (prev === undefined ? prev : { ...prev, channels: mergeClaim(prev.channels, body) }));
 					}
 					reload();
 				} catch (error) {
-					if (aliveRef.current) setNote(error instanceof Error ? error.message : String(error));
+					if (aliveRef.current) failed("checkinFailed", error instanceof Error ? error.message : String(error));
 				} finally {
 					if (aliveRef.current) setBusyId(undefined);
 				}
@@ -1200,6 +997,7 @@
 			const onToggleAll = async (row, disabled) => {
 				if (busyAll !== undefined) return;
 				setBusyAll(row.id);
+				setNote(undefined);
 				try {
 					const response = await fetchWithTimeout(MODELS_PATH, {
 						method: "POST",
@@ -1207,7 +1005,7 @@
 						body: JSON.stringify({ channel: row.provider, all: true, disabled }),
 					});
 					if (!aliveRef.current) return;
-					if (!response.ok) { setNote(`HTTP ${response.status}`); return; }
+					if (!response.ok) { failed("saveFailed", `HTTP ${response.status}`); return; }
 					setStatus((prev) => (prev === undefined ? prev : {
 						...prev,
 						channels: prev.channels.map((channel) =>
@@ -1217,13 +1015,14 @@
 						),
 					}));
 				} catch (error) {
-					if (aliveRef.current) setNote(error instanceof Error ? error.message : String(error));
+					if (aliveRef.current) failed("saveFailed", error instanceof Error ? error.message : String(error));
 				} finally {
 					if (aliveRef.current) setBusyAll(undefined);
 				}
 			};
 
 			const onToggleModel = async (row, modelId, disabled) => {
+				setNote(undefined);
 				try {
 					const response = await fetchWithTimeout(MODELS_PATH, {
 						method: "POST",
@@ -1231,7 +1030,7 @@
 						body: JSON.stringify({ channel: row.provider, model: modelId, disabled }),
 					});
 					if (!aliveRef.current) return;
-					if (!response.ok) { setNote(`HTTP ${response.status}`); return; }
+					if (!response.ok) { failed("saveFailed", `HTTP ${response.status}`); return; }
 					setStatus((prev) => (prev === undefined ? prev : {
 						...prev,
 						channels: prev.channels.map((channel) =>
@@ -1246,11 +1045,12 @@
 						),
 					}));
 				} catch (error) {
-					if (aliveRef.current) setNote(error instanceof Error ? error.message : String(error));
+					if (aliveRef.current) failed("saveFailed", error instanceof Error ? error.message : String(error));
 				}
 			};
 
 			const onToggleMaximumContext = async (row, enabled) => {
+				setNote(undefined);
 				try {
 					const response = await fetchWithTimeout(SETTINGS_PATH, {
 						method: "POST",
@@ -1258,15 +1058,16 @@
 						body: JSON.stringify({ useMaximumContextWindow: enabled }),
 					});
 					if (!aliveRef.current) return;
-					if (!response.ok) { setNote(`HTTP ${response.status}`); return; }
+					if (!response.ok) { failed("saveFailed", `HTTP ${response.status}`); return; }
 					if (reload !== undefined) void reload();
 				} catch (error) {
-					if (aliveRef.current) setNote(error instanceof Error ? error.message : String(error));
+					if (aliveRef.current) failed("saveFailed", error instanceof Error ? error.message : String(error));
 				}
 			};
 
 			const onPatch = async (patch) => {
 				setPatchBusy(true);
+				setNote(undefined);
 				try {
 					const response = await fetchWithTimeout(SETTINGS_PATH, {
 						method: "POST",
@@ -1275,12 +1076,12 @@
 					});
 					const body = await response.json().catch(() => undefined);
 					if (!aliveRef.current) return;
-					if (!response.ok) { setNote(`HTTP ${response.status}`); return; }
+					if (!response.ok) { failed("saveFailed", `HTTP ${response.status}`); return; }
 					if (body !== undefined) {
 						setStatus((prev) => (prev === undefined ? prev : { ...prev, preferences: body }));
 					}
 				} catch (error) {
-					if (aliveRef.current) setNote(error instanceof Error ? error.message : String(error));
+					if (aliveRef.current) failed("saveFailed", error instanceof Error ? error.message : String(error));
 				} finally {
 					if (aliveRef.current) setPatchBusy(false);
 				}
@@ -1350,102 +1151,67 @@
 						: t("checkinAll", { count: String(claimable) });
 
 			const inAuth = view === "auth";
-			const summaryChips = summary === undefined
-				? react.createElement("span", { className: "dshc-muted" }, t("loading"))
-				: react.createElement(
-					react.Fragment,
-					null,
-					react.createElement("span", { className: "dshc-stat dshc-stat--ok" }, t("statSignedIn", { signedIn: String(summary.signedIn), total: String(summary.total) })),
-					react.createElement("span", { className: "dshc-stat" }, t("statDone", { done: String(summary.done) })),
-					claimable > 0 ? react.createElement("span", { className: "dshc-stat dshc-stat--warn" }, t("statClaimable", { count: String(claimable) })) : null,
-					summary.manual > 0 ? react.createElement("span", { className: "dshc-stat" }, t("statManual", { manual: String(summary.manual) })) : null,
-				);
+			const stat = (key, value, tone) => h("span", { key, className: tone }, t(key), h("b", null, String(value)));
+			const summaryNode = summary === undefined
+				? (loadError ? null : t("loading"))
+				: [
+						stat("statSignedIn", `${summary.signedIn}/${summary.total}`),
+						stat("statDone", summary.done),
+						claimable > 0 ? stat("statClaimable", claimable) : null,
+						summary.manual > 0 ? stat("statManual", summary.manual) : null,
+					];
+			const notice = (text, action) => h("div", { className: "dshc-notice dshc-notice--err", role: "alert" }, h("span", null, text), action ?? null);
+			const seg = (id, label) => h("button", {
+				type: "button", role: "tab", "aria-selected": view === id ? "true" : "false",
+				className: view === id ? "dshc-seg__btn dshc-seg__btn--on" : "dshc-seg__btn", onClick: () => setView(id),
+			}, label);
 
-			return react.createElement(
-				"div",
-				{ className: "dshc-surface" },
-				react.createElement(
-					"div",
-					{ key: "head", className: "dshc-head" },
-					react.createElement("span", { className: "dshc-title" }, inAuth ? t("authTitle") : t("panelTitle")),
-					react.createElement(
-						"div",
-						{ className: "dshc-seg", role: "tablist" },
-						react.createElement("button", { key: "tab-channels", type: "button", role: "tab", "aria-selected": !inAuth ? "true" : "false", className: !inAuth ? "dshc-seg__btn dshc-seg__btn--on" : "dshc-seg__btn", onClick: () => setView("channels") }, t("panelTitle")),
-						react.createElement("button", { key: "tab-auth", type: "button", role: "tab", "aria-selected": inAuth ? "true" : "false", className: inAuth ? "dshc-seg__btn dshc-seg__btn--on" : "dshc-seg__btn", onClick: () => setView("auth") }, t("authTitle")),
-					),
-					react.createElement("button", { key: "refresh", type: "button", className: "dshc-btn", disabled: busy === true, onClick: () => reload() }, busy === true ? t("loading") : t("refresh")),
-				),
-				inAuth ? null : react.createElement("div", { key: "summary", className: "dshc-summary" }, summaryChips),
-				react.createElement(
-					"div",
-					{ key: "body", className: "dshc-body" },
-					inAuth
-						? react.createElement(AuthSection, { t })
-						: react.createElement(
-								react.Fragment,
-								null,
-								...rows.map((row) =>
-									react.createElement(ChannelRow, {
-										key: row.id,
-										row,
-										t,
-										busy: busyId === row.id || claim === "busy",
-										onCheckin: onCheckinOne,
-										onToggleModel,
-										onToggleAll,
-										onToggleMaximumContext,
-										onTraeLogin,
-										onTraeKeepalive,
-										onDoubaoLogin,
-										busyAll: busyAll === row.id,
-									}),
-								),
-								rows.length === 0
-									? react.createElement(
-											"div",
-											{ key: "empty", className: "dshc-muted", style: { display: "flex", alignItems: "center", gap: "8px", padding: "12px 0" } },
-											react.createElement("span", null, loadError ? loadError : (status === undefined ? t("loading") : t("noChannels"))),
-											loadError ? react.createElement("button", { type: "button", className: "dshc-btn", onClick: reload }, t("refresh")) : null,
-										)
-									: null,
-								prefs === undefined ? null : react.createElement(Preferences, { key: "prefs", prefs, t, onPatch, busy: patchBusy }),
-							),
-				),
+			return h("div", { className: "dshc-surface dshc-hub" },
+				h("div", { className: "dshc-head" },
+					section !== undefined ? null : h("div", { className: "dshc-seg", role: "tablist", "aria-label": t("panelTitle") },
+						seg("channels", t("tabChannels")), seg("auth", t("authTitle"))),
+					h("div", { className: "dshc-summary", role: "status" }, inAuth ? t("authMigrate") : summaryNode),
+					h("button", {
+						type: "button", className: "dshc-btn dshc-btn--ghost", disabled: busy === true,
+						onClick: () => { reload(); if (inAuth) setAuthKey((value) => value + 1); },
+					}, busy === true ? t("loading") : t("refresh")),
+					inAuth || summary === undefined ? null : h("button", {
+						type: "button", className: "dshc-btn dshc-btn--solid", disabled: claim === "busy" || claimable === 0, onClick: onCheckinAll,
+					}, claimLabel)),
+				note === undefined ? null : notice(note, h("button", { type: "button", className: "dshc-btn dshc-btn--ghost dshc-btn--sm", onClick: () => setNote(undefined) }, t("dismiss"))),
 				inAuth
-					? null
-					: react.createElement(
-							"div",
-							{ key: "footer", className: "dshc-footer" },
-							react.createElement(
-								"button",
-								{
-									type: "button",
-									className: "dshc-primary-btn",
-									disabled: claim === "busy" || claimable === 0,
-									onClick: onCheckinAll,
-								},
-								claimLabel,
-							),
-							note === undefined
-								? null
-								: react.createElement("span", { style: { color: TONE.error, fontSize: "12px", flexBasis: "100%" } }, t("checkinFailed", { message: note })),
-						),
-			);
+					? h(AuthSection, { t, reloadKey: authKey })
+					: h(react.Fragment, null,
+							loadError ? notice(t("loadFailed", { message: loadError }), h("button", { type: "button", className: "dshc-btn dshc-btn--sm", onClick: reload }, t("refresh"))) : null,
+							rows.length > 0
+								? h("div", { className: "dshc-list" }, ...rows.map((row) =>
+										h(ChannelRow, {
+											key: row.id, row, t,
+											busy: busyId === row.id || claim === "busy",
+											onCheckin: onCheckinOne,
+											onToggleModel, onToggleAll, onToggleMaximumContext,
+											onTraeLogin, onTraeKeepalive, onDoubaoLogin,
+											busyAll: busyAll === row.id,
+										})))
+								: loadError ? null : h("div", { className: "dshc-empty" }, status === undefined ? t("loading") : t("noChannels")),
+							prefs === undefined ? null : h(Preferences, { prefs, t, onPatch, busy: patchBusy })));
 		}
 
 		function HubSettingsCard(props) {
 			react.useEffect(() => { ensureHubStyle(); }, []);
 			const { status, setStatus, loadError, busy, reload } = useHubStatus(false);
-			return react.createElement(HubPanel, { t: safeT(props.t), status, setStatus, loadError, busy, reload, layout: "card" });
+			return react.createElement(HubPanel, { t: safeT(props.t), status, setStatus, loadError, busy, reload, section: props.section });
 		}
 		//#endregion
 
 		//#region 文案
 		const zh = {
 			panelTitle: "渠道中心",
-			nav: "渠道中心",
-			noChannels: "暂无渠道",
+			tabChannels: "渠道",
+			noChannels: "暂无渠道，到「认证」里添加一个。",
+			loadFailed: "读取失败：{message}",
+			saveFailed: "保存失败：{message}",
+			dismiss: "知道了",
 			refreshModels: "更新模型",
 			refreshModelsHint: "从源头重抓最新模型目录（Trae 会现场从桌面端导出）",
 			refreshBusy: "更新中…",
@@ -1453,22 +1219,20 @@
 			refreshEfforts: "{count} 个模型的思考档位已更新",
 			refreshCurrent: "已是最新（{count} 个模型）",
 			refreshFailed: "更新失败",
-			sideTag: "可签 {claimable}",
-			sideCount: "{count} 渠道",
-			triggerHint: "查看各渠道额度与签到状态，可一键签到",
 			refresh: "刷新",
 			loading: "读取中…",
-			statSignedIn: "已登录 {signedIn}/{total}",
-			statDone: "已签 {done}",
-			statClaimable: "可签 {count}",
-			statManual: "待手动 {manual}",
+			statSignedIn: "已登录",
+			statDone: "已签到",
+			statClaimable: "可签到",
+			statManual: "需手动",
 			creditsLabel: "额度",
 			creditsPackages: "{count} 个包",
 			creditsUnknown: "额度未知",
 			creditsUnavailable: "额度查询失败",
-			resetAt: "重置 {time}", creditExpiry: "积分到期 {time}", creditExpiryEstimated: "积分到期（估算）{time}",
+			resetAt: "重置 {time}", creditExpiry: "到期 {time}", creditExpiryEstimated: "到期 {time}（估算）",
 			models: "{count} 个模型",
-			modelsSelected: "已选 {selected} / {count}",
+			modelsSelected: "模型 {selected}/{count}",
+			modelsNoMatch: "没有匹配的模型",
 			modelsHint: "点开配置该渠道在模型选择器里显示的模型",
 			modelsSearchPlaceholder: "搜索模型名或 ID…",
 			maxContextOn: "1M 上下文",
@@ -1481,7 +1245,13 @@
 			modelsAllOn: "全选",
 			modelsAllOff: "全不选",
 			authTitle: "认证",
-			authIntro: "怎么认证：把这段话发给 AI ——「跑 scripts/ 下的脚本配好 dsh-camel-pool 三个渠道的凭据，WorkBuddy 登录要轮询到成功为止；完成后汇报各渠道状态与模型数，提醒我重启 DSH」。WorkBuddy 由 AI 生成登录链接，在浏览器点开登录即可；Trae / Qoder 在自己的客户端导出凭据后点「粘贴」。",
+			authGuideTitle: "怎么认证",
+			authIntro: "把这段话发给 AI，它会替你配好：",
+			authPrompt: "跑 scripts/ 下的脚本配好 dsh-camel-pool 三个渠道的凭据，WorkBuddy 登录要轮询到成功为止；完成后汇报各渠道状态与模型数，提醒我重启 DSH",
+			authCopy: "复制这段话",
+			authCopied: "已复制",
+			authCopyFailed: "复制失败，请手动选中复制",
+			authIntroNote: "WorkBuddy 由 AI 生成登录链接，在浏览器点开登录即可。Trae / Qoder 在自己的客户端导出凭据后点「粘贴」。",
 			authSignedIn: "已登录",
 			authSignedOut: "未登录",
 			authNoTarget: "该渠道的凭据落点不可知（对应环境变量没设），请用导出脚本或改 compose",
@@ -1490,20 +1260,18 @@
 			authSaved: "已保存",
 			authPaste: "粘贴",
 			authCollapse: "收起",
-			authBack: "返回",
 			authMigrate: "凭据统一存 connect-auth/（0600，不进 settings），写入后最多 30 秒生效",
 			channelDisabled: "已禁用",
 			channelDisable: "禁用",
 			channelEnable: "启用",
-			authIdle: "空闲",
 			authAdd: "添加",
 			authDelete: "删除",
 			authConfirmDelete: "确认删除",
 			authSlotHint: "粘贴凭据即可启用这个槽位",
 			authDeleteWarn: "删除会移除该槽位的凭据文件；不可撤销，但随时可以重新粘贴。",
 			authSectionActive: "已配置",
-			authSectionIdle: "空闲槽位（粘贴凭据即可添加渠道）",
-			authAddChannel: "+ 添加渠道",
+			authSectionIdle: "空闲槽位",
+			authAddChannel: "添加渠道",
 			authFormKind: "类型",
 			authFormRegion: "区域",
 			authRegionCn: "国区（WorkBuddy）",
@@ -1533,12 +1301,11 @@
 			checkinUnsupported: "不适用",
 			checkinUnavailable: "无签到活动",
 			checkinUnknown: "签到状态未知",
-			checkinNone: "—",
 			checkinBusy: "签到中…",
 			checkinRetry: "重试签到",
 			checkinAll: "一键签到（{count}）",
 			checkinAllBusy: "签到中…",
-			checkinAllNone: "今日无可签",
+			checkinAllNone: "今天没有可签的",
 			checkinFailed: "签到请求失败：{message}",
 			prefAutoCheckin: "打开面板时自动签到",
 			traeRenew: "续期",
@@ -1563,8 +1330,11 @@
 
 		const en = {
 			panelTitle: "Connect Hub",
-			nav: "Connect Hub",
-			noChannels: "No channels",
+			tabChannels: "Channels",
+			noChannels: "No channels yet. Add one under Auth.",
+			loadFailed: "Read failed: {message}",
+			saveFailed: "Save failed: {message}",
+			dismiss: "Dismiss",
 			refreshModels: "Refresh models",
 			refreshModelsHint: "Re-fetch the latest model catalog from the source (Trae exports from the desktop app on the spot)",
 			refreshBusy: "Updating…",
@@ -1572,22 +1342,20 @@
 			refreshEfforts: "Thinking levels updated for {count} model(s)",
 			refreshCurrent: "Up to date ({count} models)",
 			refreshFailed: "Update failed",
-			sideTag: "{claimable} to claim",
-			sideCount: "{count} channels",
-			triggerHint: "See every channel's credit and check-in state; one-click check-in",
 			refresh: "Refresh",
 			loading: "Loading…",
-			statSignedIn: "Signed in {signedIn}/{total}",
-			statDone: "Checked in {done}",
-			statClaimable: "Claimable {count}",
-			statManual: "Manual {manual}",
+			statSignedIn: "Signed in",
+			statDone: "Checked in",
+			statClaimable: "Claimable",
+			statManual: "Manual",
 			creditsLabel: "Credit",
 			creditsPackages: "{count} packages",
 			creditsUnknown: "credit unknown",
 			creditsUnavailable: "credit unavailable",
-			resetAt: "resets {time}", creditExpiry: "credits expire {time}", creditExpiryEstimated: "credits expire (est.) {time}",
+			resetAt: "resets {time}", creditExpiry: "expires {time}", creditExpiryEstimated: "expires {time} (est.)",
 			models: "{count} models",
-			modelsSelected: "{selected} / {count} on",
+			modelsSelected: "Models {selected}/{count}",
+			modelsNoMatch: "No matching models",
 			modelsHint: "Pick which models this channel shows in the model picker",
 			modelsSearchPlaceholder: "Search model name or ID…",
 			maxContextOn: "1M context",
@@ -1600,7 +1368,13 @@
 			modelsAllOn: "All on",
 			modelsAllOff: "All off",
 			authTitle: "Auth",
-			authIntro: "How to sign in: paste this to your AI — \"Set up the dsh-camel-pool channel credentials by following the AI quick-start in the README\". For WorkBuddy the AI workflow produces a login link — open it in any browser; for Trae / Qoder, export the credential from the client and press Paste.",
+			authGuideTitle: "How to sign in",
+			authIntro: "Send this to your AI and it will set things up:",
+			authPrompt: "Set up the dsh-camel-pool channel credentials by following the AI quick-start in the README",
+			authCopy: "Copy prompt",
+			authCopied: "Copied",
+			authCopyFailed: "Copy failed. Select the text instead.",
+			authIntroNote: "For WorkBuddy the AI produces a login link you open in any browser. For Trae / Qoder, export the credential from the client and press Paste.",
 			authSignedIn: "signed in",
 			authSignedOut: "signed out",
 			authNoTarget: "This channel's credential path is unknown (its env var is unset); use the export script or change compose",
@@ -1609,20 +1383,18 @@
 			authSaved: "Saved",
 			authPaste: "Paste",
 			authCollapse: "Collapse",
-			authBack: "Back",
 			authMigrate: "Credentials live in connect-auth/ (0600, never in settings); applies within 30s of writing",
 			channelDisabled: "disabled",
 			channelDisable: "Disable",
 			channelEnable: "Enable",
-			authIdle: "idle",
 			authAdd: "Add",
 			authDelete: "Delete",
 			authConfirmDelete: "Confirm delete",
 			authSlotHint: "Paste a credential to use this slot",
 			authDeleteWarn: "Delete removes this slot's credential file. Not reversible, but you can paste it again anytime.",
 			authSectionActive: "Configured",
-			authSectionIdle: "Idle slots (paste a credential to add a channel)",
-			authAddChannel: "+ Add channel",
+			authSectionIdle: "Idle slots",
+			authAddChannel: "Add channel",
 			authFormKind: "Type",
 			authFormRegion: "Region",
 			authRegionCn: "China (WorkBuddy)",
@@ -1652,12 +1424,11 @@
 			checkinUnsupported: "not applicable",
 			checkinUnavailable: "no campaign",
 			checkinUnknown: "check-in state unknown",
-			checkinNone: "—",
 			checkinBusy: "Checking…",
 			checkinRetry: "Retry",
 			checkinAll: "Check in all ({count})",
 			checkinAllBusy: "Checking in…",
-			checkinAllNone: "nothing to claim",
+			checkinAllNone: "Nothing to claim",
 			checkinFailed: "Check-in request failed: {message}",
 			prefAutoCheckin: "Auto check-in when the panel opens",
 			traeRenew: "Renew",

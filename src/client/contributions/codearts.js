@@ -4,6 +4,7 @@
 		  var exports = module.exports;
 		  Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
 		  const react = require('react');
+		  const h = react.createElement;
 		  const STATUS_PATH = '/plugins/dsh-pool/status';
 		  const OAUTH_PATH = '/plugins/dsh-pool/codearts-oauth';
 		  const QUEUE_PATH = '/plugins/dsh-pool/codearts-queue';
@@ -18,9 +19,9 @@
 		    queue: '排队状态', queueIdle: '当前空闲，无需排队', queuePos: '第 {pos} 位', queueEta: '预计等待 {eta}',
 		    probeQueue: '查询排队', accounts: '账号明细', settings: '设置',
 		    oauthLogin: '华为云账号登录', oauthHint: '在浏览器完成授权后自动回填；本机回调，凭据只存本机 0600。',
-		    pasteToggle: '降级粘贴 security_token', pasteLabel: '粘贴 security_token', paste: '保存 token', pasteOk: 'token 已保存',
-		    pasteHint: '粘贴纯 token 为降级态（仅对话可用；额度/签到需带 AK/SK 的 OAuth 登录）。',
-		    logout: '登出', logoutAll: '登出全部', logoutAllConfirm: '确认登出全部', cancel: '取消',
+		    pasteToggle: '粘贴 token', pasteLabel: '粘贴 security_token', paste: '保存 token', pasteOk: 'token 已保存',
+		    pasteHint: '只粘贴 security_token 时仅对话可用。额度和签到需要用华为云账号登录。',
+		    logout: '登出', logoutConfirm: '确认登出', logoutAll: '登出全部', logoutAllConfirm: '确认登出全部', cancel: '取消',
 		    pause: '暂停', resume: '恢复', pin: '置顶', unpin: '取消置顶',
 		    refresh: '刷新',
 		    noAccounts: '还没有账号，先用华为云账号登录或粘贴 token', modelCount: '可用模型',
@@ -36,8 +37,8 @@
 		    queue: 'Queue', queueIdle: 'Idle (no queue)', queuePos: 'Position #{pos}', queueEta: 'ETA {eta}',
 		    probeQueue: 'Probe queue', accounts: 'Accounts', settings: 'Settings',
 		    oauthLogin: 'Sign in with Huawei Cloud', oauthHint: 'Finish in browser; loopback callback, credentials stay local.',
-		    pasteToggle: 'Fallback: paste security_token', pasteLabel: 'Paste security_token', paste: 'Save token', pasteOk: 'Token saved',
-		    pasteHint: 'Pasted token is a fallback (chat only).', logout: 'Sign out', logoutAll: 'Sign out all',
+		    pasteToggle: 'Paste token', pasteLabel: 'Paste security_token', paste: 'Save token', pasteOk: 'Token saved',
+		    pasteHint: 'Pasted token is a fallback (chat only).', logout: 'Sign out', logoutConfirm: 'Confirm sign out', logoutAll: 'Sign out all',
 		    logoutAllConfirm: 'Confirm sign out all', cancel: 'Cancel',
 		    pause: 'Pause', resume: 'Resume', pin: 'Pin', unpin: 'Unpin', refresh: 'Refresh',
 		    noAccounts: 'No accounts yet', modelCount: 'Models', accountCount: 'Accounts',
@@ -67,35 +68,25 @@
 		    return String((e && e.message) || e || 'Error');
 		  }
 
+		  // 按钮、标签、列表等基础件在 styles/polish.js，这里只有本页的版式。
 		  const CSS = [
-		    '.dca-wrap{box-sizing:border-box;padding:12px var(--cp-gutter,14px);border-radius:var(--cp-radius-card,12px);border:1px solid var(--cp-border-1,rgba(127,127,127,.22));background:var(--cp-bg-1,#fff);color:var(--cp-text-1,#222);font-family:var(--cp-font);font-size:12.5px}',
-		    '.dca-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;margin-bottom:10px}',
-		    '.dca-kpi{padding:7px 9px;border-radius:9px;border:1px solid var(--cp-border-2,rgba(127,127,127,.14));background:var(--cp-bg-2,rgba(127,127,127,.07))}',
-		    '.dca-kpi__label{font-size:10.5px;color:var(--cp-text-3,#888)}',
-		    '.dca-kpi__val{margin-top:2px;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--cp-text-1)}',
-		    '.dca-btn{display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--cp-border-1,rgba(127,127,127,.22));border-radius:7px;background:var(--cp-bg-2);color:var(--cp-text-1);font-size:11.5px;font-weight:500;padding:4px 10px;cursor:pointer;transition:background .15s ease,border-color .15s ease}',
-		    '.dca-btn:hover:not(:disabled){background:var(--cp-hover);color:var(--cp-text-1)}',
-		    '.dca-btn:focus-visible,.dca-input:focus-visible{outline:2px solid var(--cp-brand,#4c7cf3);outline-offset:1px}',
-		    '.dca-btn:disabled{opacity:.5;cursor:default}',
-		    '.dca-btn--primary{background:var(--cp-brand-solid,#2f6df0);border-color:transparent;color:var(--cp-brand-fg,#fff)}',
-		    '.dca-btn--primary:hover:not(:disabled){background:var(--cp-brand-solid-hover,#407cf6);color:var(--cp-brand-fg,#fff)}',
-		    '.dca-btn--danger{border-color:color-mix(in srgb,var(--cp-err) 45%,transparent);color:var(--cp-err);background:var(--cp-err-soft)}',
-		    '.dca-pill{display:inline-flex;align-items:center;padding:1.5px 7px;border-radius:999px;font-size:10px;font-weight:600;background:var(--cp-bg-3);color:var(--cp-text-3)}',
-		    '.dca-pill--ok{background:var(--cp-ok-soft);color:var(--cp-ok)}',
-		    '.dca-pill--warn{background:var(--cp-warn-soft);color:var(--cp-warn)}',
-		    '.dca-pill--muted{background:var(--cp-bg-3);color:var(--cp-text-3)}',
-		    '.dca-acc{border:1px solid var(--cp-border-2);border-radius:10px;padding:9px 11px;margin-bottom:7px;background:var(--cp-bg-2)}',
-		    '.dca-acc__hd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;flex-wrap:wrap}',
-		    '.dca-acc__name{font-weight:600;font-size:12.5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--cp-text-1)}',
-		    '.dca-acc__num{font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--cp-text-1)}',
-		    '.dca-kv{display:flex;flex-wrap:wrap;gap:4px 8px;color:var(--cp-text-3);font-size:11px;align-items:center}',
-		    '.dca-bar{height:4px;border-radius:999px;background:color-mix(in srgb,var(--cp-text-3) 20%,transparent);overflow:hidden;margin:6px 0}',
-		    '.dca-bar__in{height:100%;border-radius:999px;background:var(--cp-brand-solid,#2f6df0)}',
-		    '.dca-row{display:flex;align-items:center;gap:7px;margin:8px 0;flex-wrap:wrap}',
-		    '.dca-input{flex:1;min-width:0;padding:5.5px 9px;border:1px solid var(--cp-border-1);border-radius:7px;background:var(--cp-bg-1);color:var(--cp-text-1);font-size:var(--cp-size-body,12px)}',
-		    '.dca-note{color:var(--cp-text-3);font-size:var(--cp-size-caption,11px);margin:4px 0 8px;line-height:1.45}',
-		    '.dca-note--err{padding:5px 8px;border-radius:7px;background:var(--cp-err-soft);color:var(--cp-err);margin-top:5px}',
-		    '.dca-queue{padding:7px 10px;border-radius:9px;border:1px solid var(--cp-border-2);background:var(--cp-bg-2);font-size:11.5px;color:var(--cp-text-2);margin-top:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}',
+		    '.dca-wrap{display:flex;flex-direction:column;gap:12px}',
+		    '.dca-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px 16px}',
+		    '.dca-kpi__label{font-size:var(--cp-size-body,12px);color:var(--cp-text-3)}',
+		    '.dca-kpi__val{font-size:20px;font-weight:600;line-height:28px;font-variant-numeric:tabular-nums}',
+		    '.dca-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
+		    '.dca-row .dshc-input{flex:1 1 220px}',
+		    '.dca-end{margin-left:auto;display:inline-flex;align-items:center;gap:4px}',
+		    '.dca-group{display:flex;align-items:center;gap:8px;min-height:28px;margin:4px 0 -4px;font-weight:600}',
+		    '.dca-group .dca-end{font-weight:400}',
+		    '.dca-acc{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border-bottom:1px solid var(--cp-border-2)}',
+		    '.dca-acc:last-child{border-bottom:0}',
+		    '.dca-acc__hd{display:flex;align-items:center;gap:8px;min-height:24px;flex-wrap:wrap}',
+		    '.dca-acc__name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:600}',
+		    '.dca-acc__num{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}',
+		    '.dca-acc__num span{font-weight:400;color:var(--cp-text-3)}',
+		    '.dca-acc__meta{display:flex;align-items:center;gap:4px 12px;min-height:24px;flex-wrap:wrap;font-size:var(--cp-size-body,12px);color:var(--cp-text-3)}',
+		    '.dca-acc__meta .dca-end{gap:0;margin-right:-8px}',
 		  ].join('');
 		  function ensureStyle() {
 		    try { ensurePolishStyle(); } catch (error) {}
@@ -172,9 +163,8 @@
 		    if (eta !== undefined && eta !== null && eta !== '') parts.push(t('queueEta', { eta: String(eta) }));
 		    if (typeof q.message === 'string' && q.message !== '') parts.push(q.message);
 		    if (typeof q.status === 'string' && q.status !== '') parts.push(q.status);
-		    return react.createElement('div', { className: 'dca-queue' },
-		      react.createElement('span', { style: { fontWeight: 600 } }, t('queue')),
-		      react.createElement('span', null, parts.length > 0 ? parts.join(' · ') : t('queueIdle')));
+		    return h('div', { className: 'dshc-notice', role: 'status' },
+		      h('span', null, t('queue') + ' · ' + (parts.length > 0 ? parts.join(' · ') : t('queueIdle'))));
 		  }
 
 		  function SettingsBody() {
@@ -235,19 +225,13 @@
 		    }
 		    const totalRemain = d.credits && d.credits.remain !== undefined ? fmt(d.credits.remain) : '—';
 		    const totalReq = num(d.today && d.today.requests);
-		    const kpiBar = react.createElement('div', { className: 'dca-kpis' },
-		      react.createElement('div', { className: 'dca-kpi' },
-		        react.createElement('div', { className: 'dca-kpi__label' }, t('credits')),
-		        react.createElement('div', { className: 'dca-kpi__val' }, totalRemain)),
-		      react.createElement('div', { className: 'dca-kpi' },
-		        react.createElement('div', { className: 'dca-kpi__label' }, t('accountCount')),
-		        react.createElement('div', { className: 'dca-kpi__val' }, String(authAccounts.length))),
-		      react.createElement('div', { className: 'dca-kpi' },
-		        react.createElement('div', { className: 'dca-kpi__label' }, t('modelCount')),
-		        react.createElement('div', { className: 'dca-kpi__val' }, String(num(d.ca && d.ca.modelCount)))),
-		      react.createElement('div', { className: 'dca-kpi' },
-		        react.createElement('div', { className: 'dca-kpi__label' }, t('requests')),
-		        react.createElement('div', { className: 'dca-kpi__val' }, fmt(totalReq))));
+		    const kpi = function (key, value) {
+		      return h('div', { key: key }, h('div', { className: 'dca-kpi__label' }, t(key)), h('div', { className: 'dca-kpi__val' }, value));
+		    };
+		    const button = function (label, onClick, kind, off) {
+		      return h('button', { type: 'button', className: 'dshc-btn' + (kind ? ' ' + kind : ''), disabled: busy !== '' || off === true, onClick: onClick }, label);
+		    };
+		    const GHOST = 'dshc-btn--ghost', SMALL = 'dshc-btn--ghost dshc-btn--sm';
 
 		    const accountRows = authAccounts.map(function (a, i) {
 		      const cr = creditById.get(String(a.id || '')) || creditById.get(String(a.userId || '')) || creditById.get(String(a.label || ''));
@@ -256,76 +240,70 @@
 		      const pctW = Number.isFinite(remN) && Number.isFinite(totN) && totN > 0 ? Math.max(0, Math.min(100, (remN / totN) * 100)) : -1;
 		      const expStr = cr && (cr.expireAt || cr.endTimeMs || cr.endTime) ? clock(cr.expireAt || cr.endTimeMs || cr.endTime) : '';
 		      const accErr = (a.refreshError && String(a.refreshError)) || (cr && cr.error && String(cr.error)) || '';
-		      return react.createElement('div', { className: 'dca-acc', key: String(a.id || i) },
-		        react.createElement('div', { className: 'dca-acc__hd' },
-		          react.createElement('span', { className: 'dca-acc__name' }, String(a.label || a.userName || a.id)),
-		          react.createElement('span', { className: 'dca-kv' },
-		            a.pinned ? react.createElement('span', { className: 'dca-pill dca-pill--ok' }, t('pinned')) : null,
-		            a.paused ? react.createElement('span', { className: 'dca-pill dca-pill--muted' }, t('paused')) : null,
-		            a.stale ? react.createElement('span', { className: 'dca-pill dca-pill--warn' }, t('stale')) : null,
-		            Number.isFinite(remN) ? react.createElement('span', { className: 'dca-acc__num' }, fmt(remN) + (Number.isFinite(totN) && totN > 0 ? ' / ' + fmt(totN) : '')) : null)),
-		        pctW >= 0 ? react.createElement('div', { className: 'dca-bar' }, react.createElement('div', { className: 'dca-bar__in', style: { width: pctW + '%' } })) : null,
-		        expStr !== '' ? react.createElement('div', { className: 'dca-note', style: { margin: '2px 0 5px' } }, t('expireAt', { time: expStr })) : null,
-		        accErr !== '' ? react.createElement('div', { className: 'dca-note dca-note--err' }, accErr) : null,
-		        react.createElement('div', { className: 'dca-row', style: { margin: '4px 0 0' } },
-		          react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () { act('pause', { account: a.id, paused: !a.paused }); } }, a.paused ? t('resume') : t('pause')),
-		          react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () { act('pin', { account: a.id, pinned: !a.pinned }); } }, a.pinned ? t('unpin') : t('pin')),
-		          confirmLogoutId === a.id
-		            ? react.createElement(react.Fragment, null,
-		                react.createElement('button', { type: 'button', className: 'dca-btn dca-btn--danger', disabled: busy !== '', onClick: function () {
-		                  if (confirmLogoutTimerRef.current !== null) clearTimeout(confirmLogoutTimerRef.current);
-		                  setConfirmLogoutId('');
-		                  act('logout', { account: a.id });
-		                } }, t('logout') + '?'),
-		                react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () {
-		                  if (confirmLogoutTimerRef.current !== null) clearTimeout(confirmLogoutTimerRef.current);
-		                  setConfirmLogoutId('');
-		                } }, t('cancel')))
-		            : react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () {
-		                setConfirmLogoutId(a.id);
-		                if (confirmLogoutTimerRef.current !== null) clearTimeout(confirmLogoutTimerRef.current);
-		                confirmLogoutTimerRef.current = setTimeout(function () { if (aliveRef.current) setConfirmLogoutId(''); }, 4000);
-		              } }, t('logout'))));
+		      const pill = function (key, tone) { return h('span', { className: 'dshc-pill' + (tone ? ' dshc-pill--' + tone : '') }, t(key)); };
+		      const stopConfirm = function () {
+		        if (confirmLogoutTimerRef.current !== null) clearTimeout(confirmLogoutTimerRef.current);
+		      };
+		      return h('div', { className: 'dca-acc', key: String(a.id || i) },
+		        h('div', { className: 'dca-acc__hd' },
+		          h('span', { className: 'dca-acc__name' }, String(a.label || a.userName || a.id)),
+		          a.pinned ? pill('pinned') : null,
+		          a.paused ? pill('paused') : null,
+		          a.stale ? pill('stale', 'warn') : null,
+		          Number.isFinite(remN) ? h('span', { className: 'dca-acc__num' }, fmt(remN), Number.isFinite(totN) && totN > 0 ? h('span', null, ' / ' + fmt(totN)) : null) : null),
+		        accErr !== '' ? h('div', { className: 'dshc-note dshc-err' }, accErr) : null,
+		        h('div', { className: 'dca-acc__meta' },
+		          pctW >= 0 ? h('span', { className: 'dshc-bar', 'aria-hidden': 'true' }, h('span', { className: pctW <= 10 ? 'dshc-bar__fill dshc-bar__fill--low' : 'dshc-bar__fill', style: { width: pctW + '%' } })) : null,
+		          expStr !== '' ? h('span', null, t('expireAt', { time: expStr })) : null,
+		          h('span', { className: 'dca-end' },
+		            button(a.paused ? t('resume') : t('pause'), function () { act('pause', { account: a.id, paused: !a.paused }); }, SMALL),
+		            button(a.pinned ? t('unpin') : t('pin'), function () { act('pin', { account: a.id, pinned: !a.pinned }); }, SMALL),
+		            confirmLogoutId === a.id
+		              ? h(react.Fragment, null,
+		                  button(t('cancel'), function () { stopConfirm(); setConfirmLogoutId(''); }, SMALL),
+		                  button(t('logoutConfirm'), function () { stopConfirm(); setConfirmLogoutId(''); act('logout', { account: a.id }); }, 'dshc-btn--danger dshc-btn--sm'))
+		              : button(t('logout'), function () {
+		                  setConfirmLogoutId(a.id);
+		                  stopConfirm();
+		                  confirmLogoutTimerRef.current = setTimeout(function () { if (aliveRef.current) setConfirmLogoutId(''); }, 4000);
+		                }, SMALL))));
 		    });
-		    return react.createElement(react.Fragment, null,
-		      kpiBar,
-		      react.createElement('div', { className: 'dca-row', style: { marginTop: 0 } },
-		        react.createElement('button', { type: 'button', className: 'dca-btn dca-btn--primary', disabled: busy !== '', onClick: function () { act('start', {}); } }, busy === 'start' ? t('loggingIn') : t('oauthLogin')),
-		        react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () { setShowPaste(function (v) { return !v; }); } }, t('pasteToggle'))),
-		      react.createElement('div', { className: 'dca-note' }, t('oauthHint')),
-		      showPaste ? react.createElement(react.Fragment, null,
-		        react.createElement('div', { className: 'dca-row' },
-		          react.createElement('input', { className: 'dca-input', type: 'password', autoComplete: 'off', placeholder: t('pasteLabel'), value: paste, onChange: function (e) { setPaste(e.target.value); } }),
-		          react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '' || !paste.trim(), onClick: function () { act('submit', { token: paste }); } }, busy === 'submit' ? t('busy') : t('paste'))),
-		        react.createElement('div', { className: 'dca-note' }, t('pasteHint'))) : null,
-		      authAccounts.length ? accountRows : react.createElement('div', { className: 'dca-note' }, t('noAccounts')),
-		      react.createElement('div', { className: 'dca-row' },
-		        react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: probe }, busy === 'queue' ? t('busy') : t('probeQueue')),
-		        react.createElement('button', { type: 'button', className: 'dca-btn', disabled: st.busy || busy !== '', onClick: function () { void load(true); } }, st.busy ? t('busy') : t('refresh')),
-		        authAccounts.length ? (confirmLogoutAll
-		          ? react.createElement(react.Fragment, null,
-		              react.createElement('button', { type: 'button', className: 'dca-btn dca-btn--danger', disabled: busy !== '', onClick: function () {
-		                if (logoutTimerRef.current !== null) clearTimeout(logoutTimerRef.current);
-		                setConfirmLogoutAll(false);
-		                act('logout', {});
-		              } }, t('logoutAllConfirm')),
-		              react.createElement('button', { type: 'button', className: 'dca-btn', disabled: busy !== '', onClick: function () {
-		                if (logoutTimerRef.current !== null) clearTimeout(logoutTimerRef.current);
-		                setConfirmLogoutAll(false);
-		              } }, t('cancel')))
-		          : react.createElement('button', { type: 'button', className: 'dca-btn', style: { marginLeft: 'auto' }, disabled: busy !== '', onClick: function () {
-		              setConfirmLogoutAll(true);
-		              if (logoutTimerRef.current !== null) clearTimeout(logoutTimerRef.current);
-		              logoutTimerRef.current = setTimeout(function () { if (aliveRef.current) setConfirmLogoutAll(false); }, 4000);
-		            } }, t('logoutAll'))) : null),
-		      st.error ? react.createElement('div', { className: 'dca-note dca-note--err' }, t('error') + ' · ' + st.error) : null,
+		    const stopConfirmAll = function () { if (logoutTimerRef.current !== null) clearTimeout(logoutTimerRef.current); };
+		    return h(react.Fragment, null,
+		      h('div', { className: 'dca-kpis' },
+		        kpi('credits', totalRemain), kpi('accountCount', String(authAccounts.length)),
+		        kpi('modelCount', String(num(d.ca && d.ca.modelCount))), kpi('requests', fmt(totalReq))),
+		      st.error ? h('div', { className: 'dshc-notice dshc-notice--err', role: 'alert' }, h('span', null, t('error') + ' · ' + st.error)) : null,
+		      h('div', { className: 'dca-row' },
+		        button(busy === 'start' ? t('loggingIn') : t('oauthLogin'), function () { act('start', {}); }, 'dshc-btn--solid'),
+		        h('button', { type: 'button', className: showPaste ? 'dshc-btn dshc-btn--on' : 'dshc-btn', 'aria-expanded': showPaste ? 'true' : 'false', disabled: busy !== '', onClick: function () { setShowPaste(function (v) { return !v; }); } }, t('pasteToggle')),
+		        h('span', { className: 'dca-end' },
+		          button(busy === 'queue' ? t('busy') : t('probeQueue'), probe, GHOST),
+		          button(st.busy ? t('busy') : t('refresh'), function () { void load(true); }, GHOST, st.busy))),
+		      showPaste ? h(react.Fragment, null,
+		        h('div', { className: 'dca-row' },
+		          h('input', { className: 'dshc-input', type: 'password', autoComplete: 'off', placeholder: t('pasteLabel'), 'aria-label': t('pasteLabel'), value: paste, onChange: function (e) { setPaste(e.target.value); } }),
+		          button(busy === 'submit' ? t('busy') : t('paste'), function () { act('submit', { token: paste }); }, '', !paste.trim())),
+		        h('div', { className: 'dshc-muted' }, t('pasteHint'))) : h('div', { className: 'dshc-muted' }, t('oauthHint')),
+		      note ? h('div', { className: 'dshc-notice', role: 'status' }, h('span', null, note)) : null,
 		      formatQueue(d.queue),
-		      note ? react.createElement('div', { className: 'dca-note' }, note) : null);
+		      authAccounts.length === 0 ? h('div', { className: 'dshc-empty' }, t('noAccounts')) : h(react.Fragment, null,
+		        h('div', { className: 'dca-group' }, t('accounts'),
+		          h('span', { className: 'dca-end' }, confirmLogoutAll
+		            ? h(react.Fragment, null,
+		                button(t('cancel'), function () { stopConfirmAll(); setConfirmLogoutAll(false); }, GHOST),
+		                button(t('logoutAllConfirm'), function () { stopConfirmAll(); setConfirmLogoutAll(false); act('logout', {}); }, 'dshc-btn--danger'))
+		            : button(t('logoutAll'), function () {
+		                setConfirmLogoutAll(true);
+		                stopConfirmAll();
+		                logoutTimerRef.current = setTimeout(function () { if (aliveRef.current) setConfirmLogoutAll(false); }, 4000);
+		              }, GHOST))),
+		        h('div', { className: 'dshc-list' }, accountRows)));
 		  }
 
 		  function SettingsCard() {
 		    react.useEffect(function () { ensureStyle(); void load(false); return function () { clearLater(); }; }, []);
-		    return react.createElement('div', { className: 'dca-wrap dshc-polish-dca' }, react.createElement(SettingsBody, {}));
+		    return h('div', { className: 'dca-wrap' }, h(SettingsBody, {}));
 		  }
 
 		  const name = NAMESPACE;

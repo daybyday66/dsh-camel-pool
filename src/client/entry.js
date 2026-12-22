@@ -17,30 +17,45 @@
 		const BundleConfigBoundary = createContributionBoundary(react);
 		function CamelPoolBundleConfig(props) {
 			const view = props && props.view;
-			const [tab, setTab] = react.useState("hub");
+			const [tab, setTab] = react.useState("channels");
+			const text = (key, fallback) => {
+				try {
+					const value = typeof props?.t === "function" ? props.t(key) : undefined;
+					return typeof value === "string" && value !== "" && value !== key ? value : fallback;
+				} catch { return fallback; }
+			};
 			if (view === "summary") {
 				return react.createElement(
 					"div",
-					{ className: "dshc-config", style: { fontSize: "var(--cp-size-body,12px)", color: "var(--cp-text-2, #57606a)", padding: "4px 0" } },
+					{ className: "dshc-config dshc-muted" },
 					"驼峰渠道池 · 渠道中心 / CodeArts / WorkBuddy",
 				);
 			}
 			const tabs = [
-				["hub", "渠道中心"],
+				["channels", text("tabChannels", "渠道")],
+				["auth", text("authTitle", "认证")],
 				["codearts", "CodeArts"],
 				["workbuddy", "WorkBuddy"],
 			];
+			const onTabKey = (event) => {
+				const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? tabs.length - 1 : 0;
+				if (step === 0) return;
+				event.preventDefault();
+				const next = (tabs.findIndex(([id]) => id === tab) + step) % tabs.length;
+				setTab(tabs[next][0]);
+				event.currentTarget.children[next]?.focus();
+			};
 			const body = tab === "codearts"
 				? (codeartsClient && codeartsClient.SettingsCard ? react.createElement(codeartsClient.SettingsCard, props) : null)
 				: (tab === "workbuddy"
 					? (workbuddyClient && workbuddyClient.ConfigPage ? react.createElement(workbuddyClient.ConfigPage, props) : null)
-					: (panelClient && panelClient.HubSettingsCard ? react.createElement(panelClient.HubSettingsCard, props) : null));
+					: (panelClient && panelClient.HubSettingsCard ? react.createElement(panelClient.HubSettingsCard, { ...props, section: tab }) : null));
 			return react.createElement(
 				"div",
-				{ className: "dshc-config", style: { display: "flex", flexDirection: "column", gap: "var(--cp-gap-section,10px)", fontFamily: "var(--cp-font, sans-serif)" } },
+				{ className: "dshc-config" },
 				react.createElement(
 					"div",
-					{ role: "tablist", style: { display: "inline-flex", gap: "4px", padding: "3px", borderRadius: "9px", background: "var(--cp-bg-2, rgba(127,127,127,.08))", alignSelf: "flex-start" } },
+					{ role: "tablist", className: "dshc-seg", onKeyDown: onTabKey },
 					tabs.map(([id, label]) =>
 						react.createElement(
 							"button",
@@ -48,20 +63,10 @@
 								key: id,
 								type: "button",
 								role: "tab",
-								className: "dshc-config-tab",
+								className: tab === id ? "dshc-seg__btn dshc-seg__btn--on" : "dshc-seg__btn",
 								"aria-selected": tab === id ? "true" : "false",
+								tabIndex: tab === id ? 0 : -1,
 								onClick: () => setTab(id),
-								style: {
-									padding: "5px 12px",
-									borderRadius: "7px",
-									border: tab === id ? "1px solid var(--cp-brand-border, rgba(37,99,235,.30))" : "1px solid transparent",
-									cursor: "pointer",
-									fontSize: "12px",
-									fontWeight: tab === id ? 600 : 500,
-									background: tab === id ? "var(--cp-brand-soft, rgba(37,99,235,.10))" : "transparent",
-									color: tab === id ? "var(--cp-brand, #2563eb)" : "var(--cp-text-2, #475569)",
-									boxShadow: tab === id ? "0 1px 2px rgba(0,0,0,.08)" : "none",
-								},
 							},
 							label,
 						),

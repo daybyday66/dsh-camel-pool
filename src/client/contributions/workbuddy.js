@@ -110,9 +110,8 @@
 		const POLL_INTERVAL_MS = 6e4;
 		const cardStyle = {
 			overflow: "hidden",
-			border: "1px solid var(--dsw-alias-border-l2)",
-			borderRadius: 10,
-			background: "var(--dsw-alias-bg-module-platform)",
+			border: "1px solid var(--cp-border-2)",
+			borderRadius: 12,
 			listStyle: "none"
 		};
 		const headerStyle = {
@@ -123,9 +122,9 @@
 			justifyContent: "space-between",
 			gap: 16,
 			border: 0,
-			padding: "13px 14px",
+			padding: "12px 14px",
 			background: "transparent",
-			color: "var(--dsw-alias-label-primary)",
+			color: "var(--cp-text-1)",
 			font: "inherit",
 			textAlign: "left",
 			cursor: "pointer"
@@ -134,33 +133,32 @@
 			display: "flex",
 			minWidth: 0,
 			flexDirection: "column",
-			gap: 3
+			gap: 2
 		};
 		const nameStyle = {
-			fontSize: 14,
+			fontSize: 13,
 			lineHeight: "20px",
 			fontWeight: 600
 		};
 		const descriptionStyle = {
-			fontSize: 13,
+			margin: 0,
+			fontSize: 12,
 			lineHeight: "18px",
-			color: "var(--dsw-alias-label-tertiary)"
-		};
-		const chevronStyle = {
-			flex: "0 0 auto",
-			fontSize: 18,
-			lineHeight: 1,
-			transition: "transform 120ms ease"
+			color: "var(--cp-text-3)"
 		};
 		const cardBodyStyle = {
-			borderTop: "1px solid var(--dsw-alias-border-l2)",
-			padding: "16px 14px 18px"
+			borderTop: "1px solid var(--cp-border-2)",
+			display: "flex",
+			flexDirection: "column",
+			gap: 8,
+			padding: "12px 14px 14px"
 		};
 		const bodyStyle = {
 			margin: 0,
-			fontSize: 14,
-			lineHeight: "22px",
-			color: "var(--dsw-alias-label-secondary)"
+			fontSize: 12,
+			lineHeight: "18px",
+			color: "var(--cp-text-2)",
+			overflowWrap: "anywhere"
 		};
 		const rowStyle = {
 			display: "flex",
@@ -172,52 +170,52 @@
 		const statusStyle = {
 			display: "flex",
 			alignItems: "center",
-			gap: 9,
-			fontSize: 15,
+			gap: 8,
+			fontSize: 13,
 			fontWeight: 500,
-			color: "var(--dsw-alias-label-primary)"
+			color: "var(--cp-text-1)"
 		};
 		const buttonStyle$1 = {
 			boxSizing: "border-box",
-			minHeight: 34,
-			padding: "6px 14px",
-			border: "1px solid var(--dsw-alias-border-l2)",
-			borderRadius: 18,
-			background: "var(--dsw-alias-bg-layer-1)",
-			color: "var(--dsw-alias-label-primary)",
+			minHeight: 28,
+			padding: "4px 10px",
+			border: "1px solid var(--cp-border-1)",
+			borderRadius: 8,
+			background: "transparent",
+			color: "var(--cp-text-1)",
 			font: "inherit",
-			fontSize: 14,
+			fontSize: 12,
+			lineHeight: "18px",
 			cursor: "pointer"
 		};
 		const errorStyle = {
 			...bodyStyle,
-			color: "var(--dsw-alias-state-error-primary)"
+			color: "var(--cp-err)"
 		};
 		const quotaListStyle = {
 			display: "flex",
 			flexDirection: "column",
-			gap: 18,
-			paddingTop: 2
+			gap: 12
 		};
 		const quotaGroupStyle = {
 			display: "flex",
 			flexDirection: "column",
-			gap: 10
+			gap: 8
 		};
 		const quotaTitleStyle = {
 			margin: 0,
-			fontSize: 14,
+			fontSize: 13,
 			lineHeight: "20px",
 			fontWeight: 600,
-			color: "var(--dsw-alias-label-primary)"
+			color: "var(--cp-text-1)"
 		};
 		const quotaLabelStyle = {
 			display: "flex",
 			justifyContent: "space-between",
 			gap: 12,
-			fontSize: 13,
-			lineHeight: "20px",
-			color: "var(--dsw-alias-label-secondary)"
+			fontSize: 12,
+			lineHeight: "18px",
+			color: "var(--cp-text-1)"
 		};
 		const modelBadgeStyle = {
 			display: "flex",
@@ -233,16 +231,16 @@
 		const modelRateStyle = {
 			fontSize: 12,
 			lineHeight: "18px",
-			color: "var(--dsw-alias-label-tertiary)"
+			color: "var(--cp-text-3)"
 		};
 		const contextPreferenceStyle = {
 			display: "flex",
 			alignItems: "flex-start",
-			gap: 9,
+			gap: 8,
 			padding: "10px 12px",
-			border: "1px solid var(--dsw-alias-border-l2)",
 			borderRadius: 8,
-			color: "var(--dsw-alias-label-primary)",
+			background: "var(--cp-bg-2)",
+			color: "var(--cp-text-1)",
 			fontSize: 13,
 			lineHeight: "20px"
 		};
@@ -259,16 +257,18 @@
 		const contextRowMainStyle = {
 			display: "flex",
 			alignItems: "center",
-			gap: 9,
+			gap: 8,
 			minWidth: 0
 		};
 		const modelBadgeChipStyle = {
-			padding: "1px 8px",
+			padding: "0 6px",
 			borderRadius: 999,
+			cornerShape: "round",
 			fontSize: 11,
 			lineHeight: "18px",
-			background: "var(--dsw-alias-state-success-subtle, rgba(34, 160, 107, 0.12))",
-			color: "var(--dsw-alias-state-success-primary, #22a06b)"
+			whiteSpace: "nowrap",
+			background: "var(--cp-ok-soft)",
+			color: "var(--cp-ok)"
 		};
 		/**
 		* Localize an upstream promotional badge label, with an unknown-badge fallback.
@@ -286,10 +286,10 @@
 			return badge;
 		}
 		const progressTrackStyle = {
-			height: 8,
+			height: 4,
 			overflow: "hidden",
-			borderRadius: 999,
-			background: "var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.08))"
+			borderRadius: 2,
+			background: "var(--cp-brand-soft)"
 		};
 		/**
 		* Inline confirmation box for a paid detection. Replaces the previous
@@ -299,11 +299,10 @@
 		const confirmBoxStyle = {
 			display: "flex",
 			flexDirection: "column",
-			gap: 10,
+			gap: 8,
 			padding: "10px 12px",
-			border: "1px solid var(--dsw-alias-border-l2)",
 			borderRadius: 8,
-			background: "var(--dsw-alias-bg-layer-1)"
+			background: "var(--cp-bg-2)"
 		};
 		const confirmRowStyle$1 = {
 			display: "flex",
@@ -332,29 +331,30 @@
 			display: "flex",
 			gap: 4,
 			marginTop: 4,
-			borderBottom: "1px solid var(--dsw-alias-border-l2)"
+			borderBottom: "1px solid var(--cp-border-2)"
 		};
 		const tabStyle = {
-			padding: "6px 12px",
+			marginBottom: -1,
+			padding: "6px 10px",
 			border: 0,
 			borderBottom: "2px solid transparent",
 			background: "transparent",
-			color: "var(--dsw-alias-label-tertiary)",
+			color: "var(--cp-text-2)",
 			font: "inherit",
 			fontSize: 13,
 			lineHeight: "20px",
 			cursor: "pointer"
 		};
 		const tabActiveStyle = {
-			borderBottom: "2px solid var(--dsw-alias-brand-primary)",
-			color: "var(--dsw-alias-label-primary)",
-			fontWeight: 600
+			borderBottom: "2px solid var(--cp-text-1)",
+			color: "var(--cp-text-1)",
+			fontWeight: 500
 		};
 		const tabPanelStyle = {
 			display: "flex",
 			flexDirection: "column",
-			gap: 18,
-			paddingTop: 16
+			gap: 16,
+			paddingTop: 8
 		};
 		/**
 		* Primary action of the inline confirmation. Fill and text colour come from the
@@ -363,16 +363,16 @@
 		*/
 		const primaryButtonStyle$1 = {
 			...buttonStyle$1,
-			border: "1px solid var(--dsw-alias-button-primary-fill)",
-			background: "var(--dsw-alias-button-primary-fill)",
-			color: "var(--dsw-alias-label-primary-foreground)"
+			border: "1px solid transparent",
+			background: "var(--cp-brand-solid)",
+			color: "var(--cp-brand-fg)"
 		};
 		function progressFillStyle(percent) {
 			return {
 				width: `${Math.max(0, Math.min(100, percent))}%`,
 				height: "100%",
 				borderRadius: "inherit",
-				background: "var(--dsw-alias-brand-primary, #1677ff)"
+				background: "var(--cp-brand)"
 			};
 		}
 		/**
@@ -383,11 +383,12 @@
 		*/
 		function dotStyle(status) {
 			return {
-				width: 9,
-				height: 9,
+				width: 8,
+				height: 8,
 				borderRadius: "50%",
+				cornerShape: "round",
 				flex: "0 0 auto",
-				background: status === "signed-in" ? "var(--dsw-alias-state-success-primary, #22a06b)" : status === "error" ? "var(--dsw-alias-state-error-primary, #d92d20)" : "var(--dsw-alias-label-dimmed, #9aa0a6)"
+				background: status === "signed-in" ? "var(--cp-ok-bar)" : status === "error" ? "var(--cp-err-bar)" : "var(--cp-border-1)"
 			};
 		}
 		function formatNumber(value) {
@@ -749,7 +750,7 @@
 					}),
 					probe.results.length === 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
 						type: "button",
-						style: buttonStyle$1,
+						style: { ...buttonStyle$1, alignSelf: "flex-start" },
 						disabled: busy,
 						onClick: () => {
 							onClear();
@@ -1049,11 +1050,7 @@
 						})]
 					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 						"aria-hidden": "true",
-						style: {
-							...chevronStyle,
-							transform: open ? "rotate(180deg)" : "none"
-						},
-						children: "⌄"
+						className: open ? "dshc-chev dshc-chev--open" : "dshc-chev"
 					})]
 				}), open ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 					style: cardBodyStyle,
@@ -1477,7 +1474,10 @@
 		* and its two dispatched cards still exist on 0.1.5 hosts; this page only
 		* mounts where the Plugins page declares its slot.)
 		*/
-		function WorkBuddyConfigPage({ view, t }) {
+		// 聚合设置页传来的 t 绑在 dsh-camel-pool 命名空间，查不到这里的文案，会把键名原样显示出来。
+		let ownT;
+		function WorkBuddyConfigPage({ view, t: hostT }) {
+			const t = ownT ?? hostT;
 			if (view === "summary") return t("intro");
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 				style: pageStyle,
@@ -1768,6 +1768,7 @@
 			let t;
 			try { t = ctx.locale?.bind?.(namespace); } catch { /* 使用内置文案 */ }
 			if (typeof t !== "function") t = key => zh[key] ?? key;
+			ownT = t;
 			for (const [index, variant] of CARD_VARIANTS.entries()) {
 				const label = `settings.plugin.item card "${variant.id}"`;
 				guardClientContribution(label, () => {

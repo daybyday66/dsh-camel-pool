@@ -70,11 +70,44 @@ function classicScript() {
   return styles[0].textContent;
 }
 
-// 现存全局例外的完整规则指纹（含值）。浅色 29 项、深色 27 项，仅 --cp-*。
+// 真实渲染设置页入口：四个标签都有文案，WorkBuddy 页不能把查不到的键名当文字显示。
+function configPage() {
+  const h = (type, props, ...children) => ({ type, props: { ...props, children: children.length ? children.flat(9) : props?.children } });
+  const dicts = {};
+  let Config, entry, tab;
+  const react = {
+    Component: class {}, createElement: h, jsx: h, jsxs: h, Fragment: "fragment",
+    useState: initial => [tab ?? initial, () => {}], useEffect() {}, useRef: current => ({ current }), useCallback: fn => fn,
+  };
+  const realm = vm.createContext({ __ModuleLoader__: { load: value => { entry = value; } }, console });
+  vm.runInContext("window = self = globalThis", realm);
+  vm.runInContext(code, realm, { timeout: 2000 });
+  const locale = {
+    register: (name, value) => { dicts[name] = value; return () => {}; },
+    bind: name => key => dicts[name]?.zh[key] ?? key,
+  };
+  const ctx = {
+    effect: fn => fn(), inject: (_deps, fn) => fn(ctx), locale,
+    slots: { inject: (_name, fn) => fn(), register(meta, Component) { if (meta.name === "plugins.bundle.config") Config = Component; return () => {}; } },
+  };
+  entry.factory(() => react).apply(ctx);
+  const all = node => node && typeof node === "object" ? [node, ...[].concat(node.props?.children ?? []).flatMap(all)] : [];
+  const render = id => { tab = id; try { return all(Config({ t: locale.bind(loaderId) })); } finally { tab = undefined; } };
+  const tabs = render("channels").filter(node => node.props?.role === "tab");
+  assert.deepEqual(tabs.map(node => node.props.children[0]), ["渠道", "认证", "CodeArts", "WorkBuddy"]);
+  for (const id of ["channels", "auth"]) assert.ok(render(id).some(node => node.props?.section === id), id);
+  const page = render("workbuddy").find(node => typeof node.type === "function" && node.type.name === "WorkBuddyConfigPage");
+  const cards = all(page.type(page.props)).filter(node => node.props?.variant);
+  assert.equal(cards.length, 2);
+  for (const { props } of cards) assert.match(props.t(props.variant.titleKey), /^WorkBuddy /);
+  console.log("[batch1] bundle config page: 4 tabs, WorkBuddy uses its own copy: PASS");
+}
+
+// 现存全局例外的完整规则指纹（含值）。浅色 40 项、深色 38 项，仅 --cp-*。
 const themes = new Map([
-  [":root,body", "5990525ce7052fde0e7a6da23b671b874c161f35a204912d2efb7ad51b633cc9"],
+  [":root,body", "4d0a54791206bbfc84d79039b8b076141313d8afc4aad6116020e2152e28610d"],
   ['html body[data-ds-dark-theme],:root[data-ds-dark-theme],html[data-ds-dark-theme],html[data-theme="dark"] body,body[data-theme="dark"]',
-    "013ebf97f56cd326a6ed2474967a0ea25b0b460bc87a62bb3d831a39c1b90889"],
+    "c8de848bf50c2957cd86c44e4c36175067c5c058f8388959d2b689819fe0487e"],
 ]);
 
 // 仅接受这五个实际挂载根。用旧名字校验原始声明指纹，不再允许旧规则出现在产物中。
@@ -85,6 +118,8 @@ const scopedThemes = new Map([[roots, [...themes.keys()][0]], [darkRoots, [...th
 // 仅支持当前合成器输出的平面规则、媒体查询、关键帧。不认识的新语法先报错。
 function audit(css, allowThemes = false) {
   assert.doesNotMatch(css, /@import\b|url\s*\(\s*["']?\s*(?:https?:)?\/\//i, "external CSS resource");
+  // 元素上一旦写了这两个属性，Chromium 就不再套用宿主的 ::-webkit-scrollbar 皮肤。
+  assert.doesNotMatch(css, /scrollbar-(?:width|color)\s*:/, "host scrollbar skin disabled");
   const stack = [], found = [];
   const parts = css.replace(/\/\*[\s\S]*?\*\//g, "").split(/([{}])/);
   for (let i = 0; i < parts.length - 1; i += 2) {
@@ -148,6 +183,7 @@ export function check() {
     "node.src='https://example.invalid/asset'"]) assert.throws(() => offlineClient(bad));
   clientPaths();
   const polish = classicScript();
+  configPage();
   // 其余三份样式在组件挂载时才注入，直接读取构建产物中的完整数组。
   const arrays = [...code.matchAll(/const (\w*CSS) = (\[[\s\S]*?\]\.join\(['"]{2}\))/g)];
   assert.deepEqual(arrays.map(m => m[1]), ["HUB_CSS", "PCSS", "CSS", "POLISH_CSS"]);
