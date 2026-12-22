@@ -857,7 +857,7 @@
 					setReadFailure(void 0);
 					return true;
 				} catch (error) {
-					const message = error instanceof Error ? error.message : t("requestFailed");
+					const message = error instanceof Error ? plainError(error) : t("requestFailed");
 					if (current()) {
 						setReadFailure(message);
 						setStatus((previous) => previous === void 0 ? {
@@ -943,7 +943,7 @@
 						});
 						if (!response.ok) throw new Error(`HTTP ${response.status}`);
 					} catch (error) {
-						if (mounted.current && controller.signal.aborted !== true) setReadFailure(error instanceof Error ? error.message : t("requestFailed"));
+						if (mounted.current && controller.signal.aborted !== true) setReadFailure(error instanceof Error ? plainError(error) : t("requestFailed"));
 						return;
 					}
 					await refresh(controller.signal);
@@ -999,7 +999,7 @@
 					}
 					await refresh(controller.signal);
 				} catch (error) {
-					if (mounted.current && controller.signal.aborted !== true) setReadFailure(error instanceof Error ? error.message : t("requestFailed"));
+					if (mounted.current && controller.signal.aborted !== true) setReadFailure(error instanceof Error ? plainError(error) : t("requestFailed"));
 				} finally {
 					manualControllers.current.delete(controller);
 					if (!mounted.current) return;
@@ -1105,7 +1105,7 @@
 							}),
 							status.catalog?.error === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 								style: errorStyle,
-								children: t("catalogError", { message: status.catalog.error })
+								children: t("catalogError", { message: plainError(status.catalog.error) })
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
 								role: "tablist",
@@ -1149,7 +1149,7 @@
 									}),
 									status.creditsError === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 										style: errorStyle,
-										children: t("creditsError", { message: status.creditsError })
+										children: t("creditsError", { message: plainError(status.creditsError) })
 									}),
 									status.probe === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ProbeSection, {
 										probe: status.probe,
@@ -1400,7 +1400,7 @@
 				} catch (error) {
 					if (!aliveRef.current) return;
 					setClaim("failed");
-					setClaimNote(error instanceof Error ? error.message : String(error));
+					setClaimNote(plainError(error));
 				} finally {
 					clearTimeout(to);
 					if (checkinCtrlRef.current === ctrl) checkinCtrlRef.current = null;

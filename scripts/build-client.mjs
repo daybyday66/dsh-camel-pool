@@ -21,6 +21,7 @@ const OUT_FILE = path.join(ROOT, "lib", "client.js");
 
 const PART_FILES = [
   "shared/error-boundary.js",
+  "shared/net-error.js",
   "contributions/workbuddy.js",
   "contributions/trae.js",
   "contributions/qoder.js",

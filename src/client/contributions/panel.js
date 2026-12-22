@@ -216,7 +216,7 @@
 					} catch (error) {
 						if (alive && mySeq === seq) {
 							if (timedOut) setLoadError(TIMEOUT_TEXT);
-							else if (!controller.signal.aborted) setLoadError(String((error && error.message) || error || "load failed"));
+							else if (!controller.signal.aborted) setLoadError(plainError(error, "load failed"));
 						}
 					} finally {
 						clearTimeout(to);
@@ -293,7 +293,7 @@
 						onUpdated?.();
 					}
 				} catch (error) {
-					showNote({ tone: "error", text: String(error) });
+					showNote({ tone: "error", text: plainError(error) });
 				} finally {
 					setBusy(false);
 				}
@@ -355,7 +355,7 @@
 					const message = await action(row);
 					if (message !== undefined && message !== "") setTraeNote(message);
 				} catch (error) {
-					setTraeNote(error instanceof Error ? error.message : String(error));
+					setTraeNote(plainError(error));
 				} finally {
 					setTraeBusy("");
 				}
@@ -404,7 +404,7 @@
 			const facts = signedIn
 				? [
 						credits === undefined
-							? h("span", { key: "q", className: row.creditsError !== undefined ? "dshc-warn" : undefined, title: row.creditsError }, row.creditsError !== undefined ? t("creditsUnavailable") : "—")
+							? h("span", { key: "q", className: row.creditsError !== undefined ? "dshc-warn" : undefined, title: row.creditsError && plainError(row.creditsError) }, row.creditsError !== undefined ? t("creditsUnavailable") : "—")
 							: h("span", { key: "q", className: "dshc-quota" }, credits.label !== undefined ? `${t("creditsLabel")} ` : t("creditsUnknown"), credits.label !== undefined ? h("b", null, credits.label) : null),
 						progress === undefined ? null : h("span", { key: "b", className: "dshc-bar", "aria-hidden": "true" },
 							h("span", { className: progress <= 0.1 ? "dshc-bar__fill dshc-bar__fill--low" : "dshc-bar__fill", style: { width: `${progress * 100}%` } })),
@@ -414,7 +414,7 @@
 					]
 				: [h("span", { key: "e" }, row.state === "signed-out"
 						? [t("signedOut"), row.credentialHint].filter(Boolean).join(" · ")
-						: row.error ?? t("unavailable"))];
+						: plainError(row.error, t("unavailable")))];
 
 			const toggles = !signedIn ? [] : [
 				row.maximumContextWindow === undefined ? null : h("button", {
@@ -628,7 +628,7 @@
 						setLoadError("Invalid response");
 					}
 				} catch (error) {
-					if (aliveRef.current) setLoadError(String((error && error.message) || error || "load failed"));
+					if (aliveRef.current) setLoadError(plainError(error, "load failed"));
 				}
 			}, []);
 			react.useEffect(() => { void load(); }, [load, reloadKey]);
@@ -655,7 +655,7 @@
 						void load();
 					}
 				} catch (error) {
-					if (aliveRef.current) setNotes((prev) => ({ ...prev, [row.id]: String(error) }));
+					if (aliveRef.current) setNotes((prev) => ({ ...prev, [row.id]: plainError(error) }));
 				} finally {
 					if (aliveRef.current) setBusy(undefined);
 				}
@@ -702,8 +702,8 @@
 					void load();
 				} catch (error) {
 					if (!aliveRef.current) return;
-					if (action === "create") setFormNote(String(error));
-					else setNotes((prev) => ({ ...prev, [key]: String(error) }));
+					if (action === "create") setFormNote(plainError(error));
+					else setNotes((prev) => ({ ...prev, [key]: plainError(error) }));
 				} finally {
 					if (aliveRef.current) setBusy(undefined);
 				}
@@ -973,7 +973,7 @@
 				} catch (error) {
 					if (!aliveRef.current) return;
 					setClaim("failed");
-					failed("checkinFailed", error instanceof Error ? error.message : String(error));
+					failed("checkinFailed", plainError(error));
 				} finally {
 					if (aliveRef.current) {
 						claimResetTimer.current = setTimeout(() => { if (aliveRef.current) setClaim("idle"); }, 4000);
@@ -999,7 +999,7 @@
 					}
 					reload();
 				} catch (error) {
-					if (aliveRef.current) failed("checkinFailed", error instanceof Error ? error.message : String(error));
+					if (aliveRef.current) failed("checkinFailed", plainError(error));
 				} finally {
 					if (aliveRef.current) setBusyId(undefined);
 				}
@@ -1026,7 +1026,7 @@
 						),
 					}));
 				} catch (error) {
-					if (aliveRef.current) failed("saveFailed", error instanceof Error ? error.message : String(error));
+					if (aliveRef.current) failed("saveFailed", plainError(error));
 				} finally {
 					if (aliveRef.current) setBusyAll(undefined);
 				}
@@ -1056,7 +1056,7 @@
 						),
 					}));
 				} catch (error) {
-					if (aliveRef.current) failed("saveFailed", error instanceof Error ? error.message : String(error));
+					if (aliveRef.current) failed("saveFailed", plainError(error));
 				}
 			};
 
@@ -1072,7 +1072,7 @@
 					if (!response.ok) { failed("saveFailed", `HTTP ${response.status}`); return; }
 					if (reload !== undefined) void reload();
 				} catch (error) {
-					if (aliveRef.current) failed("saveFailed", error instanceof Error ? error.message : String(error));
+					if (aliveRef.current) failed("saveFailed", plainError(error));
 				}
 			};
 
@@ -1092,7 +1092,7 @@
 						setStatus((prev) => (prev === undefined ? prev : { ...prev, preferences: body }));
 					}
 				} catch (error) {
-					if (aliveRef.current) failed("saveFailed", error instanceof Error ? error.message : String(error));
+					if (aliveRef.current) failed("saveFailed", plainError(error));
 				} finally {
 					if (aliveRef.current) setPatchBusy(false);
 				}

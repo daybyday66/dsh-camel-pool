@@ -108,6 +108,14 @@ function configPage() {
     finally { [rows, open] = [undefined, false]; }
   };
   assert.deepEqual(["\u3164\u3164", " ", undefined, "演示"].map(signedIn), ["已登录", "已登录", "已登录", "已登录：演示"]);
+  // 模型列表更新失败：断网说人话，上游明确的报错照原文。
+  const catalogNote = error => {
+    [rows, open] = [{ status: "signed-in", catalog: { source: "saved", fetchedAt: 0, error } }, true];
+    try { return all(cards[1].type(cards[1].props)).flatMap(node => node.props.children).find(item => /^上次更新失败/.test(item)); }
+    finally { [rows, open] = [undefined, false]; }
+  };
+  assert.deepEqual(["The operation was aborted due to timeout", "fetch failed", "HTTP 503", "runtime out of memory"].map(catalogNote),
+    ["请求超时", "连接失败", "HTTP 503", "runtime out of memory"].map(text => "上次更新失败：" + text));
   // 认证行：能粘贴的给粘贴提示，凭据来自别处的说明去哪登录，只有真的不知道落点才警告。
   let layer = render("auth"), section;
   while (!(section = layer.find(node => node.type?.name === "AuthSection"))) {

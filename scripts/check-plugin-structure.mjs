@@ -380,6 +380,25 @@ try {
   ok("旧宿主失败附带的零值不计作可用读数", textOf(byClass(sidebar(), "dcp-side__value")) === "—");
   fixture.pool.routes = [{ key: "free", syntheticBalance: true, includedInTotal: false }];
   ok("免费无限量渠道不显示缺少读数", textOf(byClass(sidebar(), "dcp-side__value")) === "不限额");
+  // 断网、未登录、上游报错要分得开；断网的英文原文只留在悬停提示里。
+  fixture.pool.routes = [
+    { key: "slow", error: "credits refresh timeout (10000ms)", fallbackReason: "error" },
+    { key: "cut", error: "余额 连不上 http://127.0.0.1:1：fetch failed", fallbackReason: "error" },
+    { key: "kept", remaining: 9, stale: true, error: "The operation was aborted due to timeout", fallbackReason: "stale" },
+    { key: "gone", fallbackReason: "offline" },
+    { key: "gateway", error: "HTTP 504 Gateway Timeout", fallbackReason: "error" },
+    { key: "login", error: "session timed out: token expired", fallbackReason: "error" },
+  ].map(route => ({ modelCount: 1, includedInTotal: false, ...route }));
+  const said = byClass(panel(), "dcp-route-card__top").map(card => [textOf(byClass(card, "dcp-row__name")),
+    ...["dcp-tag", "dcp-route-card__error"].map(name => textOf(byClass(card, name)))].join(" | ")).sort();
+  ok("断网写「连不上」并给中文原因，与未登录、上游报错分开", JSON.stringify(said) === JSON.stringify([
+    "cut | 连不上 | 连接失败，稍后自动重试",
+    "gateway | 不可用 | HTTP 504 Gateway Timeout",
+    "gone | 备选 · 未登录 | ",
+    "kept | 未计入总额离线 · — | 请求超时，稍后自动重试",
+    "login | 不可用 | session timed out: token expired",
+    "slow | 连不上 | 请求超时，稍后自动重试",
+  ]), JSON.stringify(said, null, 1));
   const { checkPanelActions } = await import("./panel-actions.mjs");
   await checkPanelActions({
     sandbox, reactMock, nodes, textOf, byClass, ok,

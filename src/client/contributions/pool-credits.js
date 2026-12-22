@@ -142,6 +142,10 @@
 		lowCredit: '偏低',
 		probing: '探测中',
 		routeError: '不可用',
+		routeOffline: '连不上',
+		routeOfflineText: '{reason}，稍后自动重试',
+		netTimeout: '请求超时',
+		netOffline: '连接失败',
 		dialogLabel: '驼峰积分池额度面板',
 		summaryCopied: '额度摘要已写入剪贴板',
 		updatedLive: '额度已更新',
@@ -447,6 +451,10 @@
 		lowCredit: 'Low',
 		probing: 'Probing',
 		routeError: 'Unavailable',
+		routeOffline: 'Unreachable',
+		routeOfflineText: '{reason}; will retry automatically',
+		netTimeout: 'Request timed out',
+		netOffline: 'Connection failed',
 		dialogLabel: 'Camel Pool credits panel',
 		summaryCopied: 'Summary copied to clipboard',
 		updatedLive: 'Credits updated',
@@ -656,7 +664,12 @@
 
 		function errMsg(e, t, timeoutMs) {
 		if (e && e.name === 'AbortError') return t ? t('reqTimeout', { sec: Math.round((timeoutMs || REQUEST_TIMEOUT_MS) / 1000) }) : 'Request timed out';
-		return String((e && e.message) || e || 'Error');
+		return t ? netText(e, t) : String((e && e.message) || e || 'Error');
+		}
+		/** 断网和超时换成当前语言的说法，其余照原文。 */
+		function netText(e, t) {
+		const issue = netIssue(e);
+		return issue ? t(issue === 'timeout' ? 'netTimeout' : 'netOffline') : String((e && e.message) || e || 'Error');
 		}
 
 		function fmt(value) {
@@ -1450,7 +1463,7 @@
 						pollFails = 0;
 						if (r.done !== true) { later(tick, LOGIN_POLL_MS); return; }
 						setAddBusy('');
-						if (r.error !== undefined && r.error !== '') { addSay(false, t('addLoginFailed', { error: String(r.error) })); void addReload(); return; }
+						if (r.error !== undefined && r.error !== '') { addSay(false, t('addLoginFailed', { error: netText(r.error, t) })); void addReload(); return; }
 						addSay(true, t('addLoginDone', { name: String(r.account || channel.id) }));
 						void st.reload();
 						void addReload();
@@ -1867,7 +1880,7 @@
 				onClick: () => setView(k),
 			}, t(label), (k === 'overview' && overviewAlert) ? h('span', { className: 'dcp-dot', title: t('attnTitle') }) : null)));
 		const showAlertLive = hasError || isStale;
-		const statusError = st.error === 'unexpected payload' ? t('badStatus') : st.error;
+		const statusError = st.error === 'unexpected payload' ? t('badStatus') : netText(st.error, t);
 		const live = h('div', {
 			className: hasError ? 'dcp-live dcp-live--err' : (showAlertLive ? 'dcp-live' : 'dcp-live dcp-live--sr'),
 			role: 'status', 'aria-live': 'polite',
@@ -1875,7 +1888,7 @@
 		h('span', null, hasError ? (t('errorTitle') + ' · ' + statusError + (doc ? ' · ' + t('keptSnapshot') : '')) : (doc === undefined ? t('loading') : (isStale ? t('stale') : (st.busy ? t('refreshing') : t('updatedLive'))))),
 		showAlertLive ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: st.busy, onClick: () => void st.reload() }, t(hasError ? 'retry' : 'refresh')) : null,
 		);
-		const activeToast = st.prefError ? { ok: false, text: t('prefSaveFailed', { error: st.prefError }) } : toast;
+		const activeToast = st.prefError ? { ok: false, text: t('prefSaveFailed', { error: netText(st.prefError, t) }) } : toast;
 		const toastBar = activeToast === null ? null : h('div', {
 			className: activeToast.ok ? 'dcp-toast' : 'dcp-toast dcp-toast--err', role: 'status',
 		},
@@ -2050,6 +2063,8 @@
 		const remain = routeRemaining(r);
 		const hasNum = Number.isFinite(remain);
 		const err = r && r.error;
+		// 连不上上游和「未登录」「不可用」是两回事：账号没问题，网络恢复后会自己好。
+		const unreachable = Boolean(err) && netIssue(err) !== '';
 		const brk = brokenByKey.get(rKey);
 		const blocked = deniedModels.get(rKey);
 		const refused = refusedModels.get(rKey);
@@ -2083,7 +2098,8 @@
 			blocked ? tag('denied', '', t('deniedModels', { count: blocked.length }), blocked.join(' / ')) : null,
 			refused ? tag('refused', '', t('pausedModels', { count: refused.length }), refused.join(' / ')) : null,
 			offline ? tag('off', 'warn', t('fallback_offline')) : null,
-			err ? tag('er', 'err', t('routeError'), String(err)) : (unknownCredits ? tag('uk', '', t('routeCreditsUnknown'), t('routeCreditsUnknownHint')) : (low ? tag('lw', 'warn', t('lowCredit')) : null)),
+			unreachable ? (r.stale === true ? null : tag('er', 'warn', t('routeOffline'), String(err)))
+				: err ? tag('er', 'err', t('routeError'), String(err)) : (unknownCredits ? tag('uk', '', t('routeCreditsUnknown'), t('routeCreditsUnknownHint')) : (low ? tag('lw', 'warn', t('lowCredit')) : null)),
 			sameAccountKeys[rKey] !== undefined
 				? tag('sa', '', t(r.includedInTotal ? 'countedOnce' : 'sameAccount'), t('sameAccountHint', { keys: sameAccountKeys[rKey].join(' / ') })) : null,
 			hasNum && r.includedInTotal === false ? tag('omit', '', t('excludedBalance')) : null,
@@ -2106,7 +2122,7 @@
 					hasNum ? h('span', { className: 'dcp-row__num' }, fmt(remain), Number.isFinite(totalN) && totalN > 0 ? h('span', { className: 'dcp-row__of' }, ' / ' + fmt(totalN)) : null)
 						: h('span', { className: 'dcp-row__num dcp-row__num--off' }, r?.syntheticBalance && !r.fallbackReason ? t('unlimitedQuota') : (listedWithoutBalance(r) ? t('routeNoReading') : '—'))),
 				expLabel || tags.length > 0 ? h('span', { className: 'dcp-route-card__info' }, expLabel ? h('span', { className: expiry.urgent ? 'dcp-warn' : undefined, title: expiry.title }, expLabel) : null, ...tags) : null,
-				err ? h('span', { className: 'dcp-route-card__error', title: String(err) }, String(err)) : null),
+				err ? h('span', { className: 'dcp-route-card__error' + (unreachable ? ' dcp-warn' : ''), title: String(err) }, unreachable ? t('routeOfflineText', { reason: netText(err, t) }) : String(err)) : null),
 			chevron(isRouteOpen)),
 			isRouteOpen ? h('div', { className: 'dcp-route-card__detail' },
 				h('span', null, t('models', { count: Number(r && r.modelCount) || 0 })),

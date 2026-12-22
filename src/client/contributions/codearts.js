@@ -65,7 +65,7 @@
 		  }
 		  function errText(e) {
 		    if (e && e.name === 'AbortError') return t('reqTimeout');
-		    return String((e && e.message) || e || 'Error');
+		    return plainError(e) || 'Error';
 		  }
 
 		  // 按钮、标签、列表等基础件在 styles/polish.js，这里只有本页的版式。
@@ -251,7 +251,7 @@
 		          a.paused ? pill('paused') : null,
 		          a.stale ? pill('stale', 'warn') : null,
 		          Number.isFinite(remN) ? h('span', { className: 'dca-acc__num' }, fmt(remN), Number.isFinite(totN) && totN > 0 ? h('span', null, ' / ' + fmt(totN)) : null) : null),
-		        accErr !== '' ? h('div', { className: 'dshc-note dshc-err' }, accErr) : null,
+		        accErr !== '' ? h('div', { className: 'dshc-note dshc-err', title: accErr }, plainError(accErr)) : null,
 		        h('div', { className: 'dca-acc__meta' },
 		          pctW >= 0 ? h('span', { className: 'dshc-bar', 'aria-hidden': 'true' }, h('span', { className: pctW <= 10 ? 'dshc-bar__fill dshc-bar__fill--low' : 'dshc-bar__fill', style: { width: pctW + '%' } })) : null,
 		          expStr !== '' ? h('span', null, t('expireAt', { time: expStr })) : null,

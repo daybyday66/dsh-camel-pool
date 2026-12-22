@@ -235,7 +235,7 @@
 				} catch (error) {
 					if (!aliveRef.current) return;
 					setClaim("failed");
-					setNote(error instanceof Error ? error.message : String(error));
+					setNote(plainError(error));
 				} finally {
 					clearTimeout(to);
 					if (checkinCtrlRef.current === ctrl) checkinCtrlRef.current = null;

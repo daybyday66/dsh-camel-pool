@@ -139,6 +139,7 @@
 		'.dcp-route-card__line{display:flex;align-items:baseline;gap:8px;min-width:0}',
 		'.dcp-route-card__info{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;font-size:var(--cp-size-caption,11px);line-height:18px;color:var(--cp-text-3);font-variant-numeric:tabular-nums}',
 		'.dcp-route-card__error{font-size:var(--cp-size-caption,11px);color:var(--cp-err);overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}',
+		'.dcp-route-card__error.dcp-warn{color:var(--cp-warn)}',
 		'.dcp-route-card__detail{display:flex;flex-wrap:wrap;gap:4px 12px;margin:0 0 10px 28px;padding:10px 12px;border-radius:10px;background:var(--cp-bg-2);font-size:var(--cp-size-body,12px);color:var(--cp-text-2);overflow-wrap:anywhere}',
 		'.dcp-route-card__wide{flex-basis:100%}',
 		'.dcp-route-card__actions{display:flex;gap:8px;flex-wrap:wrap;flex-basis:100%;margin-top:4px}',
