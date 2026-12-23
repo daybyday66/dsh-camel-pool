@@ -370,6 +370,33 @@ registerPoolRoute({
 
 路径按当前系统解析。Windows 的 DPAPI、进程和注册表读取只在对应平台可用。未安装桌面产品或缺少解锁工具时，可使用渠道支持的手工登录或凭据导入方式。缺少设置写入接口时仍可查看状态。缺少核心模型适配器时需要修复宿主安装，普通 Node 进程不能独立提供 dsh 服务。
 
+### 给本机其它程序用的接口
+
+池代理除了 OpenAI 兼容的 `/v1/models` 和 `/v1/chat/completions`，还有两个接口。请求都要带 `Authorization: Bearer <Key>`，Key 就是 `.pool-shim.json` 里的 `token`，只接受本机访问。
+
+**`GET /v1/quota`**　只读额度，数据来自插件每 10 分钟更新一次的缓存。
+
+| 字段 | 含义 |
+| --- | --- |
+| `total` | 总积分，共用同一余额的渠道只算一次 |
+| `channels[].balance` | 余额，读不到或不计余额时为 `null` |
+| `channels[].status` | `ok` 正常、`empty` 用完、`stale` 读取失败但有历史余额、`unknown` 能用但余额未知、`error` 读取失败、`offline` 未登录、`unmetered` 不计余额 |
+| `channels[].cooldownUntil` | 冷却结束时间，没有冷却时为 `null` |
+| `channels[].health` | 近 7 天的成功、失败次数和成功率，另有逐日明细，没有记录时为 `null` |
+
+**`/v1/delegate`**　把一件活派给 dsh，需要启用 dsh-nats-collab 插件。
+
+- `POST`，请求体 `{"task": "要做的事", "cwd": "项目完整路径"}`，返回 `thread`。
+- `GET ?thread=…` 返回 `state`（`queued`、`running`、`done`、`failed`、`stopped`、`gone`）、实际使用的 `model`、最后一条回复 `text`、失败原因 `error` 和工具步骤 `steps`。
+- `DELETE ?thread=…` 停止。
+
+使用前要知道：
+
+- 这样开出来的会话权限是 `danger-full-access`，不会逐步询问，能改文件也能执行命令。
+- `cwd` 必须在 dsh-nats-collab 的 `spawnAllowedRoots` 白名单里。
+- 同一个项目同时只能有一个这样的会话，做完后要在 dsh 里关掉才能再派。全局最多 3 个。
+- 使用的模型由 dsh 的默认设置决定。桥只检查 `model_route` 是否存在，不会据此切换渠道，因此可以不传。
+
 ### 开发与自检
 
 ```sh

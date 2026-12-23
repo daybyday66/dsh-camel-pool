@@ -106,7 +106,7 @@ mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "co
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
 // ux-v65：Qoder 会话票（`drt-`）自续。缺任一条，会话一过期就只剩「等桌面 App」
 // 那条路 —— 而 `desktopClaimedBy` 规定同号只归一个槽位，第二个槽位永远等不到。
-const expectedPatch = "ux-v83";
+const expectedPatch = "ux-v84";
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "' + expectedPatch + '"', "内核版本标记已升 " + expectedPatch);
 // ux-v69：DSH 0.3.0-rc.1 plugins.bundle.config 统一配置入口
 mustContain(path.join(ROOT, "lib/client.js"), 'key: "dsh-camel-pool"', "plugins.bundle.config 统一配置入口在位");
