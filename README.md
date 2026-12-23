@@ -365,6 +365,7 @@ registerPoolRoute({
 | `DSH_TRAE_DATA_ROOT`、`DSH_TRAE_INSTALL_DIR` | Trae 桌面数据目录的父目录、非标准安装目录。导出模型目录优先用内置 SQLite，缺失时尝试 Python，再回退到内置模型 |
 | `DSH_DOUBAO_BROWSER`、`DSH_DOUBAO_PROFILE`、`DSH_DOUBAO_CDP_PORT` | 豆包工作可指定 Edge、Chrome 或 Chromium 可执行文件、专属浏览器目录和调试端口 |
 | `DSH_DUMATE_DIR`、`DSH_DUMATE_PORT`、`DSH_XIAOHUANXIONG_AUTH_FILE` | 分别指定 DuMate 的 `qianfan-desktop-app` 目录、回环端口和小浣熊 `auth.json` |
+| `DSH_XIAOHUANXIONG_MIN_INTERVAL_MS`、`DSH_XIAOHUANXIONG_MAX_OPENS`、`DSH_XIAOHUANXIONG_OPEN_WINDOW_MS`、`DSH_XIAOHUANXIONG_HOURLY_MAX_OPENS`、`DSH_XIAOHUANXIONG_HOURLY_WINDOW_MS` | 小浣熊调用节拍的本地上限：默认最小间隔 12 秒、4 次/60 秒、20 次/60 分钟；任一打满就跳过小浣熊改用其它渠道。设为 `0` 关闭对应窗口。另 `DSH_XIAOHUANXIONG_CLIENT_VERSION` 可覆盖出站 `x-client-version`（须为可见 ASCII，否则回退 1.3.6） |
 | `ALIYUN_BAILIAN_API_KEY`、`ALIYUN_BAILIAN_BASE_URL`、`DSH_VOUCHER_PORT` | 百炼模型密钥、HTTPS 基址（默认 `https://dashscope.aliyuncs.com/compatible-mode/v1`）、可选的本地余额插件端口。余额查询也支持单独配置的阿里云 BSS 凭据 |
 | `QINIU_API_KEY`、`CUSTOM_<ID>_API_KEY` | 七牛和自定义路由的可选环境密钥。自定义 ID 转大写，非字母数字替换为下划线 |
 

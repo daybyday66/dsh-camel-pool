@@ -253,6 +253,10 @@ mustContain("lib/panel.js", "if (target?.authless === true) return true;", "auth
 
 // ⑤ dumate 与 xiaohuanxiong 池路由隐藏钩子生效
 {
+  // 自检封闭性：小浣熊路由注册会读取 $DSH_HOME 下的账号暂停持久记录并写 account-hold-restore 日志，
+  // 必须隔离到临时家目录，不能借自检去恢复/改写操作员真实 ~/.dsh 的熔断状态。
+  const holdHome = mkdtempSync(join(tmpdir(), "camel-hardening-holds-"));
+  configureDshHome(holdHome);
   const dRoute = dumateRoute();
   const xRoute = xiaohuanxiongRoute();
   try {
@@ -269,6 +273,8 @@ mustContain("lib/panel.js", "if (target?.authless === true) return true;", "auth
     setXiaohuanxiongHidden(() => []);
     dRoute._release?.();
     xRoute._release?.();
+    configureDshHome("");
+    rmSync(holdHome, { recursive: true, force: true });
   }
 }
 

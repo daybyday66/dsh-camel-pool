@@ -1,14 +1,18 @@
 # 驼峰开发看板
 
-更新于 2026-12-23 · 1.0.44（ux-v84）已实现并通过离线检查，桌面端仍在运行 1.0.43，需要重启 dsh 才会加载，尚未同步到 GitHub · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
+更新于 2026-12-23 · 工作区有未提交改动：Trae 改走 `/api/agent/v5/generate`（已真机可用）、小浣熊调用安全化（已热重载生效），两者都还没提交/同步 GitHub · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
 
 ## 下次从这里开始
 
-先重启 dsh 加载 ux-v84，再带 Key 请求 `GET http://127.0.0.1:5850/v1/quota`，预期总积分和渠道与积分池面板一致。然后按「正在做」第一条验收派活。
+小浣熊账号级暂停到 2026-12-23 22:53（本地）自然到期。到期后先看 `~/.dsh/.pool-route.log` 有没有新的 `attempt:xiaohuanxiong`：应只有一笔、间隔 ≥12 秒、且不连续；同时 `GET http://127.0.0.1:5850/v1/quota` 里 xiaohuanxiong 的 `cooldownUntil` 已消失。然后按「正在做」第一条验收派活。
+
+Trae：`trae`/`trae2` 已在新通道上 `attempt → served 200`（热重载后 5 次全成），剩下重启桌面端复验一次并补 CHANGELOG 段。
 
 以下是 ux-v83 留下的观察项。当天的签到积分用完后打开设置页 CodeArts，预期账号行只剩「套餐周期至 2027-01-03」。下次遇到断网时看积分池面板，预期刚启动、没有历史余额的路由标「连不上」，有历史余额的标「离线 · 时间」，下面都是中文原因；恢复网络后余额自动回来。再看 `.codearts-usage.json`：12-23 起用过 CodeArts 后，预期同时保留 12-22 和当天的记录。然后正常使用 CodeArts，查 `.pool-route.log`：连续两次 `stream-content_filter` 后应出现 `content-pause`，随后同一模型先走其他路由。
 
 ## 正在做
+
+- [ ] **小浣熊调用安全化**　2026-12-23 已实现并离线全绿（`npm run check`）。串行 `maxInflight=1` + 最小间隔 12 秒 + 短窗 4 次/60 秒 + 小时窗 20 次/60 分钟；`account-restricted`（200109，本地 3 小时）落盘到 `$DSH_HOME/.pool-account-holds.json`，热重载/重启按剩余时长恢复，状态文件缺失时从 `.pool-route.log` 重建，面板「解除冷却」会作废磁盘记录并记 `dismissed`；受限期间连余额/账单/签到都不打上游；`credits()`/`xiaohuanxiongStatus()` 加 60 秒缓存与单飞；`x-client-version` 兜底 1.3.3 → 1.3.6。已热重载：`12:46:47.866Z account-hold-restore route=xiaohuanxiong source=log leftMs≈2.1h`，之后无任何 `attempt:xiaohuanxiong`，`/v1/quota` 里 `cooldownUntil` 为 14:53:23Z（本地 22:53）。剩余：解限后观察是否只探测一次、12 秒节拍是否被池层记录成 `route-skip open-window-full`；待用户确认后提交并 `npm run sync`。
 
 - [ ] **本机额度接口与派活入口**　1.0.44 / ux-v84 已实现：`lib/providers/pool/local-api.js` 新增 `/v1/quota` 和 `/v1/delegate`，`scripts/check-local-api.mjs` 已并入 `npm run check`。已用临时 DSH_HOME、真实 dsh 0.3.0-rc.4、真实 MCP 桥和假模型验证派活、接着派、停止和白名单拒绝。剩余：重启桌面版 dsh 后真机核对额度，并在白名单目录里派一件只回一句话的活，预期 `GET` 依次返回 `running`、`done` 和正文。
 

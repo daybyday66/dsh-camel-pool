@@ -23,6 +23,7 @@ import {
   routeModelDiagnostics,
   creditBalanceReport,
   noteRouteFailure,
+  accountRestrictedLeftMs,
   noteModelAccessDenied,
   noteContentRefusal,
   clearContentRefusal,
@@ -48,7 +49,7 @@ import { isoToLocalText, couponLocalMs } from "../lib/providers/pool/routes-buil
 import { createQuotaScanner, looksLikeUpstreamRejection, refusalScope, streamQuotaError, xiaohuanxiongRateLimitScope, streamRateLimitScope } from "../lib/providers/pool/classifier.js";
 import { xiaohuanxiongClientHeaders, xiaohuanxiongOpenWindow } from "../lib/providers/xiaohuanxiong/index.js";
 import { noteCreditObservation, usageDocument } from "../lib/shared/usage.js";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -971,39 +972,46 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
     streamRateLimitScope("xiaohuanxiong", "") === null);
   const clientHeaders = xiaohuanxiongClientHeaders({}, "win32");
   ok("小浣熊出站带官方四个诊断头，无设备指纹与 UA 覆盖", clientHeaders["x-client-name"] === "raccoon-work" &&
-    clientHeaders["x-client-platform"] === "desktop-windows" && clientHeaders["x-client-version"] === "1.3.3" &&
+    clientHeaders["x-client-platform"] === "desktop-windows" && clientHeaders["x-client-version"] === "1.3.6" &&
     clientHeaders["x-client-page"] === "background" && Object.keys(clientHeaders).length === 4 &&
     xiaohuanxiongClientHeaders({}, "darwin")["x-client-platform"] === "desktop-macos" &&
     xiaohuanxiongClientHeaders({}, "linux")["x-client-platform"] === "desktop-linux" &&
     xiaohuanxiongClientHeaders({ DSH_XIAOHUANXIONG_CLIENT_VERSION: "2.0.0" }, "win32")["x-client-version"] === "2.0.0" &&
-    xiaohuanxiongClientHeaders({ DSH_XIAOHUANXIONG_CLIENT_VERSION: "bad version" }, "win32")["x-client-version"] === "1.3.3");
-  ok("小浣熊开窗闸门默认 8 次/60 秒 + 45 次/60 分钟，env 可调可关", (() => {
+    xiaohuanxiongClientHeaders({ DSH_XIAOHUANXIONG_CLIENT_VERSION: "bad version" }, "win32")["x-client-version"] === "1.3.6");
+  ok("小浣熊开窗闸门默认 最小间隔 12 秒 + 4 次/分钟 + 20 次/小时，env 可调可关", (() => {
     const d = xiaohuanxiongOpenWindow({});
     const disableHourly = xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_HOURLY_MAX_OPENS: "0" });
     const disableShort = xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_MAX_OPENS: "0" });
+    const disableGap = xiaohuanxiongOpenWindow({ DSH_XIAOHUANXIONG_MIN_INTERVAL_MS: "0" });
     const custom = xiaohuanxiongOpenWindow({
+      DSH_XIAOHUANXIONG_MIN_INTERVAL_MS: "7500.9",
       DSH_XIAOHUANXIONG_MAX_OPENS: "3.9",
       DSH_XIAOHUANXIONG_OPEN_WINDOW_MS: "30000",
       DSH_XIAOHUANXIONG_HOURLY_MAX_OPENS: "20.7",
       DSH_XIAOHUANXIONG_HOURLY_WINDOW_MS: "1800000",
     });
     const invalid = xiaohuanxiongOpenWindow({
+      DSH_XIAOHUANXIONG_MIN_INTERVAL_MS: "-3",
       DSH_XIAOHUANXIONG_MAX_OPENS: "-1",
       DSH_XIAOHUANXIONG_OPEN_WINDOW_MS: "abc",
       DSH_XIAOHUANXIONG_HOURLY_MAX_OPENS: "-5",
       DSH_XIAOHUANXIONG_HOURLY_WINDOW_MS: "xyz",
     });
-    return d.maxOpens === 8 && d.openWindowMs === 60_000 &&
-      d.hourlyMaxOpens === 45 && d.hourlyWindowMs === 3_600_000 &&
-      Array.isArray(d.openWindows) && d.openWindows.length === 2 &&
-      d.openWindows[0].maxOpens === 8 && d.openWindows[0].windowMs === 60_000 &&
-      d.openWindows[1].maxOpens === 45 && d.openWindows[1].windowMs === 3_600_000 &&
-      disableShort.maxOpens === 0 && disableShort.openWindows.length === 1 && disableShort.openWindows[0].windowMs === 3_600_000 &&
-      disableHourly.hourlyMaxOpens === 0 && disableHourly.openWindows.length === 1 && disableHourly.openWindows[0].windowMs === 60_000 &&
-      custom.maxOpens === 3 && custom.openWindowMs === 30_000 &&
+    return d.minIntervalMs === 12_000 && d.maxOpens === 4 && d.openWindowMs === 60_000 &&
+      d.hourlyMaxOpens === 20 && d.hourlyWindowMs === 3_600_000 &&
+      Array.isArray(d.openWindows) && d.openWindows.length === 3 &&
+      d.openWindows[0].maxOpens === 1 && d.openWindows[0].windowMs === 12_000 &&
+      d.openWindows[1].maxOpens === 4 && d.openWindows[1].windowMs === 60_000 &&
+      d.openWindows[2].maxOpens === 20 && d.openWindows[2].windowMs === 3_600_000 &&
+      disableShort.maxOpens === 0 && disableShort.openWindows.length === 2 &&
+      disableShort.openWindows[1].windowMs === 3_600_000 &&
+      disableHourly.hourlyMaxOpens === 0 && disableHourly.openWindows.length === 2 &&
+      disableHourly.openWindows[1].windowMs === 60_000 &&
+      disableGap.minIntervalMs === 0 && disableGap.openWindows.length === 2 && disableGap.openWindows[0].windowMs === 60_000 &&
+      custom.minIntervalMs === 7_500 && custom.maxOpens === 3 && custom.openWindowMs === 30_000 &&
       custom.hourlyMaxOpens === 20 && custom.hourlyWindowMs === 1_800_000 &&
-      invalid.maxOpens === 8 && invalid.openWindowMs === 60_000 &&
-      invalid.hourlyMaxOpens === 45 && invalid.hourlyWindowMs === 3_600_000;
+      invalid.minIntervalMs === 12_000 && invalid.maxOpens === 4 && invalid.openWindowMs === 60_000 &&
+      invalid.hourlyMaxOpens === 20 && invalid.hourlyWindowMs === 3_600_000;
   })());
   ok("小浣熊开窗闸门真实拦截超额请求", (() => {
     const key = "xhz-open-window-test";
@@ -1013,26 +1021,49 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
     const next = acquireRouteOpenWindow(key, 3, 60_000, T0 + 60_001);
     return first.every(p => p?.action === "allow") && blocked === null && next?.action === "allow";
   })());
-  ok("多窗口开窗闸门按最长窗口保留时间戳，并在滚动 60m 上限拦住第 46 次", (() => {
+  ok("小浣熊最小间隔 12 秒：同一窗口内第二次立刻被拦，满 12 秒后放行", (() => {
+    const key = "xhz-min-interval-test";
+    const wins = routeOpenWindows(xiaohuanxiongOpenWindow({}));
+    const T0 = 1_800_020_000_000;
+    const first = acquireRouteOpenWindow(key, wins, T0);
+    const tooSoon = acquireRouteOpenWindow(key, wins, T0 + 11_999);
+    const blockedPlan = openWindowPlan({ stamps: openWindowStampsOf(key), now: T0 + 11_999, windows: wins });
+    const justEnough = acquireRouteOpenWindow(key, wins, T0 + 12_000);
+    return first?.action === "allow" && tooSoon === null && justEnough?.action === "allow" &&
+      blockedPlan.action === "skip" && blockedPlan.limit === 1 && blockedPlan.windowMs === 12_000;
+  })());
+  ok("小浣熊三档开窗闸门：12 秒节拍放行 20 次后被小时窗拦住，窗口滑过后放行", (() => {
     const key = "xhz-multi-window-test";
     const wins = routeOpenWindows(xiaohuanxiongOpenWindow({}));
     const T0 = 1_800_000_000_000;
     const allowed = [];
-    // 分 6 个不同分钟发 45 次（每分钟最多 8 次，不撞短窗）
-    for (let i = 0; i < 45; i += 1) {
-      const minute = Math.floor(i / 8);
-      const t = T0 + minute * 65_000 + (i % 8) * 1000;
+    // 分 5 个不同分钟发 20 次：每分钟 4 次、间隔 12 秒（不撞最小间隔，也不撞每分钟 4 次短窗）
+    for (let i = 0; i < 20; i += 1) {
+      const minute = Math.floor(i / 4);
+      const t = T0 + minute * 60_000 + (i % 4) * 12_000;
       allowed.push(acquireRouteOpenWindow(key, wins, t));
     }
-    const atBlock = T0 + 6 * 65_000; // 第 6 分钟，短窗为 0，但小时窗已满 45
+    const atBlock = T0 + 10 * 60_000; // 第 10 分钟：距上一次已 9 分多钟，短窗与最小间隔都空闲，但小时窗已满 20
     const blockedAcquire = acquireRouteOpenWindow(key, wins, atBlock);
     const blockedPlan = openWindowPlan({ stamps: openWindowStampsOf(key), now: atBlock, windows: wins });
-    const recovered = acquireRouteOpenWindow(key, wins, T0 + 3_600_001);
-    return wins.length === 2 &&
+    const recovered = acquireRouteOpenWindow(key, wins, T0 + 3_600_000);
+    return wins.length === 3 &&
       allowed.every(p => p?.action === "allow") &&
       blockedAcquire === null &&
-      blockedPlan.action === "skip" && blockedPlan.limit === 45 && blockedPlan.windowMs === 3_600_000 &&
+      blockedPlan.action === "skip" && blockedPlan.limit === 20 && blockedPlan.windowMs === 3_600_000 &&
       recovered?.action === "allow";
+  })());
+  ok("小浣熊每分钟短窗从 8 收紧到 4：12 秒节拍下第 5 次被短窗拦住", (() => {
+    const key = "xhz-short-window-test";
+    const wins = routeOpenWindows(xiaohuanxiongOpenWindow({}));
+    const T0 = 1_800_030_000_000;
+    const allowed = [0, 1, 2, 3].map(i => acquireRouteOpenWindow(key, wins, T0 + i * 12_000));
+    const blockedAcquire = acquireRouteOpenWindow(key, wins, T0 + 48_000);
+    const blockedPlan = openWindowPlan({ stamps: openWindowStampsOf(key), now: T0 + 48_000, windows: wins });
+    const next = acquireRouteOpenWindow(key, wins, T0 + 60_000);
+    return allowed.every(p => p?.action === "allow") && blockedAcquire === null &&
+      blockedPlan.action === "skip" && blockedPlan.limit === 4 && blockedPlan.windowMs === 60_000 &&
+      next?.action === "allow";
   })());
   ok("seedRouteOpenWindowFromLog 只回填目标路由窗口内的 attempt 并立即生效", (() => {
     const key = "xhz-seed-log-test";
@@ -1218,6 +1249,98 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
   }
 }
 
+// 账号级受限（200109）跨重载持久化：只对显式声明 persistAccountRestriction 的路由生效。
+{
+  const holdFile = join(dshHomeDir(), ".pool-account-holds.json");
+  const readHolds = () => { try { return JSON.parse(readFileSync(holdFile, "utf8")); } catch { return null; } };
+  const realNow = Date.now;
+  const T0 = realNow();
+  let now = T0;
+  const key = "xhx-hold-test";
+  const logKey = "xhx-hold-log-test";
+  const volatileKey = "xhx-hold-volatile-test";
+  const persistent = k => ({ ...fakeRoute(k, 0, { status: "ok" }), maxInflight: 1, persistAccountRestriction: true });
+  let release = null;
+  const mount = k => { release = registerPoolRoute(k === key ? persistent(k) : persistent(k)); };
+  try {
+    Date.now = () => now;
+    rmSync(holdFile, { force: true });
+    mount(key);
+    noteRouteFailure(key, "account-restricted");
+    const saved = readHolds();
+    ok("200109 受限写入 $DSH_HOME/.pool-account-holds.json（只有路由、时间、时长）",
+      accountRestrictedLeftMs(key) === 3 * 3600_000 && saved?.holds?.[key]?.reason === "account-restricted" &&
+      saved.holds[key].at === T0 && saved.holds[key].ttlMs === 3 * 3600_000 &&
+      Object.keys(saved.holds[key]).sort().join() === "at,reason,ttlMs");
+    release(); // 模拟热重载：注销后重新注册，内存熔断被清空
+    ok("注销后内存态清空（对照：恢复前确实没有熔断）", accountRestrictedLeftMs(key) === 0);
+    mount(key);
+    const hold = breakerSnapshot().find(h => h.key === key);
+    ok("热重载/重新注册后从状态文件恢复账号级暂停，探测路径不提前打上游",
+      hold?.kind === "quota" && hold?.reason === "account-restricted" && accountRestrictedLeftMs(key) === 3 * 3600_000 &&
+      !orderedRoutesFor(MODEL, { ignoreBreakers: true }).some(item => item.routeKey === key));
+    noteRouteSuccess(key);
+    ok("恢复后的账号级暂停不会被迟到的成功清掉", accountRestrictedLeftMs(key) === 3 * 3600_000);
+    now = T0 + 3600_000;
+    release();
+    mount(key);
+    ok("一小时后再次重载，剩余暂停时间按时长递减为 2 小时", accountRestrictedLeftMs(key) === 2 * 3600_000);
+    ok("手动解除冷却：清除内存与磁盘记录并记下解除时间，返回 1",
+      clearBreakers(key) === 1 && accountRestrictedLeftMs(key) === 0 &&
+      !(key in (readHolds()?.holds ?? {})) && readHolds()?.dismissed?.[key] === now);
+    release();
+    mount(key);
+    ok("手动解除后重载不复活（dismissed 优先于日志回填）", accountRestrictedLeftMs(key) === 0 &&
+      !breakerSnapshot().some(h => h.key === key));
+    // 自然到期：释放后重载不再恢复，并清掉磁盘上的过期条目
+    noteRouteFailure(key, "account-restricted");
+    ok("解除后再次命中 200109 会重新写入并清掉旧的解除时间",
+      readHolds()?.holds?.[key]?.at === now && !(key in (readHolds()?.dismissed ?? {})));
+    now += 3 * 3600_000 + 1;
+    release();
+    mount(key);
+    ok("暂停自然到期后重载不再恢复，过期条目被清理", accountRestrictedLeftMs(key) === 0 &&
+      !(key in (readHolds()?.holds ?? {})) && !breakerSnapshot().some(h => h.key === key));
+    release();
+    // 状态文件缺失时从 .pool-route.log 最近的 200109 记录兜底重建
+    rmSync(holdFile, { force: true });
+    now = realNow();
+    const logLine = JSON.stringify({ at: new Date(realNow()).toISOString(), ev: "route-fail", model: MODEL, route: logKey, status: 429, kind: "quota",
+      error: '{"error":{"code":200109,"message":"检测到异常调用行为，当前账号已被临时限制使用 [200109]","type":"rate_limit_error"}}' });
+    writeFileSync(poolLogPath(), logLine + "\n", "utf8");
+    now = realNow();
+    const logAt = JSON.parse(logLine).at ? Date.parse(JSON.parse(logLine).at) : NaN;
+    release = registerPoolRoute(persistent(logKey));
+    ok("状态文件缺失时由日志里最近一条 200109 重建暂停（约剩 3 小时减去已过时间）",
+      readHolds()?.holds?.[logKey]?.at === logAt && accountRestrictedLeftMs(logKey) === 3 * 3600_000 - (now - logAt) &&
+      accountRestrictedLeftMs(logKey) > 2.9 * 3600_000);
+    noteRouteFailure(logKey, "quota"); // 账号暂停期间普通 quota 失败不覆盖、不续期账号级暂停
+    ok("账号暂停期间其它限流原因不覆盖、不续期账号级暂停", accountRestrictedLeftMs(logKey) === 3 * 3600_000 - (now - logAt));
+    clearBreakers();
+    ok("全部解除：清掉所有持久 hold 并记下解除时间", !(logKey in (readHolds()?.holds ?? {})) && readHolds()?.dismissed?.[logKey] === now &&
+      accountRestrictedLeftMs(logKey) === 0);
+    release();
+    release = registerPoolRoute(persistent(logKey));
+    ok("全部解除后重载同样不拿旧日志复活", accountRestrictedLeftMs(logKey) === 0);
+    release();
+    // 未声明持久化的普通路由：语义与以前一致，内存熔断随注销清空、不写盘
+    release = registerPoolRoute(fakeRoute(volatileKey, 0, { status: "ok" }));
+    noteRouteFailure(volatileKey, "account-restricted");
+    const beforeReload = accountRestrictedLeftMs(volatileKey);
+    release();
+    release = registerPoolRoute(fakeRoute(volatileKey, 0, { status: "ok" }));
+    ok("未声明持久化的路由不写盘、重载后不恢复（其它渠道语义不变）",
+      beforeReload === 3 * 3600_000 && accountRestrictedLeftMs(volatileKey) === 0 && !(volatileKey in (readHolds()?.holds ?? {})));
+  } finally {
+    Date.now = realNow;
+    try { release?.(); } catch {}
+    clearBreakers(key);
+    clearBreakers(logKey);
+    clearBreakers(volatileKey);
+    rmSync(holdFile, { force: true });
+  }
+}
+
 // 到期选择、异常输入隔离及同键热替换。
 {
   const now = Date.parse("2030-12-31T12:00:00Z");
@@ -1242,13 +1365,50 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
     { expiryMs: later + 1, entry: { note: "old" } }, null, now);
   ok("上游当日桶优先于登记，来源与到期量一致", bucket.expiryAmount === 6 &&
     bucket.expirySource === "upstream" && !bucket.expiryNote);
-  const { formatQuota } = await import("../lib/providers/dumate/index.js");
+  const { formatQuota, readInappKey } = await import("../lib/providers/dumate/index.js");
   const { formatBalance } = await import("../lib/providers/xiaohuanxiong/index.js");
   const grants = [later, now - 1, later / 1000 + 86400, 1e30, later / 1000].map(expireDate =>
     ({ status: "active", totalPoints: 10, usedPoints: 2, expireDate, source: "daily_login_grant" }));
   const studio = formatQuota({ result: { totalPoints: 50, usedPoints: 0, incremental: grants } }, now).credits;
   ok("DuMate 略过失效包，分开多日赠送，只汇总最早时刻", studio.accounts.length === 3 &&
     studio.expiring === 16 && read(studio).expiryAmount === 16 && read(studio).expiryMs === later);
+  {
+    const prevDumateDir = process.env.DSH_DUMATE_DIR;
+    const tmpDumate = mkdtempSync(join(tmpdir(), "dsh-dumate-log-"));
+    try {
+      const logDir = join(tmpDumate, "log", "desktop-main");
+      mkdirSync(logDir, { recursive: true });
+      process.env.DSH_DUMATE_DIR = tmpDumate;
+      const oldKey = "1".repeat(64);
+      const buriedKey = "a".repeat(64);
+      const boundaryKey = "b".repeat(64);
+      const freshKey = "c".repeat(64);
+      const redactedTail = "INFO X-Dumate-Inapp-Key:[<redacted>]\n";
+      const mainLog = join(logDir, "Main.log");
+      // 1) key 在距文件尾 > 2MB 处（超过旧版 512KB 截断窗）
+      const filler2m = redactedTail.repeat(Math.ceil((2.1 * 1024 * 1024) / redactedTail.length));
+      writeFileSync(mainLog, `DEBUG X-Dumate-Inapp-Key:[${buriedKey}]\n${filler2m}`);
+      ok("DuMate readInappKey 越过 512KB 脱敏日志找到明文 key", await readInappKey(true) === buriedKey);
+      // 2) key 横跨 1MB 分块边界（由重叠窗覆盖）
+      const exact1m = "x".repeat(1024 * 1024 - 20);
+      writeFileSync(mainLog, `DEBUG X-Dumate-Inapp-Key:[${boundaryKey}]\n${exact1m}`);
+      ok("DuMate readInappKey 分块边界重叠不截断 key", await readInappKey(true) === boundaryKey);
+      // 3) Main.log 全脱敏时回退最新轮转日志 Main-*.log
+      const olderRot = join(logDir, "Main-2026-12-18T15-29-56.411.log");
+      const newerRot = join(logDir, "Main-2026-12-21T17-28-59.550.log");
+      writeFileSync(olderRot, `DEBUG X-Dumate-Inapp-Key:[${oldKey}]\n`);
+      writeFileSync(newerRot, `DEBUG X-Dumate-Inapp-Key:[${freshKey}]\n`);
+      const t = Date.now() / 1000;
+      utimesSync(olderRot, t - 600, t - 600);
+      utimesSync(newerRot, t - 60, t - 60);
+      writeFileSync(mainLog, redactedTail.repeat(100));
+      ok("DuMate readInappKey 在 Main.log 无明文时回退最新轮转日志", await readInappKey(true) === freshKey);
+    } finally {
+      if (prevDumateDir === undefined) delete process.env.DSH_DUMATE_DIR;
+      else process.env.DSH_DUMATE_DIR = prevDumateDir;
+      rmSync(tmpDumate, { recursive: true, force: true });
+    }
+  }
   const balance = { data: { available_points: 50, daily_points: 10 } };
   const real = Date.now() + 86400_000;
   ok("小浣熊区分账单返回与本地估算",
