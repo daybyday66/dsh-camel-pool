@@ -384,7 +384,7 @@ registerPoolRoute({
 | `channels[].cooldownUntil` | 冷却结束时间，没有冷却时为 `null` |
 | `channels[].health` | 近 7 天的成功、失败次数和成功率，另有逐日明细，没有记录时为 `null` |
 
-**`/v1/delegate`**　把一件活派给 dsh，需要启用 dsh-nats-collab 插件。
+**`/v1/delegate`**　把一件活派给 dsh，需要启用 dsh-nats-collab 和 ds-harness-remote 两个插件（前者靠后者开会话）。
 
 - `POST`，请求体 `{"task": "要做的事", "cwd": "项目完整路径"}`，返回 `thread`。
 - `GET ?thread=…` 返回 `state`（`queued`、`running`、`done`、`failed`、`stopped`、`gone`）、实际使用的 `model`、最后一条回复 `text`、失败原因 `error` 和工具步骤 `steps`。
@@ -394,7 +394,8 @@ registerPoolRoute({
 
 - 这样开出来的会话权限是 `danger-full-access`，不会逐步询问，能改文件也能执行命令。
 - `cwd` 必须在 dsh-nats-collab 的 `spawnAllowedRoots` 白名单里。
-- 同一个项目同时只能有一个这样的会话，做完后要在 dsh 里关掉才能再派。全局最多 3 个。
+- 每个项目只开一个会话。做完后同一目录再派活，会接着用这个会话，能看到之前的上下文；正忙时返回 409。
+- 全局最多 3 个会话，而且 dsh 不会主动卸载它们，归档也不算。要派给第 4 个项目，或者这个项目被 Gemini、Muse 派出的会话占着时，只能重启 dsh。
 - 使用的模型由 dsh 的默认设置决定。桥只检查 `model_route` 是否存在，不会据此切换渠道，因此可以不传。
 
 ### 开发与自检

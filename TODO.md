@@ -10,7 +10,7 @@
 
 ## 正在做
 
-- [ ] **本机额度接口与派活入口**　1.0.44 / ux-v84 已实现：`lib/providers/pool/local-api.js` 新增 `/v1/quota` 和 `/v1/delegate`，`scripts/check-local-api.mjs` 已并入 `npm run check`。剩余：重启 dsh 后真机核对额度，并在白名单目录里派一件只回一句话的活，预期 `GET` 依次返回 `running`、`done` 和正文。
+- [ ] **本机额度接口与派活入口**　1.0.44 / ux-v84 已实现：`lib/providers/pool/local-api.js` 新增 `/v1/quota` 和 `/v1/delegate`，`scripts/check-local-api.mjs` 已并入 `npm run check`。已用临时 DSH_HOME、真实 dsh 0.3.0-rc.4、真实 MCP 桥和假模型验证派活、接着派、停止和白名单拒绝。剩余：重启桌面版 dsh 后真机核对额度，并在白名单目录里派一件只回一句话的活，预期 `GET` 依次返回 `running`、`done` 和正文。
 
 - [ ] **WPS 灵犀渠道并入积分池**　已实现并真机验证桥接与池代理全链路（流式 / 非流式 / `hindsight-auto` 聚合），`npm run check` 全绿，本机 `connect-channels.json` 与 `connect-auth/lingxi.key` 已就位。桌面端渠道卡片已核对（签到状态、余额、模型数量显示正常）。剩余：在对话的模型选择器里选用灵犀模型。
 - [ ] **宿主交互**　桌面端已核对积分预测。待核对单路刷新、受限提示（429 / Retry-After）、未知余额卡片。七日健康度的明细已在桌面端看过。等待正常使用产生的请求，再核对实际选路和到期恢复。

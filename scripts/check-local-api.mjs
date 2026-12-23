@@ -200,10 +200,33 @@ try {
   assert.deepEqual(type(await look("别人的会话", "DELETE")), [404, "thread_not_found"]);
   assert.equal((await look("s-1", "DELETE")).status, 200);
   assert.equal(cancelled, 1);
-  events.push(say(1, "好了"), { type: "turn/end", data: { turn: 1, reason: { kind: "completed" } } });
+  events.push({ type: "request/header", data: { header: { config: { model: "m-real" } } } }, say(1, "好了"), { type: "turn/end", data: { turn: 1, reason: { kind: "completed" } } });
   assert.deepEqual([(await look("s-1")).json.state, (await look("s-1")).json.text], ["done", "好了"]);
+  // 同一个项目再来活：桥的写锁要到会话卸载才放，所以接着用自己上次开的会话，不再找桥
+  const sent = [];
+  const s1 = agents.get("s-1");
+  s1.followup = (message) => { sent.push(message); };
+  assert.deepEqual(type(await send({ task: "返工" })), [409, "workspace_locked"], "用户正在那个会话里聊，不插队");
+  s1.status = "idle";
+  const [again, twice] = await Promise.all([send({ task: "返工" }), send({ task: "重复点击" })]);
+  assert.deepEqual([again.status, again.json], [202, { ok: true, thread: "s-1", state: "queued" }]);
+  assert.deepEqual(type(twice), [409, "workspace_locked"], "同时来两件只接一件");
+  assert.equal(bridgeCalls.length, 1, "没有再开会话");
+  assert.deepEqual([sent.length, sent[0].role, sent[0].content], [1, "user", [{ type: "text", text: "返工" }]]);
+  assert.ok(typeof sent[0].id === "string" && sent[0].source.kind.startsWith("plugin:"));
+  assert.deepEqual([(await look("s-1")).json.state, (await look("s-1")).json.text], ["queued", ""], "不能把上一件的结果当成这一件的");
+  events.push({ type: "turn/start", data: { turn: 2 } }, say(2, "返工好了"), { type: "turn/end", data: { turn: 2, reason: { kind: "completed" } } });
+  const redone = (await look("s-1")).json;
+  assert.deepEqual([redone.state, redone.text, redone.model], ["done", "返工好了", "m-real"], "宿主只在模型变化时记一条，要往前找");
+  const other = join(home, "另一个项目");
+  mkdirSync(other);
+  bridgeReply = "workspace_locked: write-lock (holder=别人的会话)";
+  assert.deepEqual(type(await send({ cwd: other })), [409, "workspace_locked"]);
+  assert.equal(bridgeCalls.length, 2, "别的项目照常走桥，别人的会话不接手");
+  ok("同一个项目再派活时接着用自己开的会话");
+
   agents.delete("s-1");
-  assert.equal((await look("s-1")).json.text, "好了", "会话关掉后仍能取到已经读过的结果");
+  assert.equal((await look("s-1")).json.text, "返工好了", "会话关掉后仍能取到已经读过的结果");
   assert.equal((await look("s-1", "DELETE")).status, 200);
   assert.equal(cancelled, 1, "已经结束的不再取消");
   agents.set("s-2", { id: "s-2", session: { readEvents: () => [{ type: "turn/start", data: { turn: 1 } }] } });
