@@ -3,6 +3,15 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v87 · 1.0.47（2026-12-25）
+
+- **排查并修复「已签 7」假阳性误报**：确认此前 7 条 `done` 为 `workbuddy1`、`workbuddy2`、`trae`、`trae2`、`codearts`、`dumate`、`lingxi`；其中 `dumate`（仅调本地 `quota_overview?ignoreLoginBonus=false` 且兜底硬返回 `done`）与 `lingxi`（把当日 `period_key === todayKey && status === "claimable"` 误判为已领）为假阳性，`xiaohuanxiong` 返回 `manual`、`astudio`（`kind: "custom"`）返回 `unsupported` 被旧 Toast 静默省略。
+- **WPS 灵犀**：`parseLingxiCheckin` 改为同时校验 `growthStatus === "claimed"`、`claimed_at` 与今日行状态，支持 `limit_reached`（返回 `unsupported`）；`lingxiClaimCheckin` 真正调用 `POST /api/public/v1/tasks/daily_check_in/claim` 并透出 `credited` 增量。
+- **百度搭子（DuMate）**：新增只读 `.cookie-key` + `auth.json`（AES-256-GCM，内存缓存）解密与 Cookie/`csrftoken` 组装，接入官方双端签到接口 `GET /api/dumate/points/loginBonusInfo` 与 `POST /api/dumate/points/loginBonus`（`+500`，携带 `dumate-version` 头，优先读本地配置并兜底 `1.0.103`，可用 `DSH_DUMATE_VERSION` 覆盖）；彻底移除假阳性 `done` 兜底，未确认到账返回 `failed`。
+- **讯飞 AStudio（custom 渠道）**：在 `lib/providers/pool/custom-credits.js` 扩展签到探针表 `CHECKIN_PROBES.astron`，接入 `GET client-popups/pending`、`GET points/details` 与 `POST client-popups/complete`（`completed: true`）；`panel.js` 对声明了签到探针的自定义路由放开 `claimOne`、`probeChannel({ autoCheckin })` 与 `runCheckinRetrySweep`，普通 custom 行为不变。
+- **商汤小浣熊**：收紧 `daily_point_claim.status` 判定（仅 `claimed` / `already_claimed` / `already-claimed` / `done` 计为已领，未知状态返回 `failed`），`claimable` 明确提示需在桌面端完成阿里云人机验证（不绕过验证）。
+- **面板 Toast**：一键签到汇总补充「需手动 N（渠道名）」与「未登录/离线 N」，悬停 `title` 列出全部渠道逐行状态（含无 `note` 的已签渠道），便于核对每次签到结果。
+
 ## 补丁 ux-v86 · 1.0.46（2026-12-25）
 
 - 积分池在宿主挂载期间同步注册 `dsh-pool`，随后启动回环代理，各渠道分别预热。恢复会话时仅等待所选模型，取消请求或卸载会释放等待。新旧实例短时冲突会限次重试，旧实例退出前不会改写回环端点。

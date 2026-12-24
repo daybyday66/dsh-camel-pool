@@ -1,7 +1,7 @@
 // 驱动真实面板按钮和挂载回调。剪贴板、时钟、接口均在客户端 VM 内模拟。
 export async function checkPanelActions({ sandbox, reactMock, render, renderSidebar, nodes, textOf, byClass, ok }) {
   const doc = {
-    provider: "dsh-pool", patch: "ux-v86", credits: { total: 125, accounts: [] },
+    provider: "dsh-pool", patch: "ux-v87", credits: { total: 125, accounts: [] },
     pool: { routes: [{ key: "alpha", remaining: 125 }, { key: "beta", remaining: 125, includedInTotal: false }] },
     models: [{ id: "model-a", name: "测试模型", routes: ["alpha", "beta"] }],
   };
@@ -429,5 +429,40 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
   closeAgain();
   unmountSidebar();
   ok("最后一个读者离开后清空冷却任务和可见性监听", !pending.size && !visible.size);
+
+  // 一键签到 Toast：展示 manual / unavailable 计数和渠道名，并在 title 中列出所有渠道
+  sandbox.fetch = async url => {
+    if (url.includes("/checkin")) {
+      return reply({
+        summary: { total: 10, claimed: 3, done: 5, manual: 1, unavailable: 1, unsupported: 0, failed: 0 },
+        results: [
+          { id: "workbuddy1", displayName: "WorkBuddy 账号 1", state: "done" },
+          { id: "lingxi", displayName: "WPS 灵犀", state: "claimed", note: "签到成功，+100 智点" },
+          { id: "xiaohuanxiong", displayName: "商汤小浣熊", state: "manual", note: "需安全验证" },
+          { id: "dumate", displayName: "百度搭子", state: "unavailable", note: "离线" },
+        ],
+      });
+    }
+    if (url.includes("/settings")) return reply({ autoCheckin: true });
+    return reply(doc);
+  };
+  const closeToast = mount(draw);
+  tab("overview");
+  const checkinBtn = button("一键签到") || button("签到中…") || button("已提交领取") || button("签到失败");
+  ok("找到签到按钮", Boolean(checkinBtn));
+  checkinBtn.props.onClick();
+  await tick();
+  const toastNode = byClass(draw(), "dcp-toast__text")[0];
+  const toastText = textOf(toastNode);
+  const toastTitle = String(toastNode?.props?.title || "");
+  ok("签到汇总展示新领/已签/需手动/未登录计数与手动渠道名",
+    toastText.includes("新领 3") && toastText.includes("已签 5")
+    && toastText.includes("需手动 1（商汤小浣熊）") && toastText.includes("未登录/离线 1"),
+    toastText);
+  ok("签到提示 tooltip 包含全部渠道（含无 note 的已签渠道）",
+    toastTitle.includes("WorkBuddy 账号 1: 已签") && toastTitle.includes("WPS 灵犀: 新领")
+    && toastTitle.includes("商汤小浣熊: 需手动") && toastTitle.includes("百度搭子: 未响应"),
+    toastTitle);
+  closeToast();
   sandbox.Date = originalDate;
 }

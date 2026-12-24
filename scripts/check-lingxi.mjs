@@ -396,4 +396,183 @@ try {
   peerRelease();
 }
 
+// 5f. 今日 period_key 但 status=claimable 且 claimed_at=null：不应误判为已领
+const claimableSamePeriod = parseLingxiCheckin(
+  {
+    result: "ok",
+    data: {
+      user_id: "fixture-uid-1",
+      next_reset_at: "2026-12-26T00:00:00+08:00",
+      login_reward: [
+        {
+          task_key: "daily_check_in",
+          period_key: "20261225",
+          claimed_at: null,
+          reward_amount: 100,
+          status: "claimable",
+        },
+      ],
+    },
+  },
+  {
+    result: "ok",
+    data: {
+      tasks: [
+        {
+          task_key: "daily_check_in",
+          status: "incomplete",
+          reward_amount: 100,
+          extra: {
+            today_day: 4,
+            today_reward: 100,
+            check_in_days: [
+              { day: 3, date: "2026-12-24", reward: 100, status: "claimed" },
+              { day: 4, date: "2026-12-25", reward: 100, status: "available" },
+            ],
+          },
+        },
+      ],
+    },
+  },
+  Date.parse("2026-12-25T04:00:00+08:00"),
+);
+assert.equal(claimableSamePeriod.checkin.claimedToday, false);
+assert.equal(claimableSamePeriod.checkin.claimable, true);
+assert.equal(claimableSamePeriod.checkin.reward, 100);
+
+const claimableSamePeriodNoTasks = parseLingxiCheckin(
+  {
+    result: "ok",
+    data: {
+      user_id: "fixture-uid-1",
+      next_reset_at: "2026-12-26T00:00:00+08:00",
+      login_reward: [
+        {
+          task_key: "daily_check_in",
+          period_key: "20261225",
+          claimed_at: null,
+          reward_amount: 100,
+          status: "claimable",
+        },
+      ],
+    },
+  },
+  undefined,
+  Date.parse("2026-12-25T04:00:00+08:00"),
+);
+assert.equal(claimableSamePeriodNoTasks.checkin.claimedToday, false);
+assert.equal(claimableSamePeriodNoTasks.checkin.claimable, true);
+
+// 5g. limit_reached 状态不应误判为已领或可领
+const limitReached = parseLingxiCheckin(
+  {
+    result: "ok",
+    data: {
+      user_id: "fixture-uid-1",
+      next_reset_at: "2026-12-26T00:00:00+08:00",
+      login_reward: [
+        {
+          task_key: "daily_check_in",
+          period_key: "20261225",
+          claimed_at: null,
+          reward_amount: 100,
+          status: "limit_reached",
+        },
+      ],
+    },
+  },
+  undefined,
+  Date.parse("2026-12-25T04:00:00+08:00"),
+);
+assert.equal(limitReached.checkin.claimedToday, false);
+assert.equal(limitReached.checkin.claimable, false);
+assert.equal(limitReached.checkin.limitReached, true);
+
+// 5h. 本地 HTTP mock server 验证 lingxiClaimCheckin 真正 POST /claim 并返回 credited
+{
+  const http = await import("node:http");
+  const lingxiMod = await import("../lib/providers/lingxi/index.js");
+  let claimed = false;
+  let mode = "normal";
+  let balance = 2136;
+  let postCount = 0;
+  const prevOrigin = process.env.DSH_LINGXI_ORIGIN;
+  const prevSid = process.env.DSH_LINGXI_WPS_SID;
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    if (req.url.startsWith("/api/public/v1/growth_plan")) {
+      const status = mode === "limit" ? "limit_reached" : claimed ? "claimed" : "claimable";
+      res.end(JSON.stringify({
+        result: "ok",
+        v7code: 0,
+        data: {
+          user_id: "u-mock",
+          next_reset_at: "2026-12-26T00:00:00+08:00",
+          login_reward: [{
+            task_key: "daily_check_in",
+            period_key: "20261225",
+            claimed_at: claimed ? "2026-12-25T04:10:00+08:00" : null,
+            reward_amount: 100,
+            status,
+          }],
+        },
+      }));
+      return;
+    }
+    if (req.url === "/api/public/v1/tasks") {
+      res.end(JSON.stringify({
+        result: "ok",
+        v7code: 0,
+        data: {
+          tasks: [{
+            task_key: "daily_check_in",
+            status: claimed ? "claimed" : "incomplete",
+            reward_amount: 100,
+            extra: {
+              today_day: 4,
+              today_reward: 100,
+              check_in_days: [{ day: 4, date: "2026-12-25", reward: 100, status: claimed ? "claimed" : "available" }],
+            },
+          }],
+        },
+      }));
+      return;
+    }
+    if (req.url === "/api/public/v1/credits/balance") {
+      res.end(JSON.stringify({ result: "ok", v7code: 0, data: { total_balance: balance } }));
+      return;
+    }
+    if (req.url === "/api/public/v1/tasks/daily_check_in/claim" && req.method === "POST") {
+      postCount += 1;
+      claimed = true;
+      balance += 100;
+      res.end(JSON.stringify({ result: "ok", v7code: 0, data: { reward_amount: 100 } }));
+      return;
+    }
+    res.end(JSON.stringify({ result: "ok", v7code: 0, data: {} }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  try {
+    process.env.DSH_LINGXI_ORIGIN = `http://127.0.0.1:${port}`;
+    process.env.DSH_LINGXI_WPS_SID = "mock-sid-token";
+    const first = await lingxiMod.lingxiClaimCheckin();
+    assert.equal(first.state, "claimed");
+    assert.equal(first.credited, 100);
+    assert.equal(postCount, 1);
+    const second = await lingxiMod.lingxiClaimCheckin();
+    assert.equal(second.state, "already-claimed");
+    assert.equal(postCount, 1);
+    claimed = false;
+    mode = "limit";
+    const limited = await lingxiMod.lingxiClaimCheckin();
+    assert.equal(limited.state, "unsupported");
+    assert.equal(postCount, 1);
+  } finally {
+    if (prevOrigin === undefined) delete process.env.DSH_LINGXI_ORIGIN; else process.env.DSH_LINGXI_ORIGIN = prevOrigin;
+    if (prevSid === undefined) delete process.env.DSH_LINGXI_WPS_SID; else process.env.DSH_LINGXI_WPS_SID = prevSid;
+    server.close();
+  }
+}
+
 console.log("[lingxi] model normalize, catalog, efforts, credits, checkin and pool merge: PASS");
