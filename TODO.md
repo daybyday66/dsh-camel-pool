@@ -12,6 +12,8 @@ Trae：`trae`/`trae2` 已在新通道上 `attempt → served 200`（热重载后
 
 ## 正在做
 
+- [ ] **自定义路由的余额探针（AStudio）**　2026-12-24 已实现并真机验证：新增 `lib/providers/pool/custom-credits.js`，按注册表条目的 `creditsProbe` 分派；目前只有 `astron`（讯飞 AStudio），读客户端 `<userdata>/astron-session.json` 拼四键 Cookie 打 `points/balance`。池侧 `createCustomRoute` 只在声明了探针时挂 `credits()`（不声明就与改动前逐字一致），面板侧 `probeCustomChannel` 改为 async、同样只有声明了探针才问余额。实测 `/v1/quota` 里 astudio 由 `balance: null` 变 `1308`，总额 17 165 → 18 577；面板 `probeChannel` 与池侧读数一致；`npm run check` 全绿。剩余：在桌面端积分池面板按一次刷新，确认 AStudio 那一行显示「1308 / 1400」与 2027-01-13 到期。
+
 - [ ] **Trae 超长会话 4026**　2026-12-24 已定位并修复：v5 是 fresh 请求（`history_id_list` 为空），内联 transcript 涨到约 180 万字符时上游返回 `4026: no consumed history prefix available for compaction`。现在发送前按预算压缩（默认 12 万字符，`DSH_TRAE_TRANSCRIPT_MAX_CHARS` 可调）：保留首条用户消息与最近尾部轮次，中段留 `...(earlier history compacted)...`；单轮超长消息保留头 60% + 尾 40%。`check-trae-inference.mjs` 新增压缩断言，9 组全 PASS；真机复测 90 轮/180 万字符由 502 变 200（1835ms），40k/120k system + 90 轮同样 200。剩余：重启桌面端让宿主加载新代码，再跑一次原来那类超大会话确认池日志里不再出现 4026。
 
 - [ ] **小浣熊调用安全化**　2026-12-23 已实现并离线全绿（`npm run check`）。串行 `maxInflight=1` + 最小间隔 12 秒 + 短窗 4 次/60 秒 + 小时窗 20 次/60 分钟；`account-restricted`（200109，本地 3 小时）落盘到 `$DSH_HOME/.pool-account-holds.json`，热重载/重启按剩余时长恢复，状态文件缺失时从 `.pool-route.log` 重建，面板「解除冷却」会作废磁盘记录并记 `dismissed`；受限期间连余额/账单/签到都不打上游；`credits()`/`xiaohuanxiongStatus()` 加 60 秒缓存与单飞；`x-client-version` 兜底 1.3.3 → 1.3.6。已热重载：`12:46:47.866Z account-hold-restore route=xiaohuanxiong source=log leftMs≈2.1h`，之后无任何 `attempt:xiaohuanxiong`，`/v1/quota` 里 `cooldownUntil` 为 14:53:23Z（本地 22:53）。剩余：解限后观察是否只探测一次、12 秒节拍是否被池层记录成 `route-skip open-window-full`；待用户确认后提交并 `npm run sync`。

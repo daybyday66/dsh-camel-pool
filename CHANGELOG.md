@@ -3,6 +3,18 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 未发布 · 自定义路由的余额探针（2026-12-24）
+
+背景：讯飞 AStudio 以 `kind: "custom"` 接入积分池后，面板与 `/v1/quota` 里这一行一直只有名字，没有余额（`balance: null`）。原因是 `custom-routes.js` 当初的判断——「自定义路由的上游不提供余额接口」，对中转站成立，但对「本机桌面客户端垫片」不成立：垫片只暴露 OpenAI 兼容的 `/chat/completions`，余额在客户端自己的账户接口上。原有渠道一条未动，只有显式声明了探针的自定义线路才会多出余额行。
+
+- **新增 `providers/pool/custom-credits.js`**：探针按注册表条目的 `creditsProbe` 取值分派，目前只有 `astron`（讯飞 AStudio）。它读客户端自己维护的 `<userdata>/astron-session.json`，用 `buildAstronCookieHeader` 拼出与客户端逐段一致的四键 Cookie（`ssoSessionId`/`sso_sessionid`/`account_id`/`token`），打 `GET https://agent.xfyun.cn/xingchen-studio/points/balance`。成功判据与客户端一致：HTTP 2xx 且信封 `flag === true && code === 0 && data`。整个模块**永不抛异常**：读不到登录态文件、上游拒答、返回体不认识都归成 `creditsUnknown` + 中文原因，让用户分得清是「去登录」还是「报 bug」。
+- **回包翻译**：`totalBalance → remaining`、`totalAmount → total`，三类分包（活动赠送/会员权益/购买）各自成 account，字段名照 `expireTime`（**不写 `endTime`**，否则 `credit-expiry.js` 会把它误判成最早到期）；`expiry` 只取「有余额的那一类」的到期时间——会员包 0 分却带到期时间时，拿它当 expiry 会显示成「0 分明天过期」。信封 code 80000 判 `signed-out` 并点名「在 AStudio 客户端里重新登录一次」。探针带 15 秒缓存与单飞去重（面板 30 秒轮询一次，够挡重复点击）。
+- **池侧**：`createCustomRoute` 只在 `hasCustomCreditsProbe(entry)` 为真时才挂 `credits()`，否则**不声明这个键**——与探针出现之前逐字一致。声明一个空的 credits() 会被 `refreshOneRoute` 当成「读到了 0」，把这条线路从总额里抹掉。
+- **面板侧**：`channelOf(entry)` 的 custom 分支多透传 `creditsProbe`/`creditsFile`；`creditsOf` 新增 custom 分支（`remaining/remain`、`total`、`accounts`、`expiry`→`resetAt`，`total > 0` 才画进度条）；`probeCustomChannel` 从同步改为 async，**只有**「配好了密钥 + 声明了探针」才去问余额，问的不是线路自己的 baseUrl（垫片不认识 `/points`）而是厂商账户接口，与积分池同一份实现，两边数字必然一致。其它 custom 条目一个字节都不发出去。
+- **注册表字段**：`channel-registry.js` 新增 `normalizeCustomCreditsProbe`（小写字母开头、≤32 位）与 `normalizeCustomCreditsFile`（必须是绝对路径、≤500 字符；相对路径一律丢弃——相对谁都不对）。两个字段**默认都不写**。
+- 实测：AStudio 读回「活动赠送 1308 / 1400，2027-01-13 到期」；面板 `probeChannel` 与池 `probeCustomCredits` 两侧读数一致，`/v1/quota` 里 `astudio` 由 `balance: null` 变为 `1308`，总额随之从 17 165 涨到 18 577。`npm run check` 全绿。
+- 本机注册表 `~/.dsh/connect-channels.json` 的 astudio 条目补了 `creditsProbe: "astron"` 与 `creditsFile`（原文件备份为 `connect-channels.json.bak-astudio-credits-20261224`）。
+
 ## 未发布 · Trae 超长会话本地压缩（2026-12-24）
 
 背景：12-24 凌晨 `trae`/`trae2` 连续返回 502 `4026: no consumed history prefix available for compaction`。用真实凭据逐级放大内联历史复现到根因：v5 通道走的是 fresh 请求（`history_id_list` 为空），几千次工具往返后 transcript 涨到约 180 万字符时，上游想做历史压缩却发现没有可复用的前缀，于是直接拒绝。与账号、effort、工具名都无关，同一路由紧接着的小会话全部 200。
