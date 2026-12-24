@@ -106,7 +106,7 @@ mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "co
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
 // ux-v65：Qoder 会话票（`drt-`）自续。缺任一条，会话一过期就只剩「等桌面 App」
 // 那条路 —— 而 `desktopClaimedBy` 规定同号只归一个槽位，第二个槽位永远等不到。
-const expectedPatch = "ux-v85";
+const expectedPatch = "ux-v86";
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "' + expectedPatch + '"', "内核版本标记已升 " + expectedPatch);
 // ux-v69：DSH 0.3.0-rc.1 plugins.bundle.config 统一配置入口
 mustContain(path.join(ROOT, "lib/client.js"), 'key: "dsh-camel-pool"', "plugins.bundle.config 统一配置入口在位");
@@ -353,7 +353,7 @@ mustContain(path.join(ROOT, "lib/providers/trae/index.js"), "tickResult?.renewed
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "modelList = Array.isArray(models)", "归一化展开包在 try 里（迭代器抛错不打穿 status）");
 mustContain(path.join(ROOT, "lib/client.js"), "const hasSynthetic = routes.some", "只剩 synthetic 路由时顶部不判不可用");
 mustContain(path.join(ROOT, "lib/client.js"), "noRoutes: '暂无路由'", "无路由时不再永远显示加载中");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'if (qiniuKey !== "")', "七牛有 key 才注册");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'if (await read() && !disposed) addDisposer(registerPoolRoute(qiniuRoute(read)))', "七牛有 key 才注册");
 mustContain(path.join(ROOT, "lib/providers/pool/routes-builtin.js"), 'if (key === "") throw new Error("QINIU_API_KEY 未配置', "七牛 credits() 没 key 不谎报 synthetic ok");
 // ux-v33：界面优化回归闸（截图复审）。
 mustContain(path.join(ROOT, "lib/client.js"), "unlimitedQuota: '不限额'", "unlimitedQuota 在面板自己的文案表里（不再原样泄漏 key）");
@@ -378,8 +378,8 @@ mustContain(path.join(ROOT, "lib/panel.js"), 'if (kind === "custom") {', "credit
 mustContain(path.join(ROOT, "lib/panel.js"), "await readBody(req)", "hub 端点仍走统一 readBody");
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export function createCustomRoute", "注册表条目 → 池路由的转换器在位");
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export async function refreshCustomModels", "面板「更新模型」有实现");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "const releases = await registerCustomRoutes({", "start() 里真的调用了自定义路由装载");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "for (const release of releases) addDisposer(release);", "自定义路由随热重载回收（release 进 addDisposer）");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "await registerCustomRoutes({ readPreferences, ctx, logger: ctx.logger, signal: shutdown.signal, addDisposer });", "start() 里真的调用了自定义路由装载");
+mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "options.addDisposer?.(release);", "自定义路由随热重载回收（release 进 addDisposer）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "const hasBypass = [...group.candidates.keys()].some", "白名单旁路：自定义/豆包模型不被静默过滤（ux-doubao 起变量改名 hasBypass）");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "route.kind === \"custom\" || route.kind === \"doubao\"", "旁路集合同时收集 custom 与 doubao 路由的 key");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "customRouteKeys.add(route.key)", "旁路按 route.kind 收集 key");

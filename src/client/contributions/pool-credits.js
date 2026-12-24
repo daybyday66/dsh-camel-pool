@@ -237,6 +237,7 @@
 		usageLedger: '账本已记录 {n} 天',
 		usageNote: '积分为余额下降量估算，含套餐重置/赠包过期等非消费变动，仅供参考；Token 取响应 usage 字段',
 		usageWarn: '累计积分消耗含非消费性余额变动（套餐重置 / 赠送包过期），仅供参考，不等于实际扣费',
+		usageRetrying: '正在重新连接用量服务…',
 		usageFailed: '用量读取失败',
 		usageSuccess: '成功率 {value}%',
 		usageShare: '占请求 {value}%',
@@ -548,6 +549,7 @@
 		usageLedger: '{n} days in ledger',
 		usageNote: 'credits estimated from balance drops (includes plan resets / bonus expiry), tokens from response usage',
 		usageWarn: 'Cumulative credits include non-consumption balance changes (plan resets / bonus expiry); for reference only, not actual billing',
+		usageRetrying: 'Reconnecting to usage service…',
 		usageFailed: 'Failed to load usage',
 		usageSuccess: 'Success {value}%',
 		usageShare: '{value}% of requests',
@@ -786,7 +788,17 @@
 		let activeRoute = '';
 		let activeForce = false;
 		let statusRead = null;
+		let statusRetryTimer;
 		let prefsRead = null;
+		let prefsRetryTimer;
+		const COLD_RETRY_DELAYS = [1500, 3500];
+		const isTransientStatus = (status) => status === 404 || status === 408 || status === 502 || status === 503 || status === 504;
+		function stopStatusRetry() {
+			if (statusRetryTimer !== undefined) { clearTimeout(statusRetryTimer); statusRetryTimer = undefined; }
+		}
+		function stopPrefsRetry() {
+			if (prefsRetryTimer !== undefined) { clearTimeout(prefsRetryTimer); prefsRetryTimer = undefined; }
+		}
 		let readers = 0;
 		let prefWatchers = 0;
 		let prefRevision = 0;
@@ -845,6 +857,8 @@
 		function releaseReader() {
 			if (--readers > 0) return;
 			cancelBreakerRefresh();
+			stopStatusRetry();
+			stopPrefsRetry();
 			forcePending = false;
 			routeQueue.clear();
 			activeRoute = '';
@@ -860,7 +874,7 @@
 			}
 			patch({ busy: false, refreshingRoute: '', prefError: '', prefSaved: false });
 		}
-		function loadPool(force, routeKey) {
+		function loadPool(force, routeKey, attempt = 0) {
 			if (inFlight !== null) {
 				// 定向请求按路由去重。全量强刷能覆盖所有待刷路由，普通轮询不能。
 				if (force === true && !routeKey) {
@@ -871,19 +885,30 @@
 				}
 				return inFlight;
 			}
+			stopStatusRetry();
 			const ctrl = new AbortController();
 			statusRead = ctrl;
 			activeRoute = routeKey || '';
 			activeForce = force === true;
-			const to = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+			const timeoutMs = REQUEST_TIMEOUT_MS + attempt * 6000;
+			const to = setTimeout(() => ctrl.abort(), timeoutMs);
 			const url = POOL_STATUS_PATH + (force === true ? '?refresh=1' : '') +
 				(routeKey ? '&route=' + encodeURIComponent(routeKey) : '');
+			let retryScheduled = false;
 			inFlight = Promise.resolve().then(async () => {
 				if (statusRead !== ctrl) return;
 				const r = await fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal });
-				if (!r.ok) throw new Error('HTTP ' + r.status);
+				if (!r.ok) {
+					const err = new Error('HTTP ' + r.status);
+					err.transient = isTransientStatus(r.status);
+					throw err;
+				}
 				const v = await r.json();
-				if (!isPoolDoc(v)) throw new Error('unexpected payload');
+				if (!isPoolDoc(v)) {
+					const err = new Error('unexpected payload');
+					err.transient = false;
+					throw err;
+				}
 				if (statusRead === ctrl) {
 					const doc = routeKey && routeKey !== 'codearts' && shared.doc
 						? { codearts: shared.doc.codearts, codeartsAuth: shared.doc.codeartsAuth, ...v } : v;
@@ -891,7 +916,23 @@
 					scheduleBreakerRefresh();
 				}
 			}).catch((e) => {
-				if (statusRead === ctrl) patch({ error: errMsg(e, null, REQUEST_TIMEOUT_MS) });
+				if (statusRead !== ctrl) return;
+				const transient = e?.transient !== undefined ? e.transient === true : (e?.name === 'AbortError' || e instanceof TypeError || /abort|timeout|fetch/i.test(String(e?.message || '')));
+				const canRetry = shared.doc === undefined && !routeKey && readers > 0 &&
+					document.visibilityState !== 'hidden' && transient && attempt < COLD_RETRY_DELAYS.length;
+				if (canRetry) {
+					retryScheduled = true;
+					statusRetryTimer = setTimeout(() => {
+						statusRetryTimer = undefined;
+						if (readers > 0 && document.visibilityState !== 'hidden' && shared.doc === undefined) {
+							void loadPool(force, routeKey, attempt + 1);
+						} else if (readers > 0) {
+							patch({ busy: false, error: errMsg(e, null, timeoutMs) });
+						}
+					}, COLD_RETRY_DELAYS[attempt]);
+					return;
+				}
+				patch({ error: errMsg(e, null, timeoutMs) });
 			}).finally(() => {
 				clearTimeout(to);
 				if (statusRead !== ctrl) return;
@@ -902,24 +943,48 @@
 				if (forcePending) { forcePending = false; return loadPool(true); }
 				const next = routeQueue.values().next().value;
 				if (next) { routeQueue.delete(next); return loadPool(true, next); }
-				patch({ busy: false, refreshingRoute: '' });
+				if (!retryScheduled) patch({ busy: false, refreshingRoute: '' });
 			});
 			patch({ busy: true, refreshingRoute: activeRoute || (activeForce ? '*' : ''), error: '' });
 			return inFlight;
 		}
-		async function loadPrefs() {
+		async function loadPrefs(attempt = 0) {
 			if (prefsRead || shared.prefsBusy) return;
+			stopPrefsRetry();
 			const ctrl = new AbortController();
 			prefsRead = ctrl;
-			const to = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+			const timeoutMs = REQUEST_TIMEOUT_MS + attempt * 6000;
+			const to = setTimeout(() => ctrl.abort(), timeoutMs);
 			try {
 				const r = await fetch(POOL_SETTINGS_PATH, { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal });
-				if (!r.ok) throw new Error('HTTP ' + r.status);
+				if (!r.ok) {
+					const err = new Error('HTTP ' + r.status);
+					err.transient = isTransientStatus(r.status);
+					throw err;
+				}
 				const v = await r.json();
-				if (!v || typeof v.autoCheckin !== 'boolean') throw new Error('unexpected payload');
+				if (!v || typeof v.autoCheckin !== 'boolean') {
+					const err = new Error('unexpected payload');
+					err.transient = false;
+					throw err;
+				}
 				if (prefsRead === ctrl) patch({ prefs: v, prefReadError: '' });
 			} catch (e) {
-				if (prefsRead === ctrl) patch({ prefReadError: errMsg(e, null, REQUEST_TIMEOUT_MS) });
+				if (prefsRead === ctrl) {
+					const transient = e?.transient !== undefined ? e.transient === true : (e?.name === 'AbortError' || e instanceof TypeError || /abort|timeout|fetch/i.test(String(e?.message || '')));
+					const canRetry = shared.prefs === undefined && !shared.prefsBusy && readers > 0 &&
+						document.visibilityState !== 'hidden' && transient && attempt < COLD_RETRY_DELAYS.length;
+					if (canRetry) {
+						prefsRetryTimer = setTimeout(() => {
+							prefsRetryTimer = undefined;
+							if (readers > 0 && document.visibilityState !== 'hidden' && shared.prefs === undefined && !shared.prefsBusy) {
+								void loadPrefs(attempt + 1);
+							}
+						}, COLD_RETRY_DELAYS[attempt]);
+						return;
+					}
+					patch({ prefReadError: errMsg(e, null, timeoutMs) });
+				}
 			} finally {
 				clearTimeout(to);
 				if (prefsRead === ctrl) prefsRead = null;
@@ -927,6 +992,7 @@
 		}
 		async function updatePrefField(body, reloadAfter) {
 			if (shared.prefsBusy || !shared.prefs) return;
+			stopPrefsRetry();
 			prefsRead?.abort();
 			prefsRead = null;
 			const revision = ++prefRevision;
@@ -1135,6 +1201,14 @@
 		}
 		const timer = setInterval(() => { if (document.visibilityState !== 'hidden') void loadPool(false); }, POLL_MS);
 		const onVis = () => {
+			if (document.visibilityState === 'hidden') {
+				if (statusRetryTimer !== undefined) {
+					stopStatusRetry();
+					patch({ busy: false, refreshingRoute: '' });
+				}
+				stopPrefsRetry();
+				return;
+			}
 			if (document.visibilityState !== 'visible') return;
 			const now = Date.now();
 			if (now - lastVisAtRef.current < 15000) return;
@@ -1154,45 +1228,96 @@
 		const [doc, setDoc] = react.useState(undefined);
 		const [failed, setFailed] = react.useState(false);
 		const [busy, setBusy] = react.useState(false);
+		const [retrying, setRetrying] = react.useState(false);
 		const loadRef = react.useRef(undefined);
 		react.useEffect(() => {
-		if (live !== true) return undefined;
-		let alive = true;
-		let inFlight = false;
-		let activeCtrl = null;
-		const load = async () => {
-		if (inFlight) return;
-		inFlight = true;
-		if (alive) { setBusy(true); setFailed(false); }
-		const ctrl = new AbortController();
-		activeCtrl = ctrl;
-		const to = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
-		try {
-		const response = await fetch(POOL_USAGE_PATH, { credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal });
-		if (!response.ok) throw new Error(String(response.status));
-		const value = await response.json();
-		if (alive && value?.ok === true && value.windows?.day && typeof value.windows.day === 'object') { setDoc(value); setFailed(false); }
-		else if (alive) { setFailed(true); }
-		} catch { if (alive) setFailed(true); }
-		finally { clearTimeout(to); if (activeCtrl === ctrl) activeCtrl = null; inFlight = false; if (alive) setBusy(false); }
-		};
-		let lastVisAt = 0;
-		const safeLoad = () => { if (document.visibilityState !== 'hidden') void load(); };
-		const onVis = () => {
-		if (document.visibilityState !== 'visible') return;
-		const now = Date.now();
-		if (now - lastVisAt < 15000) return;
-		lastVisAt = now;
-		void load();
-		};
-		loadRef.current = load;
-		safeLoad();
-		const timer = window.setInterval(safeLoad, POLL_MS);
-		document.addEventListener('visibilitychange', onVis);
-		return () => { alive = false; if (activeCtrl) activeCtrl.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', onVis); loadRef.current = undefined; };
+			if (live !== true) {
+				setBusy(false);
+				setRetrying(false);
+				return undefined;
+			}
+			let alive = true;
+			let inFlight = false;
+			let activeCtrl = null;
+			let retryTimer;
+			let lastVisAt = 0;
+			const delays = [1000, 3000, 6000];
+			const stopRetry = () => { clearTimeout(retryTimer); retryTimer = undefined; };
+			const load = async (attempt = 0) => {
+				if (!alive || inFlight || document.visibilityState === 'hidden') return;
+				stopRetry();
+				inFlight = true;
+				setBusy(true);
+				setFailed(false);
+				setRetrying(attempt > 0);
+				const ctrl = new AbortController();
+				activeCtrl = ctrl;
+				const timeout = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS + attempt * 6000);
+				let transient = true;
+				try {
+					const response = await fetch(POOL_USAGE_PATH, {
+						credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal,
+					});
+					if (!response.ok) {
+						transient = [404, 408, 502, 503, 504].includes(response.status);
+						throw new Error(String(response.status));
+					}
+					const value = await response.json();
+					if (!alive || activeCtrl !== ctrl) return;
+					if (value?.ok === true && value.windows?.day && typeof value.windows.day === 'object') setDoc(value);
+					else setFailed(true);
+				} catch {
+					if (!alive || activeCtrl !== ctrl) return;
+					if (transient && attempt < delays.length) {
+						setRetrying(true);
+						retryTimer = setTimeout(() => { retryTimer = undefined; void load(attempt + 1); }, delays[attempt]);
+					} else setFailed(true);
+				} finally {
+					clearTimeout(timeout);
+					if (activeCtrl === ctrl) {
+						activeCtrl = null;
+						inFlight = false;
+						if (alive && retryTimer === undefined) { setBusy(false); setRetrying(false); }
+					}
+				}
+			};
+			const pause = () => {
+				stopRetry();
+				const ctrl = activeCtrl;
+				activeCtrl = null;
+				inFlight = false;
+				ctrl?.abort();
+			};
+			const safeLoad = () => { if (retryTimer === undefined) void load(); };
+			const onVis = () => {
+				if (document.visibilityState === 'hidden') {
+					if (inFlight || retryTimer !== undefined) {
+						pause();
+						lastVisAt = 0;
+						setBusy(false);
+						setRetrying(false);
+					}
+					return;
+				}
+				const now = Date.now();
+				if (now - lastVisAt < 15000) return;
+				lastVisAt = now;
+				safeLoad();
+			};
+			loadRef.current = load;
+			safeLoad();
+			const timer = setInterval(safeLoad, POLL_MS);
+			document.addEventListener('visibilitychange', onVis);
+			return () => {
+				alive = false;
+				pause();
+				clearInterval(timer);
+				document.removeEventListener('visibilitychange', onVis);
+				loadRef.current = undefined;
+			};
 		}, [live]);
-		const reload = react.useCallback(() => { const fn = loadRef.current; if (fn !== undefined) void fn(); }, []);
-		return { doc, failed, busy, reload };
+		const reload = react.useCallback(() => { void loadRef.current?.(); }, []);
+		return { doc, failed, busy, retrying, reload };
 		}
 
 		// ——— ux-v37：池浮层里直接「添加路由」——把各家已有的浏览器登录流接到这里 ———
@@ -2452,7 +2577,7 @@
 		const detail = h(react.Fragment, null, prefsSec, accountsSec, note);
 		const body = inUsage
 		? react.createElement(PoolUsageSection, { t, fmt, pct, doc: usagePane.doc, failed: usagePane.failed, busy: usagePane.busy,
-			reload: usagePane.reload, currentCredits: total, routes: st.error ? undefined : routes,
+			retrying: usagePane.retrying, reload: usagePane.reload, currentCredits: total, routes: st.error ? undefined : routes,
 			measuredBalance: r => countedRoute(r) && !r.syntheticBalance ? routeRemaining(r) : NaN })
 		: (view === 'models' ? librarySec : (view === 'detail' ? detail : overview));
 		const onPanelKeyDown = (e) => {

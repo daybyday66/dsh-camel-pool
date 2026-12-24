@@ -201,7 +201,9 @@
 		return { trend, peakTrendReqs: trend.reduce((m, d) => Math.max(m, Number(d.requests) || 0), 0) };
 		}, [hasDay, doc && doc.trend]);
 		const retryButton = () => h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: props.busy, onClick: props.reload }, props.busy ? t('refreshing') : t('retry'));
+		const retryStatus = props.retrying ? h('div', { className: 'dcp-live', role: 'status' }, t('usageRetrying')) : null;
 		if (!hasDay) {
+			if (retryStatus) return h('div', null, retryStatus, poolPendingRows(t));
 			if (!props.failed && doc === undefined) return poolPendingRows(t);
 			return h('div', { className: 'dcp-empty' }, t('usageFailed'), h('div', { style: { marginTop: '10px' } }, retryButton()));
 		}
@@ -211,6 +213,7 @@
 		const readout = d => t('trendReadout', { date: String(d.date).slice(5), requests: fmt(d.requests), credits: fmt(d.credits) });
 		const leave = d => setHoveredDay((cur) => (cur && cur.date === d.date ? null : cur));
 		return h('div', { className: 'dcp-usage' },
+			retryStatus,
 			props.failed ? h('div', { className: 'dcp-live dcp-live--err', role: 'status', style: { margin: '0 0 16px' } }, h('span', null, t('usageFailed')), retryButton()) : null,
 			forecastEl,
 			h('div', { className: 'dcp-usage__bar' },

@@ -65,9 +65,12 @@ try {
     } },
   };
   pool.apply(ctx, { readPreferences: () => prefs });
+  assert.equal(events.length, 0, "adapter registration must precede route discovery");
   const timeout = setTimeout(() => ready.reject(new Error("adapter timeout")), 5000);
   const { ids, adapter } = await ready.promise.finally(() => clearTimeout(timeout));
   assert.deepEqual(ids, ["dsh-pool"]);
+  const first = await adapter.listModels("dsh-pool");
+  assert.deepEqual(first.map(m => m.id), ["dsh-pool-booting"]);
   const provider = adapter.options.profiles().get("dsh-pool").piProvider;
   const env = { home, ctx, routes, events, prefs, adapter, provider, pool, core, registry };
   for (const name of ["status", "cleaning", "stream", "client", "contracts"]) {

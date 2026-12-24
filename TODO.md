@@ -1,18 +1,23 @@
 # 驼峰开发看板
 
-更新于 2026-12-25 · 1.0.45 / ux-v85 · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
+更新于 2026-12-25 · 1.0.46 / ux-v86 · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
 
 ## 下次从这里开始
 
-打开 `lib/providers/pool/index.js` 的 `apply` 和 `src/client/contributions/pool-credits.js` 的 `useUsage`。若宿主提示待重启，先核对本机额度接口与模型列表是否为空，再在应用正常重开后复查。本次重载提示待重启时路由为空，冷启动后已恢复。首次查看用量时宿主多项请求一度超时，重试后正常，下一次冷启动可对照复查。不要据此断定特定渠道或插件是原因。
+1.0.46（ux-v86）已完成验证、打包并同步到 GitHub（含冷启动 `credentials` 晚到补挂修复、面板首屏有限次自动重试、`useUsage` 切页复位及卸载停机保护）。下次正常重新打开桌面端后，按以下步骤核对真机生效：
 
-小浣熊的最小请求间隔、Trae 超长会话和新版通道、真实派活、灵犀选择器与面板交互按「正在做」各条继续观察。本轮未向真实渠道发推理请求，旧会话此前的适配器错误没有通过重发消息复验。
+1. 核对 `/v1/quota` 与面板中 `bailian` 是否在冷启动后自动补挂（预期由 9 条增至 10 条，不含 `bailian` 以外的重复路由）。
+2. 观察冷启动后打开概览与用量页，预期瞬态超时或 503 自动重试并稳定显示数据，切换离开用量页无残留重连状态。
+3. 可按需在原桌面会话（如 `Astudio积分余量未显示优化`）发一轮短消息复验适配器正常响应（独立宿主回放与合并 `deepseek-v4.1-flash` `effort=max` 真实推理均已通过）。
+4. 本机 `cordis.patch.yml` 仍挂载旧版 `hindsight-pool-bridge` 并占用固定端口 `5850`（当前主池实际监听 `13051`）；确认不再需要后可由用户决定是否移除旧桥接条目。
 
-以下是 ux-v83 留下的观察项。当天的签到积分用完后打开设置页 CodeArts，预期账号行只剩「套餐周期至 2027-01-03」。下次遇到断网时看积分池面板，预期刚启动、没有历史余额的路由标「连不上」，有历史余额的标「离线 · 时间」，下面都是中文原因；恢复网络后余额自动回来。再看 `.codearts-usage.json`：12-23 起用过 CodeArts 后，预期同时保留 12-22 和当天的记录。然后正常使用 CodeArts，查 `.pool-route.log`：连续两次 `stream-content_filter` 后应出现 `content-pause`，随后同一模型先走其他路由。
+小浣熊的最小请求间隔、Trae 超长会话和新版通道、真实派活、灵犀选择器与面板交互按「正在做」各条继续观察。以下是 ux-v83 留下的观察项。当天的签到积分用完后打开设置页 CodeArts，预期账号行只剩「套餐周期至 2027-01-03」。下次遇到断网时看积分池面板，预期刚启动、没有历史余额的路由标「连不上」，有历史余额的标「离线 · 时间」，下面都是中文原因；恢复网络后余额自动回来。再看 `.codearts-usage.json`：12-23 起用过 CodeArts 后，预期同时保留 12-22 和当天的记录。然后正常使用 CodeArts，查 `.pool-route.log`：连续两次 `stream-content_filter` 后应出现 `content-pause`，随后同一模型先走其他路由。
 
 ## 正在做
 
-- [x] **自定义路由- [x] **自定义路由的余额探针（AStudio）**　2026-12-24 已实现、真机验证并提交同步（`10a453a`）：新增 `lib/providers/pool/custom-credits.js`，按注册表条目的 `creditsProbe` 分派；目前只有 `astron`（讯飞 AStudio），读客户端 `<userdata>/astron-session.json` 拼四键 Cookie 打 `points/balance`。池侧 `createCustomRoute` 只在声明了探针时挂 `credits()`（不声明就与改动前逐字一致），面板侧 `probeCustomChannel` 改为 async、同样只有声明了探针才问余额。实测 `/v1/quota` 里 astudio 由 `balance: null` 变 `1308`，总额 17 165 → 18 577；`probeChannel` 真机返回 `credits.remaining=1308 / total=1400 / expiry=2027-01-13T17:44:02`，与池侧读数一致；`npm run check` 全绿；已热重载。剩余：在桌面端积分池面板按一次刷新，肉眼确认 AStudio 那一行显示「1308 / 1400」与 2027-01-13 到期（前端未改，按 `credits.label/progress/creditExpiry` 渲染）。
+- [ ] **旧会话与冷启动**　九条在线渠道及合并 `deepseek-v4.1-flash`（`effort=max`）真实流式推理已全部通过（10/10 HTTP 200、`OK` 与完整结束帧）。适配器改为同步注册、并行预热、重载冲突退避，并修复冷启动 `credentials` 晚到导致 `bailian`/凭据自定义路由漏挂问题；用量页与首屏状态/设置补齐瞬态重试与切页复位。独立宿主回放旧会话配置通过（`readyMs=59`，`NO_ADAPTER` 消除）。剩余：桌面端重开加载本次补丁后核对 `bailian` 自动补挂（10 渠道）、首屏冷启动与原会话直聊复验。仅记录汇总。
+
+- [x] **自定义路由的余额探针（AStudio）**　2026-12-24 已实现、真机验证并提交同步（`10a453a`）：新增 `lib/providers/pool/custom-credits.js`，按注册表条目的 `creditsProbe` 分派；目前只有 `astron`（讯飞 AStudio），读客户端 `<userdata>/astron-session.json` 拼四键 Cookie 打 `points/balance`。池侧 `createCustomRoute` 只在声明了探针时挂 `credits()`（不声明就与改动前逐字一致），面板侧 `probeCustomChannel` 改为 async、同样只有声明了探针才问余额。实测 `/v1/quota` 里 astudio 由 `balance: null` 变 `1308`，总额 17 165 → 18 577；`probeChannel` 真机返回 `credits.remaining=1308 / total=1400 / expiry=2027-01-13T17:44:02`，与池侧读数一致；`npm run check` 全绿；已热重载。剩余：在桌面端积分池面板按一次刷新，肉眼确认 AStudio 那一行显示「1308 / 1400」与 2027-01-13 到期（前端未改，按 `credits.label/progress/creditExpiry` 渲染）。
 
 - [ ] **Trae 超长会话 4026**　2026-12-24 已定位并修复：v5 是 fresh 请求（`history_id_list` 为空），内联 transcript 涨到约 180 万字符时上游返回 `4026: no consumed history prefix available for compaction`。现在发送前按预算压缩（默认 12 万字符，`DSH_TRAE_TRANSCRIPT_MAX_CHARS` 可调）：保留首条用户消息与最近尾部轮次，中段留 `...(earlier history compacted)...`；单轮超长消息保留头 60% + 尾 40%。`check-trae-inference.mjs` 新增压缩断言，9 组全 PASS；真机复测 90 轮/180 万字符由 502 变 200（1835ms），40k/120k system + 90 轮同样 200。剩余：重启桌面端让宿主加载新代码，再跑一次原来那类超大会话确认池日志里不再出现 4026。
 
@@ -30,6 +35,8 @@
 - [ ] **渠道和模型列表**　WorkBuddy 槽位、错误分类、模型合并及排序已有离线断言，待宿主验收。本轮开始时工作区已干净。
 
 ## 验收
+
+1.0.46（ux-v86）：`build-client.mjs --check`、`npm run check`（独立环境与真实宿主 0.3.0-rc.5 依赖两种模式，23/23 脚本、13 个冷启动场景含 `late-credentials`）、`check:imports`、`verify:gate`、`verify:authless` 全绿；独立安装包解包后离线自检通过。真实账本副本（49 天、66,486 条请求、8.4MB 归档日志）冷启动首读 114ms（无归档标记 124ms）、二次缓存读 ~1ms、健康度读取 ~1.8ms。在线实例（`127.0.0.1:13051`）`/healthz`、`/v1/quota`、`/v1/models` 各连续探测 12/12 HTTP 200（均耗时 3–7ms，9 渠道、35 模型、余额 18,748.97）；9 条在线渠道 + 合并 `deepseek-v4.1-flash`（`effort=max`）真实流式推理 10/10 HTTP 200、返回 `OK` 与完整结束帧；独立真实宿主回放旧会话 `Flash Max` 配置从 `NO_ADAPTER` 变为同步注册并真实推理成功。未做：重开桌面端加载 `credentials` 晚到补挂与面板首屏重试后的真机观察、原桌面会话内直发消息、macOS。
 
 1.0.45（ux-v85）在已安装目录用宿主 0.3.0-rc.5 依赖完成 23 项自检，含 10 个冷启动场景、308 条核心断言、125 条结构和客户端断言。独立安装包解包后同样通过；独立模式跳过真实 adapter、undici 和 Git 比对，这三项均在实际仓库中检查。
 
@@ -67,6 +74,8 @@
 
 ## 最近完成
 
+- [x] 2026-12-25　**驼峰积分池 1.0.46（ux-v86）**　完成适配器同步注册、并行预热、重载交接、`credentials` 晚到补挂修复、空档位过滤、用量归档标记、面板首屏与用量瞬态重试/切页复位及停机 `listModels` 保护。独立/宿主双环境 23 项自检、13 个冷启动场景、在线 12 次稳定探测、9 渠道 + 合并 `Flash Max` 真实推理及旧会话独立宿主回放全部通过。已打包并提交同步至 GitHub；重开桌面端后可核对 `bailian` 自动补挂与首屏体验。
+
 - [x] 2026-12-25　**驼峰积分池 1.0.45**　已合并此轮前的工作区改动。轮转恢复、组合限流排期、用量聚合和额度接口、流式终止与单路刷新已实现并验证。重新打开桌面端后面板显示 ux-v85，额度与模型接口各连续检查 12 次，读数稳定。提交和远端同步以 Git 记录为准。
 
 - [x] 2026-12-22　**桌面核对与修复**　1.0.39 / ux-v79 已实现并通过离线验收。桌面端核对 ux-v78 后修复 CodeArts 账本重启清空、零点到期误写成明天、缓存命中率重复计算、已登录渠道的误导警告。重启后在桌面端核对生效，并在 1.0.40 / ux-v80 补上认证页冷启动超时、隐形昵称和健康度截断三处，ux-v80 已在桌面端核对生效。核对时遇到断网，1.0.41 / ux-v81 把提示改成中文，桌面端已加载核对，真实断网未测。1.0.42 / ux-v82 修正 CodeArts 设置页的到期日，1.0.43 / ux-v83 补上总额和进度条，桌面端已加载核对。见[发布记录](./CHANGELOG.md)。
@@ -74,5 +83,3 @@
 - [x] 2026-12-22　**界面改版**　1.0.38 / ux-v78 已实现并通过离线验收。概览按扣费先后显示余额色带，异常集中到「需要处理」，设置页改成一层标签，样式对齐宿主。顺带修复 WorkBuddy 设置页显示原始键名、卡片内容被裁、保存失败误报成签到失败。接口与选路不变。见[发布记录](./CHANGELOG.md)。桌面端已重启加载并核对。
 
 - [x] 2026-12-22　**稳定性六项**　1.0.37 / ux-v77 已实现并通过离线验收。内容拒答按「路由 + 模型」暂停（2 次起，3 分钟后升到 5 分钟）、POST 只在确定没发出时重试且默认不接管全局 `fetch`、同步脚本不再覆盖远端并限定 `main` 与推前自检、补回默认思考档、流内额度错误按帧解析、Trae 429 只读核验。见[发布记录](./CHANGELOG.md)。桌面端已随 ux-v78 加载，真实拒答场景待出现。
-
-- [x] 2026-12-22　**Trae 渠道恢复**　1.0.36 / ux-v76 已实现、验证、提交并同步。旧 `/api/agent/v3/llm_utils_chat` 仍可用，根因是池把 16 位 OAuth 注册设备号直接用作推理端 `X-Device-Id` 触发上游伪限流 4011；新增 `traeInferenceDeviceId(userId)` 派生稳定 15 位标识，保留认证设备/密钥与续期链路。新增 `scripts/check-trae-inference.mjs` 并接入 `npm run check`；直调客户端与重启宿主后的池入口（`trae`/`trae2`）均 `attempt → served` 返回 `OK` 与 `[DONE]`。

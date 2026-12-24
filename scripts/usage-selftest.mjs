@@ -364,6 +364,22 @@ check("重新启动读两份日志不会重复计数，后续追加可读", () =
   assert.deepEqual(m3.usageHealth(), m3.usageDocument().health);
 });
 
+m3.flushUsage();
+const restored = await import(usageModule + "?restart=3");
+check("重开后跳过已导入归档，归档被替换时重新核对", () => {
+  assert.equal(count(restored), 4);
+  writeFileSync(log + ".1", extra(4, "归档替换后的新事件"));
+  assert.equal(count(restored), 5);
+  assert.equal(count(restored), 5);
+});
+restored.flushUsage();
+const withArchive = await import(usageModule + "?restart=4");
+check("归档检查点与账本同次落盘，归档追加可恢复", () => {
+  assert.equal(count(withArchive), 5);
+  appendFileSync(log + ".1", extra(5, "补写"));
+  assert.equal(count(withArchive), 6);
+});
+
 console.log(JSON.stringify({
   pass: ok.length,
   cases: ok,

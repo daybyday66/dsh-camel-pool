@@ -1,7 +1,7 @@
 // 驱动真实面板按钮和挂载回调。剪贴板、时钟、接口均在客户端 VM 内模拟。
 export async function checkPanelActions({ sandbox, reactMock, render, renderSidebar, nodes, textOf, byClass, ok }) {
   const doc = {
-    provider: "dsh-pool", patch: "ux-v85", credits: { total: 125, accounts: [] },
+    provider: "dsh-pool", patch: "ux-v86", credits: { total: 125, accounts: [] },
     pool: { routes: [{ key: "alpha", remaining: 125 }, { key: "beta", remaining: 125, includedInTotal: false }] },
     models: [{ id: "model-a", name: "测试模型", routes: ["alpha", "beta"] }],
   };
@@ -36,6 +36,64 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
   const toast = () => textOf(byClass(draw(), "dcp-toast__text"));
   ok("首屏展示骨架，尚未返回时不误报空路由", byClass(draw(), "dcp-skeleton__line").length === 3 &&
     !textOf(draw()).includes("暂无路由"));
+  // 冷启动瞬态故障重试验证（此时 shared.doc / shared.prefs 均为 undefined）
+  {
+    const coldEffects = [];
+    const coldBefore = new Set(pending.keys());
+    let coldStatusCalls = 0, coldPrefsCalls = 0;
+    sandbox.fetch = async url => {
+      if (url.includes("/settings")) {
+        coldPrefsCalls++;
+        return coldPrefsCalls === 1 ? { ok: false, status: 503 } : { ok: true, json: async () => ({ autoCheckin: false }) };
+      }
+      coldStatusCalls++;
+      return coldStatusCalls === 1 ? { ok: false, status: 403 } : { ok: false, status: 503 };
+    };
+    reactMock.useEffect = fn => coldEffects.push(fn);
+    draw();
+    reactMock.useEffect = () => {};
+    const coldStops = coldEffects.map(fn => fn()).filter(fn => typeof fn === "function");
+    await tick();
+    const coldRetries = () => [...pending].filter(([k, job]) => !coldBefore.has(k) && job.ms === 1500);
+    ok("冷启动状态 403 不重试，设置 503 自动排队重试",
+      coldStatusCalls === 1 && coldPrefsCalls === 1 && coldRetries().length === 1 &&
+      textOf(draw()).includes("HTTP 403"));
+    for (const stop of coldStops) stop();
+    ok("卸载时取消冷启动重试定时器", coldRetries().length === 0);
+
+    // 验证状态 503 → 1500ms 重试 → 200 恢复，且期间保持骨架不闪错误
+    coldEffects.length = 0;
+    coldStatusCalls = 0;
+    const coldBefore2 = new Set(pending.keys());
+    sandbox.fetch = async url => {
+      if (url.includes("/settings")) return { ok: true, json: async () => ({ autoCheckin: false }) };
+      coldStatusCalls++;
+      if (coldStatusCalls === 1) return { ok: false, status: 503 };
+      return { ok: true, json: async () => doc };
+    };
+    reactMock.useEffect = fn => coldEffects.push(fn);
+    draw();
+    reactMock.useEffect = () => {};
+    const coldStops2 = coldEffects.map(fn => fn()).filter(fn => typeof fn === "function");
+    await tick();
+    const retryEntry = [...pending].find(([k, job]) => !coldBefore2.has(k) && job.ms === 1500);
+    ok("冷启动状态 503 保持骨架并安排 1.5s 重试",
+      coldStatusCalls === 1 && !!retryEntry && byClass(draw(), "dcp-skeleton__line").length === 3 &&
+      !textOf(draw()).includes("HTTP 503"));
+    pending.delete(retryEntry[0]);
+    retryEntry[1].fn();
+    await tick();
+    ok("冷启动状态重试后恢复并渲染余额",
+      coldStatusCalls === 2 && textOf(byClass(draw(), "dcp-total__value")) === "125");
+    for (const stop of coldStops2) stop();
+    // 复原初始 fetch
+    sandbox.fetch = async url => ({
+      ok: true, json: async () => url.includes("/settings") ? { autoCheckin: false } : doc,
+    });
+    effects.length = 0;
+    reactMock.useEffect = effect => effects.push(effect);
+    draw();
+  }
   const cleanup = effects.map(effect => effect()).filter(fn => typeof fn === "function");
   reactMock.useEffect = () => {};
   await tick();
@@ -117,6 +175,63 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
   draw().props.onKeyDown({ key: "Escape", preventDefault() { prevented = true; }, stopPropagation() { stopped = true; } });
   ok("Escape 先关闭添加抽屉", prevented && stopped && !byClass(draw(), "dcp-add").length);
   tab("usage");
+  const usageProps = () => nodes(draw()).find(n => n.type?.name === "PoolUsageSection").props;
+  const savedFetch = sandbox.fetch;
+  const listeners = new Set(), hooks = [];
+  const savedAdd = sandbox.document.addEventListener, savedRemove = sandbox.document.removeEventListener;
+  sandbox.document.addEventListener = (name, fn) => { if (name === "visibilitychange") listeners.add(fn); };
+  sandbox.document.removeEventListener = (name, fn) => { if (name === "visibilitychange") listeners.delete(fn); };
+  reactMock.useEffect = fn => { if (String(fn).includes("POOL_USAGE_PATH")) hooks.push(fn); };
+  draw();
+  reactMock.useEffect = () => {};
+  const usageCalls = [];
+  const initial = new Set(pending.keys());
+  const fire = async ms => {
+    const [key, job] = [...pending].find(([key, job]) => !initial.has(key) && job.ms === ms);
+    pending.delete(key);
+    job.fn();
+    await tick();
+  };
+  sandbox.fetch = (url, { signal }) => {
+    usageCalls.push(url);
+    if (usageCalls.length === 2) return Promise.resolve({ ok: false, status: 503 });
+    if (usageCalls.length === 3) return Promise.resolve(reply({ ok: true, windows: { day: { requests: 7 } } }));
+    if (usageCalls.length === 4) return Promise.resolve({ ok: false, status: 403 });
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  };
+  const closeUsage = hooks[0]();
+  usageProps().reload();
+  await fire(12000);
+  ok("冷启动超时保持读取状态，重复点击只有一份请求", usageProps().busy && usageProps().retrying &&
+    !usageProps().failed && usageCalls.length === 1);
+  await fire(1000);
+  await fire(3000);
+  const cached = () => usageProps().doc?.windows.day.requests === 7;
+  ok("用量超时和 503 后自动恢复", cached() && !usageProps().failed && !usageProps().busy && usageCalls.length === 3);
+  usageProps().reload();
+  await tick();
+  ok("权限错误不重试且保留上次结果", cached() && usageProps().failed && !usageProps().busy);
+  usageProps().reload();
+  await fire(12000);
+  sandbox.document.visibilityState = "hidden";
+  for (const fn of listeners) fn();
+  ok("隐藏时取消用量重试", ![...pending].some(([k, job]) => !initial.has(k) && job.ms === 1000));
+  sandbox.document.visibilityState = "visible";
+  for (const fn of listeners) fn();
+  await fire(12000);
+  await fire(1000);
+  await fire(18000);
+  await fire(3000);
+  await fire(24000);
+  await fire(6000);
+  await fire(30000);
+  ok("连续失败按上限停止，旧数据仍可读", usageCalls.length === 9 && cached() && usageProps().failed && !usageProps().busy);
+  usageProps().reload();
+  closeUsage();
+  await tick();
+  ok("卸载时中止请求并移除计时器", listeners.size === 0 && [...pending.keys()].every(k => initial.has(k)));
+  sandbox.fetch = savedFetch;
+  Object.assign(sandbox.document, { addEventListener: savedAdd, removeEventListener: savedRemove });
   const usage = nodes(draw()).find(n => n.type?.name === "PoolUsageSection");
   const renderUsage = doc => usage.type({ ...usage.props, doc });
   ok("用量缺少当天窗口时局部重试", textOf(renderUsage({ windows: {} })).includes("用量读取失败"));
@@ -127,7 +242,14 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
   ok("缓存命中率按输入已含缓存计算，分开上报的也不超过 100%",
     hitRate({ input: 200, output: 9, cacheRead: 160 }).includes("80%") &&
     hitRate({ input: 40, output: 9, cacheRead: 160 }).includes("80%"), hitRate({ input: 200, output: 9, cacheRead: 160 }));
+  // 切换离开用量页时，useUsage(false) 应清理 busy / retrying 状态
   tab("overview");
+  const inactiveUsageHooks = [];
+  reactMock.useEffect = fn => { if (String(fn).includes("setRetrying(false)")) inactiveUsageHooks.push(fn); };
+  draw();
+  reactMock.useEffect = () => {};
+  const inactiveResult = inactiveUsageHooks[0]?.();
+  ok("离开用量页时复位 busy 和 retrying 状态", inactiveUsageHooks.length >= 1 && inactiveResult === undefined);
   button("复制摘要").props.onClick();
   await tick();
   ok("摘要复制保留余额、同号排除标记和模型名", written.length === 1 &&

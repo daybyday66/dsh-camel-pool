@@ -18,7 +18,7 @@ const scenario = process.env.CAMEL_COLD_SCENARIO;
 if (!scenario) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "camel 空目录-")));
   try {
-    for (const name of ["fresh", "restart", "broken", "single", "empty", "partial", "no-peers", "occupied", "memory", "reload"]) {
+    for (const name of ["fresh", "restart", "broken", "single", "empty", "partial", "no-peers", "occupied", "memory", "reload", "late-llm", "late-credentials", "handoff"]) {
       const dir = join(root, name === "restart" ? "fresh" : name);
       mkdirSync(dir, { recursive: true });
       const env = {
@@ -75,9 +75,12 @@ async function run() {
     mkdirSync(home, { recursive: true });
     write(registry, { version: 1, channels: [] });
   }
-  if (scenario === "single") {
+  if (scenario === "single" || scenario === "late-credentials") {
     mkdirSync(home, { recursive: true });
-    write(registry, { version: 1, channels: [
+    write(registry, { version: 1, channels: scenario === "late-credentials" ? [
+      { id: "cred-custom", kind: "custom", displayName: "CredCustom", baseUrl: "http://127.0.0.1:1/v1",
+        models: ["cred-model"] },
+    ] : [
       { id: "local", kind: "custom", displayName: "Local", baseUrl: "http://127.0.0.1:1/v1",
         authless: true, models: ["deepseek-v4-pro"] },
       { id: "missing", kind: "custom", displayName: "Missing", baseUrl: "https://example.invalid/v1", models: ["unused"] },
@@ -123,6 +126,7 @@ async function run() {
     throw new Error("cold start must stay offline");
   };
   const effects = [], adapters = new Set(), routes = new Map(), errors = [], warnings = [];
+  let poolAdapter, registerCount = 0, provideLlm, provideCredentials;
   const ctx = {
     effect(fn) { const release = fn(); if (typeof release === "function") effects.push(release); },
     logger: { info() {}, warn(msg) { warnings.push(msg); }, error(...args) { errors.push(args.map(String).join(" ")); } },
@@ -132,13 +136,50 @@ async function run() {
       const dispose = () => routes.delete(path);
       return scenario === "empty" ? { dispose } : dispose;
     } },
-    llm: { registerAdapter(ids) {
+    llm: { registerAdapter(ids, adapter) {
+      if (ids.includes("dsh-pool")) {
+        registerCount++;
+        if (scenario === "handoff" && registerCount <= 2) {
+          assert.equal(existsSync(shim), false, "pending adapter must not publish a shim");
+          throw Object.assign(new Error("previous instance"), { code: "DUPLICATE_ADAPTER" });
+        }
+        poolAdapter = adapter;
+      }
       for (const id of ids) adapters.add(id);
       const dispose = () => ids.forEach(id => adapters.delete(id));
       return scenario === "empty" ? { dispose } : dispose;
     } },
   };
   if (scenario !== "partial") ctx.inject = ([name], fn) => { if (name === "webServer") fn(ctx); };
+  if (scenario === "late-llm") {
+    const service = ctx.llm;
+    delete ctx.llm;
+    ctx.inject = ([name], fn) => {
+      if (name === "webServer") fn(ctx);
+      if (name === "llm") provideLlm = () => { ctx.llm = service; fn(ctx); };
+    };
+  }
+  if (scenario === "late-credentials") {
+    ctx.inject = ([name], fn) => {
+      if (name === "webServer") fn(ctx);
+      if (name === "credentials") {
+        provideCredentials = () => fn({
+          ...ctx,
+          credentials: {
+            async resolve(key) {
+              if (key === "ALIYUN_BAILIAN_API_KEY") return { value: "test-bailian-key" };
+              if (key === "CUSTOM_CRED_CUSTOM_API_KEY") return { value: "test-custom-key" };
+              return undefined;
+            },
+          },
+          get(service) {
+            if (service === "credentials") return this.credentials;
+            return ctx[service];
+          },
+        });
+      }
+    };
+  }
   if (scenario === "no-peers") {
     Object.defineProperty(ctx, "llm", { get() { throw new Error("missing llm"); } });
   }
@@ -163,6 +204,26 @@ async function run() {
       assert.equal(globalThis.fetch, originalFetch);
     }
     plugin.apply(ctx);
+    if (scenario === "late-llm") {
+      assert.equal(adapters.size, 0);
+      provideLlm();
+    }
+    if (!["no-peers", "handoff"].includes(scenario)) {
+      assert.ok(adapters.has("dsh-pool"), "restore session provider before returning from apply");
+    }
+    if (scenario === "single" && process.env.DSH_HOST_DEPS_DIR) {
+      const id = "deepseek-v4-pro";
+      const abort = new AbortController();
+      const cancelled = poolAdapter.prepareCall("dsh-pool", id, abort.signal);
+      abort.abort();
+      await assert.rejects(cancelled, { name: "AbortError" });
+      const [resolved, prepared] = await Promise.all([
+        poolAdapter.resolveModel("dsh-pool", id), poolAdapter.prepareCall("dsh-pool", id),
+      ]);
+      assert.equal(resolved.id, id);
+      assert.equal(prepared.model.id, id);
+      assert.equal(poolAdapter.modelOf(poolAdapter.current(), "dsh-pool", id).baseUrl, parse(shim).baseUrl + "/v1");
+    }
     // 默认不得接管宿主的全局 fetch，只有显式开启才安装（卸载后的还原在最后断言）。
     assert.equal(globalThis.fetch === originalFetch, scenario !== "memory", scenario);
     assert.ok(existsSync(auth));
@@ -170,11 +231,12 @@ async function run() {
     else assert.equal(parse(registry).version, 1);
     const reg = await import("../lib/channel-registry.js");
     assert.equal(reg.registryPath(), registry);
-    assert.equal(reg.readRegistry().explicit, ["single", "empty"].includes(scenario));
+    assert.equal(reg.readRegistry().explicit, ["single", "empty", "late-credentials"].includes(scenario));
     if (scenario !== "no-peers") {
       for (let i = 0; i < 100 && !adapters.has("dsh-pool"); i++) await delay(20);
       await delay(100);
       assert.ok(adapters.has("dsh-pool"), JSON.stringify({ errors, warnings }));
+      if (scenario === "handoff") assert.equal(registerCount, 3);
       if (scenario === "memory") {
         assert.equal(existsSync(shim), false, "random token must stay in memory");
       } else {
@@ -190,6 +252,20 @@ async function run() {
       if (scenario === "single") {
         assert.equal(keys.length, 1);
         assert.ok(keys[0].includes("local"));
+      } else if (scenario === "late-credentials") {
+        assert.equal(keys.includes("bailian"), false, "bailian must wait for late credentials");
+        assert.equal(keys.includes("cred-custom"), false, "cred-custom must wait for late credentials");
+        assert.equal(typeof provideCredentials, "function", "plugin must inject optional credentials");
+        provideCredentials();
+        let afterKeys = [];
+        for (let i = 0; i < 40; i++) {
+          await delay(25);
+          afterKeys = (await get("/plugins/dsh-pool/status")).pool.routes.map(row => row.key);
+          if (afterKeys.includes("bailian") && afterKeys.includes("cred-custom")) break;
+        }
+        assert.ok(afterKeys.includes("bailian"), "late credentials must mount bailian: " + JSON.stringify(afterKeys));
+        assert.ok(afterKeys.includes("cred-custom"), "late credentials must mount cred-custom: " + JSON.stringify(afterKeys));
+        assert.equal(new Set(afterKeys).size, afterKeys.length, "no duplicate routes after late credentials");
       } else if (scenario === "empty") {
         assert.deepEqual([...adapters], ["dsh-pool"]);
         assert.deepEqual(keys, []);

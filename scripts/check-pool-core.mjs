@@ -1627,6 +1627,16 @@ if (failed > 0) {
         relEffort();
       }
 
+      const noEffort = registerPoolRoute({
+        ...fakeRoute("no-effort", 5, { status: "ok" }),
+        models: () => [{ id: "qwen4-max", name: "Qwen4-Max", input: ["text"], reasoning: true, thinkingLevelMap: {} }],
+      });
+      try {
+        const prepared = await adapter.prepareCall("dsh-pool", "qwen4-max");
+        ok("没有可用思考档时不向宿主发布空的 efforts", !prepared.model.reasoning?.supported &&
+          !prepared.model.reasoning?.efforts, prepared.model.reasoning);
+      } finally { noEffort(); }
+
       prefs = { poolEnabled: false, poolMergeModels: false };
       const listOff = await adapter.listModels("dsh-pool");
       let offCode;
