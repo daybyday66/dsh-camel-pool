@@ -130,6 +130,95 @@ console.log("[trae-v5] pure helpers (device id, agent type, usage, args merge): 
 }
 console.log("[trae-v5] request body contract (turn/agent/raw_rules/transcript/capabilities): PASS");
 
+// —— 契约断言：超长历史本地压缩（4026 防线）————————————
+{
+  // 未超预算：原样拼接，不出现压缩标记
+  const { payload: small } = buildTraeV5Request({}, {
+    model: "m",
+    messages: [
+      { role: "system", content: "sys" },
+      { role: "user", content: "a" },
+      { role: "assistant", content: "b" },
+      { role: "user", content: "c" },
+    ],
+  });
+  const smallText = small.input.user_message.messages[0].text_content;
+  assert.equal(smallText, "## Conversation Transcript\n\nUser: a\n\nAssistant: b\n\nUser: c\n\nRespond to the latest user message above.");
+}
+{
+  // 默认 120k 预算：保留首条 user 与最近尾部，中段丢弃；总长不超预算
+  const big = [{ role: "user", content: "HEAD-TASK " + "h".repeat(3_000) }];
+  for (let i = 0; i < 60; i += 1) {
+    big.push({ role: "assistant", content: `step ${i}`, tool_calls: [{ id: `c${i}`, type: "function", function: { name: "shell", arguments: "{}" } }] });
+    big.push({ role: "tool", tool_call_id: `c${i}`, content: `R${i} ` + "x".repeat(20_000) });
+  }
+  big.push({ role: "user", content: "FINAL-INSTRUCTION" });
+  const { payload } = buildTraeV5Request({}, { model: "m", messages: big });
+  const text = payload.input.user_message.messages[0].text_content;
+  assert.ok(text.length <= 120_200, `transcript must respect the 120k budget, got ${text.length}`);
+  assert.ok(text.length > 100_000, `budget should be used, got ${text.length}`);
+  assert.ok(text.startsWith("## Conversation Transcript\n\nUser: HEAD-TASK"), "first user turn pinned at head");
+  assert.ok(text.includes("...(earlier history compacted)..."), "compaction marker present");
+  assert.ok(text.includes("FINAL-INSTRUCTION"), "latest user turn kept");
+  assert.ok(text.endsWith("Respond to the latest user message above."), "user-tail hint unchanged when compacted");
+}
+{
+  // env 下调预算 + 单轮超长 user 消息中段截断（保留开头与结尾）
+  process.env.DSH_TRAE_TRANSCRIPT_MAX_CHARS = "5000";
+  try {
+    const single = buildTraeV5Request({}, {
+      model: "m",
+      messages: [{ role: "user", content: "A".repeat(4_000) + "B".repeat(4_000) }],
+    });
+    const clipped = single.payload.input.user_message.messages[0].text_content;
+    assert.ok(clipped.length <= 5_000, `single user text clipped to budget, got ${clipped.length}`);
+    assert.ok(clipped.includes("...(middle truncated)..."));
+    assert.ok(clipped.startsWith("AAAA") && clipped.endsWith("BBBB"));
+
+    const turns = [];
+    for (let i = 0; i < 10; i += 1) {
+      turns.push({ role: "user", content: `u${i} ` + "y".repeat(1_500) });
+      turns.push({ role: "assistant", content: `a${i} ` + "z".repeat(1_500) });
+    }
+    const compacted = buildTraeV5Request({}, { model: "m", messages: turns });
+    const budgeted = compacted.payload.input.user_message.messages[0].text_content;
+    assert.ok(budgeted.length <= 5_400, `env budget applied, got ${budgeted.length}`);
+    assert.ok(budgeted.includes("...(earlier history compacted)..."));
+    assert.ok(budgeted.includes("a9 "), "tail assistant turn kept");
+  } finally {
+    delete process.env.DSH_TRAE_TRANSCRIPT_MAX_CHARS;
+  }
+}
+{
+  // 尾部是工具结果：未压缩说「别重读」，压缩后必须改口（否则缺信息又不让补）
+  const toolTurns = (pad) => [
+    { role: "user", content: "fix the bug" },
+    { role: "assistant", content: "reading", tool_calls: [{ id: "c0", type: "function", function: { name: "shell", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "c0", content: "short output" },
+    ...Array.from({ length: 8 }, (_, i) => ([
+      { role: "assistant", content: `step ${i}`, tool_calls: [{ id: `d${i}`, type: "function", function: { name: "shell", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: `d${i}`, content: `${pad(i)}` },
+    ])).flat(),
+  ];
+  const plain = buildTraeV5Request({}, { model: "m", messages: toolTurns((i) => `R${i}`) });
+  const plainText = plain.payload.input.user_message.messages[0].text_content;
+  assert.ok(plainText.endsWith("Do NOT re-read files already shown in the transcript unless they changed."), "uncompacted tool tail keeps the original hint");
+  assert.ok(!plainText.includes("...(earlier history compacted)..."));
+
+  process.env.DSH_TRAE_TRANSCRIPT_MAX_CHARS = "6000";
+  try {
+    const squeezed = buildTraeV5Request({}, { model: "m", messages: toolTurns((i) => `R${i} ` + "k".repeat(1_500)) });
+    const squeezedText = squeezed.payload.input.user_message.messages[0].text_content;
+    assert.ok(squeezedText.includes("...(earlier history compacted)..."), "compaction happened");
+    assert.ok(squeezedText.endsWith("re-read it instead of assuming it is known."), "compacted tool tail switches to the re-read hint");
+    assert.ok(!squeezedText.includes("Do NOT re-read files already shown"), "no contradicting hint after compaction");
+    assert.ok(squeezedText.includes("Tool(d7): R7"), "latest tool output intact");
+  } finally {
+    delete process.env.DSH_TRAE_TRANSCRIPT_MAX_CHARS;
+  }
+}
+console.log("[trae-v5] oversized transcript compaction (default budget, env override, head/tail keep): PASS");
+
 // —— 回环网关：真实客户端 → 翻译器 ————————————————————————
 const requests = [];
 let nextScript = null;
