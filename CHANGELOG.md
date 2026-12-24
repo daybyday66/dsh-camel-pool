@@ -13,6 +13,7 @@
 - **受限期间不发任何上游请求**：`xiaohuanxiongFetch` 在受限时直接返回合成的 429（带 200109 业务码），不读 token、不发网络——即使有调用绕过选路也不会撞上游；余额/账单/签到等辅助读取（`fetchAuthedJson`、`xiaohuanxiongClaimCheckin`）在受限期间同样短路。
 - **余额与状态缓存去重**：`credits()`（余额 + 账单，原来每次 2 个上游请求）和 `xiaohuanxiongStatus()`（余额 + 账单 + setting_info，原来每次 3 个）各加 60 秒缓存与单飞去重；受限期间回上一次缓存或「暂时受限」占位，不再请求上游。对话成功时 `invalidateCredits()` 只清余额缓存以便刷新花掉的积分，不碰 token 缓存。未登录/出错的状态只缓存 15 秒。
 - **出站标识对齐**：`x-client-version` 兜底值 1.3.3 → 1.3.6（本机安装的官方桌面端 package.json 为 1.3.6）；其余头（`x-client-name: raccoon-work`、平台、`x-client-page: background`）不变，不伪造设备指纹、不改 User-Agent。
+- **响应头等待放宽**：路由可以自己声明 `headerTimeoutMs`，池层只接受比通用值更长的设置（有其他渠道可接手仍是 20 秒、只有一条可用时 120 秒，未声明的路由行为不变）。小浣熊实测响应头 4.9–9.4 秒且起伏大，单条路由时声明 90 秒，避免偶发一次超时就被记成 60 秒 transport 熔断。
 - 测试：`scripts/check-pool-core.mjs` 的小浣熊开窗断言更新为三档默认并新增最小间隔/短窗第 5 次/20 次小时窗三条；新增持久化测试块（写入→注销重注册恢复剩余时长→手动解除不复活→自然到期清理→状态文件缺失按日志重建→非持久路由不落盘）；`scripts/check-hardening.mjs` 的⑤块改用临时 `DSH_HOME`，不再在真实 `~/.dsh` 留下暂停文件。`npm run check` 全绿。
 
 ## 补丁 ux-v84 · 1.0.44（2026-12-23）
