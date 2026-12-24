@@ -188,6 +188,12 @@ export function declaredNames(code) {
       if (/^[A-Za-z_$][\w$]*$/.test(t)) local.add(t); // const { a, b } = ...
     }
   }
+  for (const m of code.matchAll(/\b(?:const|let|var)\s*\[([^\[\]=]+)\]\s*=/g)) {
+    for (const part of m[1].split(",")) {
+      const t = part.replace(/^\s*\.\.\./, "").trim();
+      if (/^[A-Za-z_$][\w$]*$/.test(t)) local.add(t); // const [state, setState] = ...
+    }
+  }
   for (const m of code.matchAll(/^\s*(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/gm)) local.add(m[1]);
   // 形参名也算「本文件有」：resolve / res / quota / callback 这类名字大量以形参
   // 身份被当函数调，不收集就会在跨模块闸里全成了误报（第一版一口气报了 18 处）。
@@ -444,6 +450,60 @@ export function findLeakedHelpers(root, srcOverride) {
   return problems;
 }
 
+const CLIENT_SHARED_PARTS = [
+  "src/client/shared/error-boundary.js",
+  "src/client/shared/net-error.js",
+  "src/client/styles/pool-credits.js",
+  "src/client/pool/usage-view.js",
+  "src/client/styles/polish.js",
+];
+const CLIENT_GLOBALS = new Set([
+  ...GLOBALS,
+  "react", "module", "exports", "window", "document", "navigator",
+  "localStorage", "sessionStorage", "location", "history", "CustomEvent",
+  "MutationObserver", "ResizeObserver", "IntersectionObserver",
+  "requestAnimationFrame", "cancelAnimationFrame", "ClipboardItem",
+  "HTMLElement", "Node", "Element",
+]);
+
+/** 检查 src/client/contributions/*.js 各独立 IIFE 分片间是否存在未定义的跨分片裸调用。 */
+export function findClientPartLeaks(root, srcOverride) {
+  const contribDir = path.join(root, "src/client/contributions");
+  if (!fs.existsSync(contribDir)) return [];
+  const sharedNames = new Set(CLIENT_GLOBALS);
+  for (const rel of CLIENT_SHARED_PARTS) {
+    const full = path.join(root, rel);
+    if (!fs.existsSync(full)) continue;
+    const raw = srcOverride && srcOverride[full] !== undefined ? srcOverride[full] : fs.readFileSync(full, "utf8");
+    for (const name of declaredNames(stripNonCode(raw)).local) sharedNames.add(name);
+  }
+  const files = fs.readdirSync(contribDir).filter((name) => name.endsWith(".js")).sort().map((name) => path.join(contribDir, name));
+  const where = new Map();
+  for (const file of files) {
+    const raw = srcOverride && srcOverride[file] !== undefined ? srcOverride[file] : fs.readFileSync(file, "utf8");
+    const rel = path.relative(root, file).replaceAll("\\", "/");
+    for (const name of declaredNames(stripNonCode(raw)).local) {
+      if (sharedNames.has(name) || name.length < 3) continue;
+      if (!where.has(name)) where.set(name, new Set());
+      where.get(name).add(rel);
+    }
+  }
+  const problems = [];
+  for (const file of files) {
+    const raw = srcOverride && srcOverride[file] !== undefined ? srcOverride[file] : fs.readFileSync(file, "utf8");
+    const code = stripNonCode(raw);
+    const { local } = declaredNames(code);
+    const rel = path.relative(root, file).replaceAll("\\", "/");
+    for (const [name, definedIn] of where) {
+      if (local.has(name) || sharedNames.has(name)) continue;
+      const count = countBareCalls(code, name);
+      if (count === 0) continue;
+      problems.push({ file: rel, name, count, definedIn: [...definedIn].filter((f) => f !== rel) });
+    }
+  }
+  return problems;
+}
+
 const invokedDirectly = process.argv[1] !== undefined
   && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
@@ -487,7 +547,19 @@ if (invokedDirectly) {
       console.error("[selftest] 干净树上出现误报：" + JSON.stringify(clean));
       process.exit(1);
     }
-    console.log("[selftest] ok：删掉 import 能抓到，干净树零误报");
+    const clientPanel = path.join(root, "src/client/contributions/panel.js");
+    const clientOriginal = fs.readFileSync(clientPanel, "utf8");
+    const clientLeaks = findClientPartLeaks(root, { [clientPanel]: clientOriginal + "\ncleanAccountLabel(null, 0);\n" });
+    if (!clientLeaks.some((h) => h.name === "cleanAccountLabel" && h.file.endsWith("src/client/contributions/panel.js"))) {
+      console.error("[selftest] 客户端跨 IIFE 闸漏报了内存构造的破例");
+      process.exit(1);
+    }
+    const clientClean = findClientPartLeaks(root);
+    if (clientClean.length > 0) {
+      console.error("[selftest] 客户端跨 IIFE 闸在干净树上误报：" + JSON.stringify(clientClean));
+      process.exit(1);
+    }
+    console.log("[selftest] ok：删掉 import 与客户端跨 IIFE 裸调用均能抓到，干净树零误报");
     process.exit(0);
   }
 
@@ -526,9 +598,19 @@ if (invokedDirectly) {
     process.exit(1);
   }
 
+  const clientLeaks = findClientPartLeaks(root);
+  if (clientLeaks.length > 0) {
+    for (const p of clientLeaks) {
+      console.error("CLIENT LEAK FAIL: " + p.file + " 调用了 " + p.name + "（" + p.count + " 次），但本 IIFE 分片未定义 —— 定义在 " + p.definedIn.join("、"));
+    }
+    console.error("\ncheck-imports: " + clientLeaks.length + " 处客户端跨 IIFE 裸调用");
+    process.exit(1);
+  }
+
   const total = engineExportNames(root).size;
   console.log("[imports] engine.js 的 " + total + " 个导出名，全部先导入后使用");
   console.log("[imports] 跨模块裸调用 0 处（模块级助手名全部有定义或导入）");
+  console.log("[imports] 客户端跨 IIFE 裸调用 0 处（src/client/contributions/*.js 均已隔离）");
   console.log("[imports] 相对路径断链 0 处（每个 ../ 都落在磁盘上）");
   console.log("[imports] 导入名对不上导出 0 处（相对模块的每个 {name} 都有对应 export）");
 }

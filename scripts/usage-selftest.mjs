@@ -6,7 +6,7 @@
  *       日/周/月/总四窗口与平台拆分、落盘后"重启"不重复计数。
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { appendFileSync, renameSync, mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -269,18 +269,30 @@ check("全失败为 0%，纯用量采样无成功率，重复读取不累加", (
   assert.deepEqual(m.usageDocument().health, health);
 });
 
-/* 9. 落盘 + 模拟重启：新模块实例重新导入，数字不变 */
+/* 9. 非计数事件只推进内存游标；flushUsage 后重启游标精确保留且不计入请求数 */
+const cursorStamp = new Date(Date.now() + 60_000).toISOString();
+const reqsBeforeSkip = m.usageDocument().windows.all.requests;
+m.recordUsageEvent({ ev: "attempt", at: new Date(Date.now() + 50_000).toISOString(), route: "workbuddy:wb1", model: "m-a" });
+m.recordUsageEvent({ ev: "route-skip", at: cursorStamp, route: "xiaohuanxiong", reason: "open-window-full" });
+check("非计数事件不计入请求数", () => {
+  assert.equal(m.usageDocument().windows.all.requests, reqsBeforeSkip);
+  assert.equal(m.usageDocument().ledger.cursor.routeLogLastAt, cursorStamp);
+});
+
+/* 10. 落盘 + 模拟重启：新模块实例重新导入，数字与游标不变 */
 m.flushUsage();
 check("flushUsage 落盘", () => {
   assert.equal(existsSync(join(home, ".dsh-pool-usage.json")), true);
   const raw = JSON.parse(readFileSync(join(home, ".dsh-pool-usage.json"), "utf8"));
   assert.equal(raw.version, 1);
+  assert.equal(raw.cursor.routeLogLastAt, cursorStamp);
   assert.ok(Object.keys(raw.days).length >= 2);
 });
 const beforeRestart = m.usageDocument().windows.all;
 const m2 = await import(usageModule + "?restart=1");
 const afterRestart = m2.usageDocument().windows.all;
 check("重启后不重复计数", () => {
+  assert.equal(m2.usageDocument().ledger.cursor.routeLogLastAt, cursorStamp);
   assert.deepEqual(m2.usageDocument().health, health);
   assert.deepEqual(m2.usageDocument().creditHistory, creditHistory);
   assert.equal(afterRestart.requests, beforeRestart.requests);
@@ -289,6 +301,67 @@ check("重启后不重复计数", () => {
   assert.equal(afterRestart.tokens.input, beforeRestart.tokens.input);
   assert.equal(afterRestart.tokens.total, beforeRestart.tokens.total);
   assert.equal(afterRestart.credits, beforeRestart.credits);
+});
+
+check("缓存快照隔离、修改后失效，轻量健康统计与完整面板一致", () => {
+  const original = m2.usageDocument();
+  const copy = m2.usageDocument();
+  copy.windows.all.platforms.find(p => p.models.length).models[0].tokens.input = -100;
+  copy.trend[0].tokens.total = -200;
+  assert.deepEqual(m2.usageDocument().windows, original.windows);
+  assert.deepEqual(m2.usageDocument().trend, original.trend);
+  m2.recordUsageEvent({ ev: "served", route: "constructor", model: "__proto__", at: now });
+  assert.equal(m2.usageDocument().windows.all.requests, original.windows.all.requests + 1);
+  const row = m2.usageDocument().windows.day.platforms.find(r => r.key === "constructor");
+  assert.equal(row.models[0].name, "__proto__");
+  assert.equal(row.models[0].served, 1);
+  assert.equal(Object.hasOwn(Object.prototype, "tokens"), false);
+  const last = new Date(Date.now() - 86400000).toISOString();
+  m2.recordUsageEvent({ ev: "served", route: "rename-me", at: last });
+  m2.usageDocument();
+  m2.registerPlatformMeta({ key: "rename-me", displayName: "新名称" });
+  assert.equal(m2.usageDocument().health.find(r => r.key === "rename-me").displayName, "新名称");
+  assert.deepEqual(m2.usageHealth(), m2.usageDocument().health);
+});
+
+const log = join(home, ".pool-route.log");
+const extra = (n, model) => JSON.stringify({
+  at: new Date(Date.parse(cursorStamp) + n).toISOString(), ev: "served", route: "rotate", model,
+}) + "\n";
+const count = mod => mod.usageDocument().windows.all.platforms.find(r => r.key === "rotate")?.served ?? 0;
+check("轮转补齐未读尾部，同毫秒的跨文件事件只计一次，损坏行与跨块 UTF-8 不干扰后续行", () => {
+  appendFileSync(log, extra(1, "旧"));
+  renameSync(log, log + ".1");
+  const large = extra(1, "中".repeat(48 * 1024));
+  writeFileSync(log, large + "{broken\n" + '{"at":"bad"}\n' + extra(2, "新").trimEnd());
+  assert.equal(count(m2), 2);
+  assert.equal(count(m2), 2);
+  appendFileSync(log, "\n");
+  assert.equal(count(m2), 3);
+  m2.flushUsage();
+});
+const m3 = await import(usageModule + "?restart=2");
+check("上海时间跨日后不沿用昨天的今日统计", () => {
+  const Clock = globalThis.Date;
+  const old = m3.usageDocument();
+  try {
+    const next = Clock.parse(old.today + "T16:00:00Z");
+    globalThis.Date = class extends Clock {
+      constructor(...args) { super(...(args.length ? args : [next])); }
+      static now() { return next; }
+    };
+    const after = m3.usageDocument();
+    assert.notEqual(after.today, old.today);
+    assert.equal(after.windows.day.from, after.today);
+    assert.equal(after.windows.all.requests, old.windows.all.requests);
+    assert.deepEqual(m3.usageHealth(), after.health);
+  } finally { globalThis.Date = Clock; }
+});
+check("重新启动读两份日志不会重复计数，后续追加可读", () => {
+  assert.equal(count(m3), 3);
+  appendFileSync(log, extra(3, "追加"));
+  assert.equal(count(m3), 4);
+  assert.deepEqual(m3.usageHealth(), m3.usageDocument().health);
 });
 
 console.log(JSON.stringify({

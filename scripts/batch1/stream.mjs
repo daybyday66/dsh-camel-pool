@@ -89,7 +89,7 @@ async function complete(shim, core, home) {
   }
 }
 
-async function disconnect(shim, core, terminal) {
+async function disconnect(shim, core, terminal, literal = false) {
   const key = terminal ? "after-done" : "interrupted";
   const { res, stream, signal, release, chunks } = await open(shim, core, key, "/chat/completions");
   // 截获断连的回收计时器，检验延时区间，显式推进回调，不等待真实的 15–30 秒。
@@ -103,6 +103,11 @@ async function disconnect(shim, core, terminal) {
     return nativeTimer(fn, delay, ...args);
   });
   try {
+    if (literal) {
+      const content = Buffer.from('data: {"choices":[{"delta":{"content":"文档中有 [DONE] 标记"}}]}\n\n');
+      stream.enqueue(content);
+      assert.deepEqual((await chunks.next()).value, content);
+    }
     if (terminal) {
       stream.enqueue(done);
       assert.deepEqual((await chunks.next()).value, done);
@@ -334,6 +339,40 @@ async function backupTiming(shim, core) {
       clock.mock.restore();
       releases.reverse().forEach(release => release());
     }
+  }
+}
+
+async function aggregateTail(shim, core, home) {
+  const usage = Buffer.from('data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2}}\n\n');
+  const quota = Buffer.from('data: {"error":{"message":"quota exceeded"}}\n\n');
+  for (const [key, frames, expected] of [
+    ["usage-tail", [first, usage, done], 200],
+    ["cut-tail", [first], 502],
+    ["quota-tail", [first, quota, done], 502],
+    ["error-tail", [first, Buffer.from('data: {"error":{"message":"offline"}}\n\n'), done], 502],
+    ["coalesced-tail", [Buffer.concat([first, quota, done])], 502],
+  ]) {
+    const release = core.registerPoolRoute({
+      ...route(key), fetch: () => new Response(new ReadableStream({
+        start(c) { for (const frame of frames) c.enqueue(frame); c.close(); },
+      })),
+    });
+    try {
+      const res = await post(shim, "/v1/chat/completions", { model: "hindsight-auto", stream: false });
+      const data = [];
+      for await (const chunk of res) data.push(chunk);
+      assert.equal(res.statusCode, expected, key);
+      const parsed = JSON.parse(Buffer.concat(data).toString());
+      if (expected === 200) assert.deepEqual(parsed.usage, { prompt_tokens: 7, completion_tokens: 2, total_tokens: 9 });
+      else assert.equal(parsed.error.type, "pool_stream_error");
+      const events = readFileSync(join(home, ".pool-route.log"), "utf8").trim().split("\n")
+        .map(line => JSON.parse(line)).filter(row => row.route === key);
+      assert.equal(events.filter(row => row.ev === "served").length, expected === 200 ? 1 : 0);
+      assert.equal(events.filter(row => row.ev === "route-fail").length, expected === 200 ? 0 : 1);
+      if (frames.includes(quota) || key === "coalesced-tail") {
+        assert.equal(core.breakerSnapshot().find(hit => hit.key === key)?.kind, "quota");
+      }
+    } finally { release(); }
   }
 }
 
@@ -629,6 +668,63 @@ async function traeThrottle(shim, core, limited) {
   }
 }
 
+async function combinedLimits(shim, core) {
+  const busy = { ...route("gate-a"), maxInflight: 1, maxOpens: 1, openWindowMs: 1800_000 };
+  const release = core.registerPoolRoute(busy);
+  const unlock = core.acquireRouteInflight(busy.key, 1);
+  const checkDelay = async (min, max) => {
+    const res = await post(shim);
+    const data = [];
+    for await (const chunk of res) data.push(chunk);
+    const doc = JSON.parse(Buffer.concat(data).toString());
+    const seconds = Number(res.headers["retry-after"]);
+    assert.equal(res.statusCode, 429);
+    assert.equal(seconds, doc.error.retryAfterSeconds);
+    assert.ok(seconds >= min && seconds <= max, String(seconds));
+    assert.doesNotMatch(JSON.stringify(doc), /fixture-private/);
+  };
+  try {
+    core.acquireRouteOpenWindow(busy.key, 1, busy.openWindowMs);
+    await checkDelay(1795, 1800); // 并发与半小时窗口叠加，不能误报 3 秒或截为 900 秒。
+    const other = core.registerPoolRoute({
+      ...route("gate-b"),
+      fetch: () => new Response('{"error":{"message":"fixture-private","type":"rate_limit_error"}}',
+        { status: 429, headers: { "retry-after": "180" } }),
+    });
+    try {
+      await checkDelay(175, 180); // 本次调用中刚被限流，错误原文不应回显。
+      await checkDelay(175, 180); // 已在冷却，初始顺序里只剩 gate-a。
+      core.noteRouteFailure(busy.key, "rate-limit", 90_000);
+      await checkDelay(175, 180); // 两路都冷却，gate-a 同时受半小时窗口约束。
+    } finally { other(); }
+  } finally { unlock(); release(); }
+}
+
+async function localWindowLimit(shim, core) {
+  const release = core.registerPoolRoute({
+    ...route("win-limit-test"),
+    maxOpens: 1,
+    openWindowMs: 60_000,
+    fetch: () => new Response(Buffer.concat([first, done]), { headers: { "content-type": "text/event-stream" } }),
+  });
+  try {
+    const okRes = await post(shim);
+    okRes.resume();
+    await once(okRes, "end");
+    assert.equal(okRes.statusCode, 200);
+    const limitedRes = await post(shim);
+    const parts = [];
+    for await (const chunk of limitedRes) parts.push(chunk);
+    const retryAfter = Number(limitedRes.headers["retry-after"]);
+    const body = JSON.parse(Buffer.concat(parts).toString("utf8"));
+    assert.equal(limitedRes.statusCode, 429);
+    assert.equal(body.error?.code, "local_window_full");
+    assert.ok(retryAfter > 0 && retryAfter <= 60, String(limitedRes.headers["retry-after"]));
+  } finally {
+    release();
+  }
+}
+
 export async function check({ home, core }) {
   const limited = "trae upstream (http 502): We're sorry, your requests have exceeded the rate limit. Please wait and try again later.";
   const upstreamKind = (message, type = "upstream", code = 502) =>
@@ -641,6 +737,8 @@ export async function check({ home, core }) {
   assert.equal(upstreamKind(limited, "upstream", 503), "upstream");
   const shim = JSON.parse(readFileSync(join(home, ".pool-shim.json"), "utf8"));
   await refusalScope(shim, core);
+  await localWindowLimit(shim, core);
+  await combinedLimits(shim, core);
   await traeThrottle(shim, core, limited);
   console.log("[batch1] model permission, ordinary 403, account restriction, retry-after, automatic fallback: PASS");
   await streamQuotaFrames(shim, core);
@@ -651,6 +749,7 @@ export async function check({ home, core }) {
   await complete(shim, core, home);
   await disconnect(shim, core, false);
   await disconnect(shim, core, true);
+  await disconnect(shim, core, false, true);
   await disconnectWithoutUpstreamSignal(shim, core, home);
   console.log("[batch1] downstream disconnect with independent upstream, rejected cancel and partial usage: PASS");
   await backpressure(shim, core);
@@ -663,6 +762,7 @@ export async function check({ home, core }) {
   console.log("[batch1] empty/invalid responses, late headers, bounded HTTP errors, coalesced SSE: PASS");
   await backupTiming(shim, core);
   await nonStreaming(shim, core);
+  await aggregateTail(shim, core, home);
   for (const phase of ["probe", "idle", "error", "aggregate"]) await streamLifecycle(shim, core, phase);
   console.log("[batch1] reader release on early switch, probe timeout, idle, read error and aggregate timeout: PASS");
   console.log("[batch1] drain, quota before/after first frame, hindsight-auto JSON: PASS");

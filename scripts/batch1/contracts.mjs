@@ -260,9 +260,9 @@ function anchors() {
     ROOT: "", path: { join: (_, file) => file },
     mustContain: capture("include"), mustNotContain: capture("exclude"), mustCount: capture("count"),
   }, { timeout: 1000 });
-  assert.equal(cases.length, 265);
+  assert.equal(cases.length, 268);
   const digest = createHash("sha256").update(JSON.stringify(cases.sort())).digest("hex");
-  assert.equal(digest, "b9959dc86e4ed29f04056cd1843417f2ada2bbe2a07c9ac427f35e066f7761da",
+  assert.equal(digest, "925c7092e5a9f9d41d48571867ce3bbf0dc386472b47e126d1bdf3981a2c40ae",
     "check-all literal contracts changed");
   const sources = new Map();
   for (const [type, file, needle, n] of cases) {
@@ -270,7 +270,7 @@ function anchors() {
     const count = sources.get(file).split(needle).length - 1;
     assert.ok(type === "include" ? count > 0 : count === (n ?? 0), file + " " + type + " " + needle);
   }
-  console.log("[batch1] check-all literals: 243 required, 19 forbidden, 3 counts PASS");
+  console.log("[batch1] check-all literals: 246 required, 19 forbidden, 3 counts PASS");
 }
 
 function walletExamples() {

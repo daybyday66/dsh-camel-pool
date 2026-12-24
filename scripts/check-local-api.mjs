@@ -35,12 +35,12 @@ const core = await import("../lib/shared/pool.js");
       routes: [
         { key: "a", displayName: "渠道 A", remaining: 1000.5, identity: { userId: SECRET }, expiryNote: SECRET },
         { key: "b", displayName: "渠道 B", remaining: 200, fallbackReason: "stale", error: SECRET },
-        { key: "c", displayName: "渠道 C", remaining: 0, fallbackReason: "empty" },
+        { key: "c", displayName: "渠道 C", remaining: 0, fallbackReason: "empty", windowWaitMs: 120_000 },
         { key: "d", displayName: "渠道 D", fallbackReason: "offline", error: SECRET },
         { key: "e", displayName: "渠道 E", syntheticBalance: true },
         { key: "f", displayName: "渠道 F", fallbackReason: "unknown" },
       ],
-      broken: [{ key: "a", kind: "quota", leftMs: 90_000, reason: SECRET }],
+      broken: [{ key: "a", kind: "quota", leftMs: 90_000, reason: SECRET }, { key: "c", kind: "quota", leftMs: 45_000 }],
     },
   }, [
     { key: "a", displayName: "渠道 A", served: 7, failed: 0, successRate: 100, days },
@@ -53,6 +53,7 @@ const core = await import("../lib/shared/pool.js");
     [["a", 1000.5, "ok"], ["b", 200, "stale"], ["c", 0, "empty"], ["d", null, "offline"], ["e", null, "unmetered"], ["f", null, "unknown"]]);
   assert.equal(doc.channels[0].cooldownUntil, "2026-12-23T08:01:30.000Z");
   assert.equal(doc.channels[1].cooldownUntil, null);
+  assert.equal(doc.channels[2].cooldownUntil, "2026-12-23T08:02:00.000Z");
   assert.deepEqual(Object.keys(doc.channels[0].health), ["served", "failed", "successRate", "days"]);
   assert.deepEqual(doc.channels[0].health.days[0], { date: "2026-12-17", served: 1, failed: 0 });
   assert.equal(doc.channels[1].health, null);
@@ -107,12 +108,12 @@ const runtime = (patch = {}) => writeFileSync(runtimeFile, JSON.stringify({
 }));
 
 const agents = new Map();
-let creditReads = 0;
+let creditReads = 0, modelReads = 0;
 const release = core.registerPoolRoute({
   key: "one", kind: "fixture", providerId: "one", channelId: "one", displayName: "渠道一", priority: 1,
   token: async () => SECRET, chatUrl: () => "http://127.0.0.1:1/x", fetch: () => { throw new Error("不应请求上游"); },
   hidden: () => [], credits: async () => { creditReads++; return { status: "signed-in", credits: { remaining: 100, total: 120 } }; },
-  models: () => [{ id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash", input: ["text"], contextWindow: 64000, maxTokens: 4096 }],
+  models: () => { modelReads++; return [{ id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash", input: ["text"], contextWindow: 64000, maxTokens: 4096 }]; },
 });
 const proxy = createPoolProxy({
   readPreferences: () => ({ poolEnabled: true }),
@@ -137,6 +138,7 @@ try {
   assert.equal(bridgeCalls.length, 0);
   ok("没有 Key、Key 错误、非本机来源一律拒绝，且不触达桥");
 
+  const beforeModels = modelReads;
   const quota = await call("GET", "/v1/quota");
   assert.equal(quota.status, 200);
   assert.deepEqual(quota.json.channels.map((c) => c.key), ["one"]);
@@ -146,7 +148,11 @@ try {
   assert.deepEqual([fresh.json.total, fresh.json.channels[0].balance], [100, 100]);
   assert.equal(creditReads, 1, "带参数也不能触发刷新");
   assert.deepEqual(type(await call("POST", "/v1/quota", { body: {} })), [405, "method_not_allowed"]);
-  ok("额度接口只读、只用缓存");
+  assert.equal(modelReads, beforeModels, "只读额度不应全量发现和排序模型");
+  const reference = await core.poolStatusDocument({ refresh: false });
+  const now = Date.now();
+  assert.deepEqual(quotaDocument(core.poolQuotaSnapshot(), [], now), quotaDocument(reference, [], now));
+  ok("额度接口只读缓存，跳过模型发现且结果与完整快照一致");
 
   const project = join(home, "项目");
   mkdirSync(project);

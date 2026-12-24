@@ -27,7 +27,10 @@ import {
   noteModelAccessDenied,
   noteContentRefusal,
   clearContentRefusal,
+  noteRouteServed,
   noteRouteSuccess,
+  routePerfSnapshot,
+  orderRoutesForGroup,
   breakerSnapshot,
   breakerReport,
   expiringToday,
@@ -38,6 +41,7 @@ import {
   openWindowStampsOf,
   poolLogPath,
   routeOpenWindows,
+  routeWindowWaitMs,
   seedRouteOpenWindowFromLog,
   parseRetryAfterMs,
   retryAfterFromText,
@@ -1088,6 +1092,33 @@ ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_
       else writeFileSync(logFile, prevLog, "utf8");
     }
   })());
+  ok("轮转日志恢复同毫秒多次开窗、重读幂等且可恢复账号暂停", (() => {
+    const key = "restore-both";
+    const log = poolLogPath();
+    const saved = fsExists(log) ? readFileSync(log) : null;
+    const t = Date.now() - 2000;
+    const row = ev => JSON.stringify({ at: new Date(t).toISOString(), ev, route: key, scope: "account-restricted" }) + "\n";
+    let stop;
+    try {
+      writeFileSync(log + ".1", row("attempt") + row("stream-quota"));
+      writeFileSync(log, row("attempt") + row("attempt"));
+      stop = registerPoolRoute({ ...fakeRoute(key, 0, { status: "ok" }), persistAccountRestriction: true });
+      seedRouteOpenWindowFromLog(key, 3600_000);
+      seedRouteOpenWindowFromLog(key, 3600_000);
+      return openWindowCountOf(key, 3600_000) === 3 && accountRestrictedLeftMs(key) > 0;
+    } finally {
+      clearBreakers(key);
+      stop?.();
+      rmSync(log + ".1", { force: true });
+      if (saved) writeFileSync(log, saved);
+      else rmSync(log, { force: true });
+    }
+  })());
+  ok("乱序、同毫秒与未来时间戳下按最晚瓶颈放行", (() => {
+    const plan = openWindowPlan({ stamps: [900, 820, 900, NaN, 1001, 500], now: 1000,
+      windows: [{ maxOpens: 2, windowMs: 120 }, { maxOpens: 3, windowMs: 300 }] });
+    return plan.action === "skip" && plan.retryAfterMs === 120 && plan.recent === 3;
+  })());
   ok("模型权限需要明确代码，普通鉴权不误判", reason("dumate", 403, { code: "model_access_denied" }) === "model-access" &&
     !reason("dumate", 403, { message: "无权访问" }) && !reason("dumate", 401, { code: "model_access_denied" }) &&
     !reason("dumate", 403, { kind: "session_dead", code: "model_access_denied" }));
@@ -2116,6 +2147,140 @@ if (failed > 0) {
   } finally {
     for (const remove of release) remove();
   }
+}
+
+// ── 深度优化回归：别名与跨模式解析 / 多窗口 retryAfterMs / 跨渠道健康度择优 / WMI 时区 ──
+{
+  const releaseTrae = registerPoolRoute({
+    ...fakeRoute("trae-alias-test", 1, { status: "signed-in", credits: { remaining: 50, total: 100 } }),
+    kind: "trae",
+    models: () => [
+      { id: "DeepSeek-V4-Pro-Official", name: "DeepSeek-V4-Pro", contextWindow: 128000, maxTokens: 16000, input: ["text"] },
+      { id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash", contextWindow: 128000, maxTokens: 16000, input: ["text"] },
+      { id: "dfmodel", name: "DeepSeek-Flash", contextWindow: 128000, maxTokens: 16000, input: ["text"] },
+      { id: "qmodel_latest", name: "Qwen4-Max", contextWindow: 128000, maxTokens: 16000, input: ["text"] },
+    ],
+  });
+  try {
+    ok("resolvePoolModelGroup 别名与大小写解析（merge=true）",
+      resolvePoolModelGroup("deepseek-v4.1-flash-1017", { merge: true })?.poolId === "deepseek-v4.1-flash" &&
+      resolvePoolModelGroup("dfmodel", { merge: true })?.poolId === "deepseek-v4.1-flash" &&
+      resolvePoolModelGroup("DeepSeek-V4.1-Flash", { merge: true })?.poolId === "deepseek-v4.1-flash" &&
+      resolvePoolModelGroup("qmodel_latest", { merge: true })?.poolId === "qwen4-max");
+    ok("resolvePoolModelGroup 别名与大小写解析（merge=false 回退合并组）",
+      resolvePoolModelGroup("deepseek-v4.1-flash-1017", { merge: false })?.poolId === "deepseek-v4.1-flash" &&
+      resolvePoolModelGroup("dfmodel", { merge: false })?.poolId === "deepseek-v4.1-flash" &&
+      resolvePoolModelGroup("DeepSeek-V4.1-Flash", { merge: false })?.poolId === "deepseek-v4.1-flash" &&
+      resolvePoolModelGroup("qmodel_latest", { merge: false })?.poolId === "qwen4-max");
+    const splitAlias = resolvePoolModelGroup("trae-alias-test/DeepSeek-V4-Pro-Official", { merge: true });
+    ok("拆分前缀别名在 merge=true 下精准回退单路由组（不误落合并组）",
+      splitAlias?.poolId === "trae-alias-test/deepseek-v4-pro" && splitAlias?.unmerged === true,
+      splitAlias?.poolId);
+    const directOrder = orderRoutesForGroup(resolvePoolModelGroup("deepseek-v4.1-flash", { merge: true }), { mutate: false });
+    ok("orderRoutesForGroup 与 orderedRoutesFor 结果一致",
+      directOrder.length > 0 && directOrder.map((x) => x.routeKey).join(",") === orderedRoutesFor("deepseek-v4.1-flash", { merge: true, mutate: false }).map((x) => x.routeKey).join(","));
+  } finally {
+    releaseTrae();
+  }
+
+  // 多窗口 openWindowPlan 取长窗真实 retryAfterMs，及状态文档条件透出 windowWaitMs。
+  const T1 = 1_800_050_000_000;
+  const multiPlan = openWindowPlan({
+    stamps: [T1 - 2_000, T1 - 10_000],
+    now: T1,
+    windows: [{ maxOpens: 1, windowMs: 12_000 }, { maxOpens: 2, windowMs: 3_600_000 }],
+  });
+  ok("多窗口满窗 retryAfterMs 取最长瓶颈窗口",
+    multiPlan.action === "skip" && multiPlan.windowMs === 3_600_000 && multiPlan.retryAfterMs === 3_590_000,
+    multiPlan);
+  const winRoute = {
+    ...fakeRoute("win-status-test", 2, { status: "signed-in", credits: { remaining: 50, total: 100 } }),
+    maxOpens: 1,
+    openWindowMs: 60_000,
+  };
+  const releaseWin = registerPoolRoute(winRoute);
+  try {
+    const docIdle = await poolStatusDocument({ refresh: false });
+    const rowIdle = docIdle.pool.routes.find((r) => r.key === "win-status-test");
+    ok("未满窗时状态文档不增加 windowWaitMs 字段", rowIdle && !Object.hasOwn(rowIdle, "windowWaitMs"), rowIdle);
+    acquireRouteOpenWindow("win-status-test", 1, 60_000);
+    const waitMs = routeWindowWaitMs(winRoute);
+    const docFull = await poolStatusDocument({ refresh: false });
+    const rowFull = docFull.pool.routes.find((r) => r.key === "win-status-test");
+    ok("满窗时 routeWindowWaitMs 与状态文档透出正数等待时间",
+      waitMs > 0 && rowFull?.windowWaitMs > 0, { waitMs, rowWait: rowFull?.windowWaitMs });
+  } finally {
+    releaseWin();
+  }
+
+  // 跨渠道同档健康度与响应头耗时择优（同 kind 仍保留注册序与 300 分滞回）。
+  const SAME_EXP = new Date(Date.now() + 20 * 86400_000).toISOString();
+  const perfSlow = registerPoolRoute({
+    ...fakeRoute("perf-slow", 1, { status: "signed-in", credits: { remaining: 100, total: 100, endTime: SAME_EXP } }),
+    kind: "perf-a",
+  });
+  const perfFast = registerPoolRoute({
+    ...fakeRoute("perf-fast", 1, { status: "signed-in", credits: { remaining: 100, total: 100, endTime: SAME_EXP } }),
+    kind: "perf-b",
+  });
+  const sameKindSlow = registerPoolRoute({
+    ...fakeRoute("same-slow", 1, { status: "signed-in", credits: { remaining: 100, total: 100, endTime: SAME_EXP } }),
+    kind: "perf-same",
+  });
+  const sameKindFast = registerPoolRoute({
+    ...fakeRoute("same-fast", 1, { status: "signed-in", credits: { remaining: 100, total: 100, endTime: SAME_EXP } }),
+    kind: "perf-same",
+  });
+  try {
+    await refreshPoolCredits({ force: true, only: ["perf-slow", "perf-fast", "same-slow", "same-fast"] });
+    for (let i = 0; i < 4; i += 1) {
+      noteRouteServed("perf-slow", 2500);
+      noteRouteServed("perf-fast", 300);
+      noteRouteServed("same-slow", 2500);
+      noteRouteServed("same-fast", 300);
+    }
+    const perfSnap = routePerfSnapshot("perf-fast");
+    ok("routePerfSnapshot 记录成功耗时与成功率",
+      perfSnap?.samples === 4 && perfSnap.avgHeaderMs === 300 && perfSnap.successRate === 100,
+      perfSnap);
+    const ranked = orderedRoutesFor(MODEL, { mutate: false }).map((x) => x.routeKey);
+    ok("跨渠道同档优先选择响应更快且更健康的路由",
+      ranked.indexOf("perf-fast") >= 0 && ranked.indexOf("perf-slow") >= 0 &&
+      ranked.indexOf("perf-fast") < ranked.indexOf("perf-slow"),
+      ranked);
+    ok("同渠道多槽位不受耗时影响，严格保留注册序",
+      ranked.indexOf("same-slow") >= 0 && ranked.indexOf("same-fast") >= 0 &&
+      ranked.indexOf("same-slow") < ranked.indexOf("same-fast"),
+      ranked);
+    const perfDoc = await poolStatusDocument({ refresh: false });
+    const fastRow = perfDoc.pool.routes.find((r) => r.key === "perf-fast");
+    ok("状态文档透出 avgHeaderMs", fastRow?.avgHeaderMs === 300, fastRow?.avgHeaderMs);
+  } finally {
+    perfSlow();
+    perfFast();
+    sameKindSlow();
+    sameKindFast();
+  }
+
+  // WorkBuddy WMI CIM_DATETIME 时区偏移（+480 三位分钟 / -0500 四位）契约验证。
+  const wbVariantsSrc = readFileSync(new URL("../lib/providers/workbuddy/variants-CnrmSn0Q.js", import.meta.url), "utf8");
+  const wmiReMatch = wbVariantsSrc.match(/\.match\((\/\([^)]+\)[^/]+\/)\)/);
+  ok("WorkBuddy WMI 正则支持三位分钟偏移（+480）",
+    wbVariantsSrc.includes("([+-]\\d{3,4})") && wbVariantsSrc.includes("wmicUnavailable"),
+    wmiReMatch?.[1]);
+  const wmiRe = /(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\.\d+([+-]\d{3,4})/;
+  const parseWmi = (line) => {
+    const m = line.match(wmiRe);
+    if (!m) return NaN;
+    const [, y, mo, d, h, mi, s, off] = m;
+    const offsetMinutes = off.length === 4
+      ? Number(off)
+      : (off[0] === "-" ? -1 : 1) * (Number(off.slice(1, 3)) * 60 + Number(off.slice(3, 5)));
+    return Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s)) - offsetMinutes * 60_000;
+  };
+  ok("WorkBuddy WMI +480 与 -0500 偏移准确换算为 UTC",
+    parseWmi("20261224230000.123456+480") === Date.UTC(2026, 11, 24, 15, 0, 0) &&
+    parseWmi("20261224230000.123456-0500") === Date.UTC(2026, 11, 25, 4, 0, 0));
 }
 
 if (failed > 0) {

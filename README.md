@@ -186,7 +186,7 @@ CodeArts 的每日签到 100 积分**当天 24:00 过期**，过期即归零。�
 
 ### 与内置渠道的差异（都是刻意的）
 
-- **不过白名单**：`shared/pool.js` 的 `CURATED_MODELS` 只点名了 26 个模型 id。自定义路由的模型名由用户自填，因此走一条合成 curated 条目的旁路（`tier: 5`），**不改写 `poolId`**——请求里的 `model` 就是用户填的原名。
+- **不过白名单**：`shared/pool.js` 的 `CURATED_MODELS` 只点名了 30 个模型 id。自定义路由的模型名由用户自填，因此走一条合成 curated 条目的旁路（`tier: 5`），**不改写 `poolId`**——请求里的 `model` 就是用户填的原名。
 - **没有签到、没有额度行**：它只是一条转发线路，「一键签到」对它报 `unsupported`，额度区不编造数字（上游没有余额接口时宁可不显示）。
 - **`priority: 5`**：排在 `qiniu`(-1) / `workbuddy`(0) / `trae`(1) / `qoder`(2) / `codearts`(3) 之后、`bailian`(9) 之前，即内置额度先用，自定义线路兜底。
 - **探活是本地合成的**：`channelOf()` 给它 `localOnly: true` 与空 `statusPath`，面板不发任何回环请求（否则会打到自己）；状态只看「Key 文件在不在」。
@@ -343,6 +343,12 @@ registerPoolRoute({
 
 接口 `GET /plugins/dsh-pool/status?refresh=1&route=<路由键>` 返回全池快照，仅强刷指定键。路由条目的 `expiry` 使用 ISO 时间，`expirySource` 说明来源，`expiryAmount` 仅在当前一笔金额可确认时存在。只有 `pool.supportsRouteRefresh` 为真时才显示单路刷新按钮。旧版客户端可继续省略 `route`。
 
+### 频控与重试
+
+遇到 HTTP 429 时，按响应头 `Retry-After` 提示的秒数等待。路由详情可查看频控倒计时和近期响应头耗时。多条路由受限时，等待时间以最早可能恢复的一条为准。并发已满时的 3 秒是建议复查间隔，实际释放时间取决于在途请求。刷新积分不会重置窗口。
+
+用量统计会增量读取当前日志和上一份轮转日志。非流式 `hindsight-auto` 请求如果遇到流中断或错误帧，会返回 HTTP 502 和 `pool_stream_error`，避免将不完整的回答当作成功结果。
+
 ## 安装与上线
 
 1. 准备带模型服务的 dsh。清单声明的宿主范围为 `>=0.1.7 <0.4.0`，Node.js 范围为 `^22.19.0 || >=24.0.0`。图形面板需要 dsh 的 Web 服务、React 和客户端插槽。无需预装渠道中心、独立渠道插件、代金券插件或全局 npm 包。
@@ -382,7 +388,7 @@ registerPoolRoute({
 | `total` | 总积分，共用同一余额的渠道只算一次 |
 | `channels[].balance` | 余额，读不到或不计余额时为 `null` |
 | `channels[].status` | `ok` 正常、`empty` 用完、`stale` 读取失败但有历史余额、`unknown` 能用但余额未知、`error` 读取失败、`offline` 未登录、`unmetered` 不计余额 |
-| `channels[].cooldownUntil` | 冷却结束时间，没有冷却时为 `null` |
+| `channels[].cooldownUntil` | 上游冷却与本地频控窗口中较晚的结束时间，没有限制时为 `null` |
 | `channels[].health` | 近 7 天的成功、失败次数和成功率，另有逐日明细，没有记录时为 `null` |
 
 **`/v1/delegate`**　把一件活派给 dsh，需要启用 dsh-nats-collab 和 ds-harness-remote 两个插件（前者靠后者开会话）。

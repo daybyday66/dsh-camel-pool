@@ -3,6 +3,26 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v85 · 1.0.45（2026-12-25）
+
+- **限流与恢复**　同一路由取并发、开窗和上游暂停中最长的等待时间，多条可用路由取最早的重试时间。自动选模不再对同一路由的每个模型重复记录满窗，混合限流响应只返回路由状态与排期。恢复长窗口和账号暂停时，按字节预算跨当前日志和上一份轮转日志取样，保留同毫秒多笔请求。
+- **流式转发**　按完整数据行识别终止标记，回答中出现 `[DONE]` 不会提前释放并发名额。非流式 `hindsight-auto` 能读取独立用量帧。缺少结束信号、上游中途报错或超时的聚合请求返回 `pool_stream_error`，不再把半截回答记作成功。
+- **账本与额度接口**　分块读日志，先补上一份再读当前文件，只提交完整行的偏移。复用未改变的统计结果，数据变化和上海时间跨日后重新计算。路由和模型名使用无原型字典。额度接口跳过模型发现，单独汇总近七日成功率。冷却结束时间同时考虑本地频控窗口。
+- **面板**　普通轮询中仍可点刷新此路由，相同路由只排一次，全量强刷合并待办。只有正在刷新的路由显示刷新中。后台不主动启动用量轮询请求。
+- **兼容性**　沿用账本 v1、既有配置、渠道和登录态。下列 12 月 24 日的池内核更新一并纳入本版。
+
+### 驼峰池深度优化（2026-12-24）
+
+根据路由日志与静态检查调整了下列行为。
+
+- **修复模型别名与大小写解析漏配（消除 `pool-empty` 402）**：`resolvePoolModelGroup` 改为走微任务级索引缓存并依次匹配精确 ID、大小写无关 ID、`canonicalId`、白名单 ID 与唯一候选 ID（拆分模式 `<routeKey>/<modelId>` 在 `merge: true` 下不剥斜杠，保留跨模式回退语义）。`deepseek-v4.1-flash-1017`、`dfmodel`、`qmodel_latest` 等变体均不再误报 402。
+- **消除本地并发/频控窗口占满引发的 502 重试风暴**：`openWindowPlan` 精确计算多窗口中瓶颈窗口的 `retryAfterMs`（导出 `routeWindowWaitMs`）；候选路由均因 `open-window-full`、`inflight-full` 或限流暂停时，返回 HTTP 429（`code: "local_window_full"`）并附带 `Retry-After` 秒数，不再跌落为无排期的 502。
+- **热路径 CPU 与 I/O 减负**：`resolvePoolModelGroup` 引入按拓扑代数失效的微任务索引缓存；`hindsightAutoOrder` 改为直接调用 `orderRoutesForGroup` 消除多模型重复合并；`route-skip` 同路由/原因/模型在 15 秒内节流去重并附 `suppressed` 计数；`usage.js` 将非计数事件（`attempt`/`route-skip` 等）的游标推进改为 `cursorDirty` 惰性落盘，显著减少 258KB 账本的全量序列化写盘。
+- **跨渠道同档健康度与响应头耗时择优**：新增 `noteRouteServed` 与 `routePerfSnapshot` 维护 16 样本成功环与 EWMA 响应头耗时；仅在到期时间与 `priority` 相同且渠道 `kind` 不同时按 500ms/10% 滞回带择优，同渠道多槽位严格保留注册序与 300 分滞回。
+- **面板可观测性增强**：路由行与模型候选 chip 在满窗等待时展示「频控等待」倒计时并接入到期自动补刷，路由展开详情展示 EWMA 响应耗时；无活跃满窗且无耗时样本的常规快照不增加额外字段。
+- **修复 WorkBuddy Windows WMI 时区解析与同步阻塞**：`processStartTimeMs` 修正为匹配三位分钟偏移（如 `+480`）与四位偏移并正确换算 UTC，遇到 `ENOENT` 时停用 `wmic` 调用；`isHeartbeatProcessAlive` 缓存进程启动时间 60 秒（上限 32 条）。
+- **静态门禁、脏文件与文档卫生**：`scripts/check-imports.mjs` 补齐数组解构识别并新增 `findClientPartLeaks` 跨 IIFE 裸调用检查（含 `--selftest` 负向断言）；清理仓库根目录遗留的 `.backup-20261210`、`.dsh-pool-usage.json`、`.dsh-unresolved`；修正 `lib/panel.js`、`lib/index.js`、`lib/providers/trae/index.js` 与 `README.md` 中过时的脚本名与白名单模型数量（30 个）。
+
 ## 未发布 · 自定义路由的余额探针（2026-12-24）
 
 背景：讯飞 AStudio 以 `kind: "custom"` 接入积分池后，面板与 `/v1/quota` 里这一行一直只有名字，没有余额（`balance: null`）。原因是 `custom-routes.js` 当初的判断——「自定义路由的上游不提供余额接口」，对中转站成立，但对「本机桌面客户端垫片」不成立：垫片只暴露 OpenAI 兼容的 `/chat/completions`，余额在客户端自己的账户接口上。原有渠道一条未动，只有显式声明了探针的自定义线路才会多出余额行。

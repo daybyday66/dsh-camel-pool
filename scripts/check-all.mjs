@@ -106,7 +106,7 @@ mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "co
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
 // ux-v65：Qoder 会话票（`drt-`）自续。缺任一条，会话一过期就只剩「等桌面 App」
 // 那条路 —— 而 `desktopClaimedBy` 规定同号只归一个槽位，第二个槽位永远等不到。
-const expectedPatch = "ux-v84";
+const expectedPatch = "ux-v85";
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "' + expectedPatch + '"', "内核版本标记已升 " + expectedPatch);
 // ux-v69：DSH 0.3.0-rc.1 plugins.bundle.config 统一配置入口
 mustContain(path.join(ROOT, "lib/client.js"), 'key: "dsh-camel-pool"', "plugins.bundle.config 统一配置入口在位");
@@ -237,7 +237,7 @@ mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v55 签到滚动
 // ux-v56：成功交付不再被误判成中断 —— 宿主读完 [DONE] 就关连接，
 // 旧判据让每次 served 200 都自造一次 15–30s 幽灵占槽，把 codearts（maxInflight=2）锁死。
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "let streamEnded = false;", "ux-v56 流完成标记在位");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'lineScanBuf.includes("[DONE]")', "ux-v56 终止块识别在位");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'streamEnded = quotaScanner.finished', "ux-v85 按完整 SSE 帧判断终止");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "inflightReleasePlan({", "ux-v56 归还算子已接入 finally");
 mustContain(path.join(ROOT, "lib/shared/pool.js"), "export function inflightReleasePlan(", "ux-v56 归还算子已导出");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v56 流已跑完（宿主读完就走）即使 abort 也立即归还", "ux-v56 成功交付断言在位");
@@ -368,6 +368,13 @@ mustContain(path.join(ROOT, "lib/channel-registry.js"), "export function normali
 mustContain(path.join(ROOT, "lib/channel-registry.js"), "if (kind === \"custom\" && customBaseUrl === undefined) return undefined;", "custom 条目缺 baseUrl 直接丢弃");
 mustContain(path.join(ROOT, "lib/channel-registry.js"), 'kind: "custom",', "channelOf 有 custom 支（否则 allChannels 过滤掉、面板无行）");
 mustContain(path.join(ROOT, "lib/panel.js"), "return probeCustomChannel(channel);", "custom 探活走本地合成（不打空 statusPath）");
+// custom 余额探针（2026-12-24）：probeCustomChannel 是 probeChannel 的提前返回分支，
+// **不走** normalizeChannel —— 探针原始文档（remaining/total）直接出去的话，前端读
+// credits.label/progress 全是 undefined，那一行仍然只显示「—」。所以这里必须自己调一次
+// creditsOf，且门禁只在「配好密钥 + 声明了探针」时才去问余额。
+mustContain(path.join(ROOT, "lib/panel.js"), 'credits = creditsOf("custom", balance, channel.id);', "custom 余额在面板侧就地归一化（否则前端拿不到 label）");
+mustContain(path.join(ROOT, "lib/panel.js"), "hasCustomCreditsProbe(channel)", "custom 只有声明了探针才问余额");
+mustContain(path.join(ROOT, "lib/panel.js"), 'if (kind === "custom") {', "creditsOf 有 custom 支");
 mustContain(path.join(ROOT, "lib/panel.js"), "await readBody(req)", "hub 端点仍走统一 readBody");
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export function createCustomRoute", "注册表条目 → 池路由的转换器在位");
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export async function refreshCustomModels", "面板「更新模型」有实现");

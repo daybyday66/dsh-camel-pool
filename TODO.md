@@ -1,18 +1,18 @@
 # 驼峰开发看板
 
-更新于 2026-12-24 · 工作区有未提交改动：Trae 改走 `/api/agent/v5/generate`（已真机可用）、Trae 超长会话本地压缩、小浣熊调用安全化（已热重载生效），都还没提交/同步 GitHub · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
+更新于 2026-12-25 · 1.0.45 / ux-v85 · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
 
 ## 下次从这里开始
 
-小浣熊账号级暂停到 2026-12-23 22:53（本地）自然到期。到期后先看 `~/.dsh/.pool-route.log` 有没有新的 `attempt:xiaohuanxiong`：应只有一笔、间隔 ≥12 秒、且不连续；同时 `GET http://127.0.0.1:5850/v1/quota` 里 xiaohuanxiong 的 `cooldownUntil` 已消失。然后按「正在做」第一条验收派活。
+打开 `lib/providers/pool/index.js` 的 `apply` 和 `src/client/contributions/pool-credits.js` 的 `useUsage`。若宿主提示待重启，先核对本机额度接口与模型列表是否为空，再在应用正常重开后复查。本次重载提示待重启时路由为空，冷启动后已恢复。首次查看用量时宿主多项请求一度超时，重试后正常，下一次冷启动可对照复查。不要据此断定特定渠道或插件是原因。
 
-Trae：`trae`/`trae2` 已在新通道上 `attempt → served 200`（热重载后 5 次全成），剩下重启桌面端复验一次并补 CHANGELOG 段。
+小浣熊的最小请求间隔、Trae 超长会话和新版通道、真实派活、灵犀选择器与面板交互按「正在做」各条继续观察。本轮未向真实渠道发推理请求，旧会话此前的适配器错误没有通过重发消息复验。
 
 以下是 ux-v83 留下的观察项。当天的签到积分用完后打开设置页 CodeArts，预期账号行只剩「套餐周期至 2027-01-03」。下次遇到断网时看积分池面板，预期刚启动、没有历史余额的路由标「连不上」，有历史余额的标「离线 · 时间」，下面都是中文原因；恢复网络后余额自动回来。再看 `.codearts-usage.json`：12-23 起用过 CodeArts 后，预期同时保留 12-22 和当天的记录。然后正常使用 CodeArts，查 `.pool-route.log`：连续两次 `stream-content_filter` 后应出现 `content-pause`，随后同一模型先走其他路由。
 
 ## 正在做
 
-- [ ] **自定义路由的余额探针（AStudio）**　2026-12-24 已实现并真机验证：新增 `lib/providers/pool/custom-credits.js`，按注册表条目的 `creditsProbe` 分派；目前只有 `astron`（讯飞 AStudio），读客户端 `<userdata>/astron-session.json` 拼四键 Cookie 打 `points/balance`。池侧 `createCustomRoute` 只在声明了探针时挂 `credits()`（不声明就与改动前逐字一致），面板侧 `probeCustomChannel` 改为 async、同样只有声明了探针才问余额。实测 `/v1/quota` 里 astudio 由 `balance: null` 变 `1308`，总额 17 165 → 18 577；面板 `probeChannel` 与池侧读数一致；`npm run check` 全绿。剩余：在桌面端积分池面板按一次刷新，确认 AStudio 那一行显示「1308 / 1400」与 2027-01-13 到期。
+- [x] **自定义路由- [x] **自定义路由的余额探针（AStudio）**　2026-12-24 已实现、真机验证并提交同步（`10a453a`）：新增 `lib/providers/pool/custom-credits.js`，按注册表条目的 `creditsProbe` 分派；目前只有 `astron`（讯飞 AStudio），读客户端 `<userdata>/astron-session.json` 拼四键 Cookie 打 `points/balance`。池侧 `createCustomRoute` 只在声明了探针时挂 `credits()`（不声明就与改动前逐字一致），面板侧 `probeCustomChannel` 改为 async、同样只有声明了探针才问余额。实测 `/v1/quota` 里 astudio 由 `balance: null` 变 `1308`，总额 17 165 → 18 577；`probeChannel` 真机返回 `credits.remaining=1308 / total=1400 / expiry=2027-01-13T17:44:02`，与池侧读数一致；`npm run check` 全绿；已热重载。剩余：在桌面端积分池面板按一次刷新，肉眼确认 AStudio 那一行显示「1308 / 1400」与 2027-01-13 到期（前端未改，按 `credits.label/progress/creditExpiry` 渲染）。
 
 - [ ] **Trae 超长会话 4026**　2026-12-24 已定位并修复：v5 是 fresh 请求（`history_id_list` 为空），内联 transcript 涨到约 180 万字符时上游返回 `4026: no consumed history prefix available for compaction`。现在发送前按预算压缩（默认 12 万字符，`DSH_TRAE_TRANSCRIPT_MAX_CHARS` 可调）：保留首条用户消息与最近尾部轮次，中段留 `...(earlier history compacted)...`；单轮超长消息保留头 60% + 尾 40%。`check-trae-inference.mjs` 新增压缩断言，9 组全 PASS；真机复测 90 轮/180 万字符由 502 变 200（1835ms），40k/120k system + 90 轮同样 200。剩余：重启桌面端让宿主加载新代码，再跑一次原来那类超大会话确认池日志里不再出现 4026。
 
@@ -30,6 +30,8 @@ Trae：`trae`/`trae2` 已在新通道上 `attempt → served 200`（热重载后
 - [ ] **渠道和模型列表**　WorkBuddy 槽位、错误分类、模型合并及排序已有离线断言，待宿主验收。本轮开始时工作区已干净。
 
 ## 验收
+
+1.0.45（ux-v85）在已安装目录用宿主 0.3.0-rc.5 依赖完成 23 项自检，含 10 个冷启动场景、308 条核心断言、125 条结构和客户端断言。独立安装包解包后同样通过；独立模式跳过真实 adapter、undici 和 Git 比对，这三项均在实际仓库中检查。
 
 1.0.43（ux-v83）：`npm run check` 在带与不带宿主 0.3.0-rc.4 依赖两种环境下均通过，`check:imports`、`check:structure` 通过。总额和进度条的新增断言在旧产物上失败，改后通过；另测了总额为 0、接口没给总额两种情况。本地预览页看过深色和浅色中文，窄窗口下没有溢出。桌面端（深色主题、真实数据）重启后已核对：版本 1.0.43、内核 ux-v83；账号行写「100 / 600」和进度条，后面是「100 积分 12-22 24:00 到期」「套餐周期至 2027-01-03」，与积分池一致；CodeArts「今日请求」重启前后均为 14。未做：浅色主题、签到积分用完后的账号行。
 
@@ -55,17 +57,17 @@ Trae：`trae`/`trae2` 已在新通道上 `attempt → served 200`（热重载后
 
 ## 灵感池
 
-- 按近期成功率和首字耗时选路。
-- ESLint `no-undef` 与 CI，防止再出现未定义调用。
 - 拆分 `forwardChat` 和 `PoolCreditsPanel`。
 - 自定义路由支持单独设置代理。
-- 文档清理：`panel.js`、`trae/index.js` 提到不存在的 `export-connect-credentials.mjs`；白名单数量实际 30，README 写 26、`lib/index.js` 注释写 22；精简 README。
+- 精简 README（过时脚本名 `export-connect-credentials.mjs` 与白名单数量 30 已于 2026-12-24 深度优化中修正）。
 - 渠道插件化（可选）。
 - 积分到期日历。
 - 启动后界面卡顿，待观察：12-22 21:26 重启后，约 5 分钟内点击和滚动要等几秒才刷新，后台服务进程在前两分钟用了约 90 秒 CPU，之后恢复。上一次重启没有这样，还不清楚是宿主、其他插件还是本插件引起。再出现时先记录是哪个进程在占 CPU，再逐个停用插件对照。
 - 新渠道候选和旧自定义渠道去留，等确定优先级后再安排。
 
 ## 最近完成
+
+- [x] 2026-12-25　**驼峰积分池 1.0.45**　已合并此轮前的工作区改动。轮转恢复、组合限流排期、用量聚合和额度接口、流式终止与单路刷新已实现并验证。重新打开桌面端后面板显示 ux-v85，额度与模型接口各连续检查 12 次，读数稳定。提交和远端同步以 Git 记录为准。
 
 - [x] 2026-12-22　**桌面核对与修复**　1.0.39 / ux-v79 已实现并通过离线验收。桌面端核对 ux-v78 后修复 CodeArts 账本重启清空、零点到期误写成明天、缓存命中率重复计算、已登录渠道的误导警告。重启后在桌面端核对生效，并在 1.0.40 / ux-v80 补上认证页冷启动超时、隐形昵称和健康度截断三处，ux-v80 已在桌面端核对生效。核对时遇到断网，1.0.41 / ux-v81 把提示改成中文，桌面端已加载核对，真实断网未测。1.0.42 / ux-v82 修正 CodeArts 设置页的到期日，1.0.43 / ux-v83 补上总额和进度条，桌面端已加载核对。见[发布记录](./CHANGELOG.md)。
 
@@ -74,5 +76,3 @@ Trae：`trae`/`trae2` 已在新通道上 `attempt → served 200`（热重载后
 - [x] 2026-12-22　**稳定性六项**　1.0.37 / ux-v77 已实现并通过离线验收。内容拒答按「路由 + 模型」暂停（2 次起，3 分钟后升到 5 分钟）、POST 只在确定没发出时重试且默认不接管全局 `fetch`、同步脚本不再覆盖远端并限定 `main` 与推前自检、补回默认思考档、流内额度错误按帧解析、Trae 429 只读核验。见[发布记录](./CHANGELOG.md)。桌面端已随 ux-v78 加载，真实拒答场景待出现。
 
 - [x] 2026-12-22　**Trae 渠道恢复**　1.0.36 / ux-v76 已实现、验证、提交并同步。旧 `/api/agent/v3/llm_utils_chat` 仍可用，根因是池把 16 位 OAuth 注册设备号直接用作推理端 `X-Device-Id` 触发上游伪限流 4011；新增 `traeInferenceDeviceId(userId)` 派生稳定 15 位标识，保留认证设备/密钥与续期链路。新增 `scripts/check-trae-inference.mjs` 并接入 `npm run check`；直调客户端与重启宿主后的池入口（`trae`/`trae2`）均 `attempt → served` 返回 `OK` 与 `[DONE]`。
-
-- [x] 2026-12-22　**WPS 灵犀并入积分池**　1.0.35 / ux-v75 已实现并验证。新增 `lib/providers/lingxi/index.js`（stdio JSON-RPC 桥 → OpenAI SSE，`lingxi-max` / `lingxi-pro`），接线注册表、HOOKED_PROVIDERS、refreshChannel、panel 卡片/签到归一化与 `mergedModelGroups` 白名单旁路。修了三个真机问题：订阅结束只有顶级通知（否则 180s 空闲超时）、重复登录 `ResourceConflict 40901`（同 sid 复用登录态）、每轮新开会话避免上下文串轮。真机池代理回环流式 / 非流式聚合 / 未知模型均符合预期。

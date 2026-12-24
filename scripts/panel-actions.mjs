@@ -1,7 +1,7 @@
 // 驱动真实面板按钮和挂载回调。剪贴板、时钟、接口均在客户端 VM 内模拟。
 export async function checkPanelActions({ sandbox, reactMock, render, renderSidebar, nodes, textOf, byClass, ok }) {
   const doc = {
-    provider: "dsh-pool", patch: "ux-v84", credits: { total: 125, accounts: [] },
+    provider: "dsh-pool", patch: "ux-v85", credits: { total: 125, accounts: [] },
     pool: { routes: [{ key: "alpha", remaining: 125 }, { key: "beta", remaining: 125, includedInTotal: false }] },
     models: [{ id: "model-a", name: "测试模型", routes: ["alpha", "beta"] }],
   };
@@ -255,6 +255,26 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
   button("刷新此路由").props.onClick();
   await tick();
   ok("点按单路刷新仅请求对应路由", calls.length === 1 && calls[0] === "/plugins/dsh-pool/status?refresh=1&route=alpha", calls);
+  const previousFetch = sandbox.fetch;
+  const hold = Promise.withResolvers();
+  calls.length = 0;
+  sandbox.fetch = async url => {
+    if (!url.includes("/status")) return previousFetch(url);
+    calls.push(url);
+    return calls.length === 1 ? hold.promise : reply(result);
+  };
+  const poll = [...pending.values()].find(timer => timer.ms === 120000);
+  poll.fn();
+  await tick();
+  const refreshOne = button("刷新此路由");
+  ok("自动轮询不会禁用单路刷新", refreshOne && !refreshOne.props.disabled);
+  refreshOne.props.onClick();
+  refreshOne.props.onClick();
+  hold.resolve(reply(result));
+  await tick();
+  ok("轮询期间的同路连点只补一次，避免全池强刷", calls.join(",") ===
+    "/plugins/dsh-pool/status,/plugins/dsh-pool/status?refresh=1&route=alpha", calls);
+  sandbox.fetch = previousFetch;
   button("查看积分包").props.onClick();
   const packs = byClass(draw(), "dcp-row").map(textOf);
   ok("按路由精确筛选，同名异时分包升序显示", packs.length === 2 && packs[0].includes("12-31 23:45") &&
