@@ -99,6 +99,11 @@
 		checkinAll: '一键签到',
 		checkinBusy: '签到中…',
 		checkinDone: '已提交领取',
+		verifyTitle: '小浣熊 · 安全验证',
+		verifyHint: '验证通过后自动领取，若出现拼图或滑块，请按提示完成。',
+		verifyFail: '未完成小浣熊验证，可重试一键签到或在商汤小浣熊领取。',
+		verifyCancel: '取消验证',
+		verifyPending: '确认到账中…',
 		checkinFailed: '签到失败',
 		checkinHint: '自动签到由宿主在打开界面时幂等领取，这里可手动补领',
 		autoCheckin: '自动签到',
@@ -142,6 +147,10 @@
 		lowCredit: '偏低',
 		probing: '探测中',
 		routeError: '不可用',
+		routeAuthExpired: '登录已失效',
+		routeAuthExpiredText: '登录凭证已失效，请重新登录',
+		routeAuthAttn: '登录已失效，需重新登录',
+		routeRelogin: '重新登录',
 		routeOffline: '连不上',
 		routeOfflineText: '{reason}，稍后自动重试',
 		netTimeout: '请求超时',
@@ -420,6 +429,11 @@
 		checkinAll: 'Check in all',
 		checkinBusy: 'Checking in…',
 		checkinDone: 'Submitted',
+		verifyTitle: 'Raccoon · Security verification',
+		verifyHint: 'Points are claimed after verification. Complete any challenge shown here.',
+		verifyFail: 'Verification incomplete. Retry check-in or claim in Raccoon.',
+		verifyCancel: 'Cancel verification',
+		verifyPending: 'Confirming points…',
 		checkinFailed: 'Failed',
 		checkinHint: 'Host claims idempotently on open; use this for a manual retry',
 		autoCheckin: 'Auto check-in',
@@ -463,6 +477,10 @@
 		lowCredit: 'Low',
 		probing: 'Probing',
 		routeError: 'Unavailable',
+		routeAuthExpired: 'Session expired',
+		routeAuthExpiredText: 'Sign-in expired, please log in again',
+		routeAuthAttn: 'Session expired',
+		routeRelogin: 'Sign in again',
 		routeOffline: 'Unreachable',
 		routeOfflineText: '{reason}; will retry automatically',
 		netTimeout: 'Request timed out',
@@ -1096,7 +1114,7 @@
 		const stop = () => clearTimeout(to);
 		ctrl.signal.addEventListener('abort', stop, { once: true });
 		try {
-		const r = await fetch(POOL_CHECKIN_PATH, { method: 'POST', credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal });
+		const r = await fetch(POOL_CHECKIN_PATH, { method: 'POST', credentials: 'same-origin', headers: { accept: 'application/json', 'x-camel-interactive': '1' }, signal: ctrl.signal });
 		const body = await r.json().catch(() => undefined);
 		return { ok: r.ok, status: r.status, body };
 		} finally {
@@ -1505,6 +1523,66 @@
 			return react.createElement('span', { className: 'dcp-warn' }, String(props.kind || '') + ' ' + duration);
 		}
 
+		// 仅在用户点击一键签到且领取预检成功时挂载。第三方 SDK 在不透明来源的 iframe
+		// 中运行，不能读取宿主 DOM、凭据或挑战编号。只使用 SDK 返回的真实验证参数。
+		function RaccoonVerification({ challenge, onVerified, t = safeT(), inline = false }) {
+			const frame = react.useRef(null);
+			const [sending, setSending] = react.useState(false);
+			react.useEffect(() => {
+				const ctrl = new AbortController();
+				let submitted = false;
+				let stopped = false;
+				const end = result => {
+					if (stopped) return;
+					stopped = true;
+					onVerified(result);
+				};
+				let timer = setTimeout(() => end(), 15000);
+				const receive = async e => {
+					if (stopped || submitted || e.origin !== 'null' || !frame.current ||
+						e.source !== frame.current.contentWindow || e.data?.type !== 'camel-raccoon') return;
+					if (e.data.event === 'error') return end();
+					if (e.data.event === 'ready') {
+						clearTimeout(timer);
+						timer = setTimeout(() => end(), 100000);
+						return;
+					}
+					const param = e.data.param;
+					if (e.data.event !== 'verify' || typeof param !== 'string' || !param || param.length > 32768) return;
+					submitted = true;
+					setSending(true);
+					clearTimeout(timer);
+					timer = setTimeout(() => ctrl.abort(), 26000);
+					let result;
+					try {
+						const res = await fetch(POOL_CHECKIN_PATH + '/xiaohuanxiong', {
+							method: 'POST', credentials: 'same-origin', signal: ctrl.signal,
+							headers: { 'content-type': 'application/json', 'x-camel-interactive': '1' },
+							body: JSON.stringify({ action: 'complete', challengeId: challenge.challengeId, captchaParam: param }),
+						});
+						if (res.ok) result = await res.json();
+					} catch { /* 网络中断后不自行重放领取 */ }
+					if (stopped) return;
+					const ok = result?.state === 'claimed' || result?.state === 'done';
+					frame.current?.contentWindow?.postMessage({ type: 'camel-result', ok }, '*');
+					end(result);
+				};
+				window.addEventListener('message', receive);
+				return () => {
+					stopped = true;
+					clearTimeout(timer);
+					ctrl.abort();
+					window.removeEventListener('message', receive);
+				};
+			}, [challenge.challengeId]);
+			return h('section', { className: 'dcp-verify', style: inline ? { position: 'relative', minHeight: 440 } : undefined, role: 'dialog', 'aria-label': t('verifyTitle') },
+				h('div', { className: 'dcp-head' },
+					h('strong', { className: 'dcp-head__title' }, t('verifyTitle')),
+					h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: sending, onClick: () => onVerified() }, t('verifyCancel'))),
+				h('div', { className: 'dcp-verify__hint', role: 'status' }, t(sending ? 'verifyPending' : 'verifyHint')),
+				h('iframe', { ref: frame, title: t('verifyTitle'), sandbox: 'allow-scripts', referrerPolicy: 'no-referrer', src: '/plugins/dsh-connect/xiaohuanxiong/verify' }));
+		}
+
 		function PoolCreditsPanel(props) {
 		const t = safeT(props && props.t);
 		const st = usePool(true);
@@ -1513,6 +1591,7 @@
 		const usagePane = useUsage(inUsage);
 		const onClose = typeof props.onClose === 'function' ? props.onClose : () => {};
 		const [claim, setClaim] = react.useState('idle');
+		const [challenge, setChallenge] = react.useState(null);
 		const [toast, setToast] = react.useState(null);
 		const [copied, setCopied] = react.useState(false);
 		const [expanded, setExpanded] = react.useState(false);
@@ -1605,6 +1684,27 @@
 			setAddNote(undefined);
 			if (!next) { setFieldError(''); loginRunIdRef.current += 1; listRevision.current += 1; setAddListBusy(false); setAddBusy(''); }
 			if (next === true) void addReload();
+		};
+		const reloginTabOf = (r) => {
+			const k = String((r && r.kind) || '').toLowerCase();
+			if (k === 'workbuddy' || k === 'trae' || k === 'codearts' || k === 'doubao' || k === 'qoder') return k;
+			return '';
+		};
+		const openReloginForRoute = (r) => {
+			const tab = reloginTabOf(r);
+			if (!tab) return;
+			setView('overview');
+			setAddTab(tab);
+			setFieldError('');
+			setAddNote(undefined);
+			setAddOpen(true);
+			void addReload();
+			later(() => {
+				try {
+					const el = typeof document !== 'undefined' ? document.querySelector('.dcp-add') : null;
+					el?.scrollIntoView?.({ block: 'nearest' });
+				} catch {}
+			}, 0);
 		};
 		const addLogin = (channel, options) => {
 			const spec = loginSpec(channel, options);
@@ -1849,7 +1949,7 @@
 		};
 
 		const onCheckin = async () => {
-		if (claimLock.current) return;
+		if (claimLock.current || challenge) return;
 		claimLock.current = new AbortController();
 		if (claimTimerRef.current !== null) { cancelLater(claimTimerRef.current); claimTimerRef.current = null; }
 		setClaim('busy');
@@ -1859,6 +1959,12 @@
 		setClaim(r.ok ? 'done' : 'failed');
 		const sum = r && r.body && r.body.summary ? r.body.summary : null;
 		const resRows = r && r.body && Array.isArray(r.body.results) ? r.body.results : [];
+		if (!r.ok || !sum || !Array.isArray(r.body?.results)) throw new Error(t('checkinFailed'));
+		const pending = resRows.find(x => x?.id === 'xiaohuanxiong' && x.state === 'manual' && x.challengeId);
+		if (pending && sum) {
+			setChallenge({ challengeId: pending.challengeId, rows: resRows, sum });
+			showToast(null);
+		}
 		const stateLabel = (state) => {
 			if (state === 'signed-out') return t('checkinState_signed_out');
 			const key = 'checkinState_' + String(state || 'failed');
@@ -1870,7 +1976,6 @@
 			const detail = x.note || x.message;
 			return name + ': ' + label + (detail ? '（' + String(detail) + '）' : '');
 		}).join('\n');
-		if (sum) {
 		const claimedCnt = Number(sum.claimed) || 0;
 		const doneCnt = Number(sum.done) || 0;
 		const manualCnt = Number(sum.manual) || 0;
@@ -1882,10 +1987,7 @@
 			+ (unavailableCnt > 0 ? t('checkinSummaryUnavailable', { unavailable: unavailableCnt }) : '')
 			+ (failedCnt > 0 ? t('checkinSummaryFail', { failed: failedCnt }) : '');
 		const ttl = (manualCnt > 0 || unavailableCnt > 0 || failedCnt > 0) ? 9000 : 6000;
-		showToast({ ok: r.ok && failedCnt === 0, text: msg, title: notes }, ttl);
-		} else {
-		showToast({ ok: r.ok, text: r.ok ? t('checkinDone') : t('checkinFailed'), title: notes }, 6000);
-		}
+		if (!pending) showToast({ ok: r.ok && failedCnt === 0 && manualCnt === 0 && unavailableCnt === 0, text: msg, title: notes }, ttl);
 		later(() => { void loadPool(true); }, 1500);
 		} catch (e) {
 		if (!panelAlive.current) return;
@@ -1895,6 +1997,25 @@
 		claimLock.current = null;
 		}
 		claimTimerRef.current = later(() => { claimTimerRef.current = null; setClaim('idle'); }, 5000);
+		};
+		const finishVerification = result => {
+			if (!panelAlive.current || !challenge) return;
+			const ok = result?.state === 'claimed' || result?.state === 'done';
+			const sum = challenge.sum;
+			const msg = t('checkinSummary', {
+				claimed: (Number(sum.claimed) || 0) + (result?.state === 'claimed' ? 1 : 0),
+				done: (Number(sum.done) || 0) + (result?.state === 'done' ? 1 : 0),
+			});
+			const detail = result?.note || (ok ? t('verifyTitle').split(' · ')[0] + ' · ' + t('checkinState_done') : t('verifyFail'));
+			const rest = challenge.rows.filter(x => x && x.id !== 'xiaohuanxiong')
+				.map(x => (x.displayName || x.id) + ' · ' + t('checkinState_' + String(x.state).replace('-', '_')) + (x.note ? ' · ' + x.note : ''));
+			const manual = Math.max(0, (Number(sum.manual) || 0) - 1);
+			const summary = msg + (manual ? t('checkinSummaryManual', { manual }) : '')
+				+ (sum.unavailable ? t('checkinSummaryUnavailable', sum) : '') + (sum.failed ? t('checkinSummaryFail', sum) : '');
+			setChallenge(null);
+			setClaim('idle');
+			showToast({ ok: ok && !sum.failed && !manual && !sum.unavailable, text: detail + ' · ' + summary, title: [detail, ...rest].join('\n') }, 9500);
+			if (ok) void loadPool(true, 'xiaohuanxiong');
 		};
 		const onCopyModelId = (mId) => {
 			void copyText(mId).then((ok) => {
@@ -2055,7 +2176,21 @@
 		if (el && typeof el.focus === 'function') el.focus();
 		}
 		};
-		const overviewAlert = broken.length > 0 || caAlert;
+		const authBrokenRoutes = routes.filter((r) => {
+			if (!r || !r.key || r.key === 'codearts' || !r.error) return false;
+			const cleanErr = cleanErrorText(r.error);
+			return cleanErr !== '' && netIssue(cleanErr) === '' && authIssue(cleanErr) !== '';
+		});
+		const authBrokenRows = authBrokenRoutes.map((r) => {
+			const rk = String(r.key);
+			const nm = String(r.displayName || rk);
+			const cleanErr = cleanErrorText(r.error);
+			const canRelogin = reloginTabOf(r) !== '';
+			return attnRow('auth:' + rk, 'err', nm, t('routeAuthAttn'),
+				canRelogin ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => openReloginForRoute(r) }, t('routeRelogin')) : null,
+				cleanErr || undefined);
+		});
+		const overviewAlert = broken.length > 0 || caAlert || authBrokenRoutes.length > 0;
 		const tabs = h('div', { className: 'dcp-tabs', role: 'tablist', 'aria-labelledby': 'dcp-title' },
 			...tabList.map(([k, label], idx) => h('button', {
 				key: k, type: 'button', role: 'tab', id: 'dcp-tab-' + k,
@@ -2217,8 +2352,8 @@
 				brokenRest > 0 ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--ghost dcp-btn--sm', 'aria-expanded': attnOpen ? 'true' : 'false', onClick: () => setAttnOpen(v => !v) },
 					attnOpen ? t('showLess') : t('attnMore', { count: brokenRest })) : null,
 				h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm dcp-btn--end', disabled: brkBusy !== '', onClick: () => void onResetBreaker('') }, t('breakerClearAll'))) : null);
-		const attention = !codeartsRow && !breakerBar ? null
-			: h('section', { className: 'dcp-attn', 'aria-label': t('attnTitle') }, codeartsRow, breakerBar);
+		const attention = !codeartsRow && authBrokenRows.length === 0 && !breakerBar ? null
+			: h('section', { className: 'dcp-attn', 'aria-label': t('attnTitle') }, codeartsRow, authBrokenRows, breakerBar);
 		// 有可选模型且未报告异常的路由可能不提供余额。缺少读数不代表余额为零。
 		const listedWithoutBalance = r => Number(r?.modelCount) > 0 && !r.fallbackReason && !r.signedOut && !r.creditsUnknown && !r.error;
 		const filteredRoutes = routes.filter((r) => {
@@ -2253,8 +2388,11 @@
 		const remain = routeRemaining(r);
 		const hasNum = Number.isFinite(remain);
 		const err = r && r.error;
+		const cleanErr = err ? cleanErrorText(err) : '';
 		// 连不上上游和「未登录」「不可用」是两回事：账号没问题，网络恢复后会自己好。
-		const unreachable = Boolean(err) && netIssue(err) !== '';
+		const unreachable = Boolean(cleanErr) && netIssue(cleanErr) !== '';
+		const authBroken = Boolean(cleanErr) && !unreachable && authIssue(cleanErr) !== '';
+		const canRelogin = authBroken && reloginTabOf(r) !== '';
 		const brk = brokenByKey.get(rKey);
 		const blocked = deniedModels.get(rKey);
 		const refused = refusedModels.get(rKey);
@@ -2288,9 +2426,10 @@
 			!brk && Number(r?.windowWaitMs) > 0 ? h('span', { key: 'wl', className: 'dcp-tag dcp-tag--warn', title: t('windowLimit') }, t('windowLimit') + ' · ', h(BreakerCountdown, { leftMs: r.windowWaitMs, fetchedAt: st.at, kind: t('windowLimit'), format: t })) : null,
 			blocked ? tag('denied', '', t('deniedModels', { count: blocked.length }), blocked.join(' / ')) : null,
 			refused ? tag('refused', '', t('pausedModels', { count: refused.length }), refused.join(' / ')) : null,
-			offline ? tag('off', 'warn', t('fallback_offline')) : null,
-			unreachable ? (r.stale === true ? null : tag('er', 'warn', t('routeOffline'), String(err)))
-				: err ? tag('er', 'err', t('routeError'), String(err)) : (unknownCredits ? tag('uk', '', t('routeCreditsUnknown'), t('routeCreditsUnknownHint')) : (low ? tag('lw', 'warn', t('lowCredit')) : null)),
+			offline && !authBroken ? tag('off', 'warn', t('fallback_offline')) : null,
+			unreachable ? (r.stale === true ? null : tag('er', 'warn', t('routeOffline'), cleanErr))
+				: authBroken ? tag('er', 'err', t('routeAuthExpired'), cleanErr)
+				: cleanErr ? tag('er', 'err', t('routeError'), cleanErr) : (unknownCredits ? tag('uk', '', t('routeCreditsUnknown'), t('routeCreditsUnknownHint')) : (low ? tag('lw', 'warn', t('lowCredit')) : null)),
 			sameAccountKeys[rKey] !== undefined
 				? tag('sa', '', t(r.includedInTotal ? 'countedOnce' : 'sameAccount'), t('sameAccountHint', { keys: sameAccountKeys[rKey].join(' / ') })) : null,
 			hasNum && r.includedInTotal === false ? tag('omit', '', t('excludedBalance')) : null,
@@ -2313,7 +2452,7 @@
 					hasNum ? h('span', { className: 'dcp-row__num' }, fmt(remain), Number.isFinite(totalN) && totalN > 0 ? h('span', { className: 'dcp-row__of' }, ' / ' + fmt(totalN)) : null)
 						: h('span', { className: 'dcp-row__num dcp-row__num--off' }, r?.syntheticBalance && !r.fallbackReason ? t('unlimitedQuota') : (listedWithoutBalance(r) ? t('routeNoReading') : '—'))),
 				expLabel || tags.length > 0 ? h('span', { className: 'dcp-route-card__info' }, expLabel ? h('span', { className: expiry.urgent ? 'dcp-warn' : undefined, title: expiry.title }, expLabel) : null, ...tags) : null,
-				err ? h('span', { className: 'dcp-route-card__error' + (unreachable ? ' dcp-warn' : ''), title: String(err) }, unreachable ? t('routeOfflineText', { reason: netText(err, t) }) : String(err)) : null),
+				cleanErr ? h('span', { className: 'dcp-route-card__error' + (unreachable ? ' dcp-warn' : ''), title: cleanErr }, unreachable ? t('routeOfflineText', { reason: netText(cleanErr, t) }) : (authBroken ? t('routeAuthExpiredText') : cleanErr)) : null),
 			chevron(isRouteOpen)),
 			isRouteOpen ? h('div', { className: 'dcp-route-card__detail' },
 				h('span', null, t('models', { count: Number(r && r.modelCount) || 0 })),
@@ -2325,7 +2464,9 @@
 				showExpiry && !expiry ? h('span', { className: 'dcp-route-card__wide' }, t('expiryUnknown')) : null,
 				noteText ? h('span', { className: 'dcp-route-card__wide' }, noteText) : null,
 				policyText ? h('span', { className: 'dcp-route-card__wide' }, policyText) : null,
-				(doc?.pool?.supportsRouteRefresh === true || hasPacks || brk) ? h('div', { className: 'dcp-route-card__actions' },
+				(doc?.pool?.supportsRouteRefresh === true || hasPacks || brk || canRelogin) ? h('div', { className: 'dcp-route-card__actions' },
+					canRelogin ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm dcp-btn--solid',
+						onClick: () => openReloginForRoute(r) }, t('routeRelogin')) : null,
 					doc?.pool?.supportsRouteRefresh === true ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm',
 						disabled: st.refreshingRoute === '*' || st.refreshingRoute === rKey,
 						'aria-busy': st.refreshingRoute === rKey ? 'true' : 'false',
@@ -2636,6 +2777,7 @@
 		head, tabs, inUsage ? null : live,
 		react.createElement('div', { key: view, className: 'dcp-body', id: 'dcp-tabpanel', role: 'tabpanel', 'aria-busy': (inUsage ? usagePane.busy : st.busy) ? 'true' : 'false', 'aria-labelledby': 'dcp-tab-' + view }, body),
 		toastBar,
+		challenge ? h(RaccoonVerification, { key: challenge.challengeId, challenge, onVerified: finishVerification, t }) : null,
 		);
 		}
 
@@ -2873,6 +3015,7 @@
 		console.error('[dsh-camel-pool] 自动最高档锚点注册失败（不影响其余功能）：', error);
 		}
 		}
+		exports.RaccoonVerification = RaccoonVerification;
 		exports.apply = apply;
 		exports.inject = inject;
 		exports.name = name;

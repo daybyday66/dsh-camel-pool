@@ -112,7 +112,7 @@ function paths({ ctx, routes, registry }) {
     "dsh-connect/codearts": "status checkin",
     "dsh-connect/doubao": "status login checkin",
     "dsh-connect/dumate": "status checkin",
-    "dsh-connect/xiaohuanxiong": "status checkin",
+    "dsh-connect/xiaohuanxiong": "status checkin verify",
     "dsh-connect/lingxi": "status checkin",
     "dsh-pool": "status breakers codearts-oauth codearts-queue",
     "dsh-trae-connect": "status checkin keepalive login",
@@ -262,7 +262,7 @@ function anchors() {
   }, { timeout: 1000 });
   assert.equal(cases.length, 268);
   const digest = createHash("sha256").update(JSON.stringify(cases.sort())).digest("hex");
-  assert.equal(digest, "21c0c1e5a63b642265b4071724c2f9e4f3354e9a32ad1ebd9cabb090b4e7457e",
+  assert.equal(digest, "d2b24a80479c1c61ab426aec72e3b89dfc7f2643657b447cec2cc5d90e9b8072",
     "check-all literal contracts changed");
   const sources = new Map();
   for (const [type, file, needle, n] of cases) {

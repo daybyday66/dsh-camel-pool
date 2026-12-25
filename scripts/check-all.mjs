@@ -106,7 +106,7 @@ mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "co
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "structuredFailureKind", "池侧读结构化错误体");
 // ux-v65：Qoder 会话票（`drt-`）自续。缺任一条，会话一过期就只剩「等桌面 App」
 // 那条路 —— 而 `desktopClaimedBy` 规定同号只归一个槽位，第二个槽位永远等不到。
-const expectedPatch = "ux-v87";
+const expectedPatch = "ux-v89";
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "' + expectedPatch + '"', "内核版本标记已升 " + expectedPatch);
 // ux-v69：DSH 0.3.0-rc.1 plugins.bundle.config 统一配置入口
 mustContain(path.join(ROOT, "lib/client.js"), 'key: "dsh-camel-pool"', "plugins.bundle.config 统一配置入口在位");
@@ -375,7 +375,7 @@ mustContain(path.join(ROOT, "lib/panel.js"), "return probeCustomChannel(channel)
 mustContain(path.join(ROOT, "lib/panel.js"), 'credits = creditsOf("custom", balance, channel.id);', "custom 余额在面板侧就地归一化（否则前端拿不到 label）");
 mustContain(path.join(ROOT, "lib/panel.js"), "hasCustomCreditsProbe(channel)", "custom 只有声明了探针才问余额");
 mustContain(path.join(ROOT, "lib/panel.js"), 'if (kind === "custom") {', "creditsOf 有 custom 支");
-mustContain(path.join(ROOT, "lib/panel.js"), "await readBody(req)", "hub 端点仍走统一 readBody");
+mustContain(path.join(ROOT, "lib/shared/http.js"), "await readBody(req)", "面板和领取回调共用有界 JSON 读取");
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export function createCustomRoute", "注册表条目 → 池路由的转换器在位");
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export async function refreshCustomModels", "面板「更新模型」有实现");
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "await registerCustomRoutes({ readPreferences, ctx, logger: ctx.logger, signal: shutdown.signal, addDisposer });", "start() 里真的调用了自定义路由装载");

@@ -423,7 +423,8 @@ for (const [needle, label] of [
 ]) {
   ok(`client anchor: ${label}`, clientJs.includes(needle));
 }
-ok("panel.js readBody settled guard", panelJs.includes("let settled = false;") && panelJs.includes("body read timeout"));
+const sharedHttp = fs.readFileSync(path.join(ROOT, "lib/shared/http.js"), "utf8");
+ok("shared readBody settled guard", panelJs.includes("readJsonBody(req, res)") && sharedHttp.includes("let settled = false;") && sharedHttp.includes("body read timeout"));
 ok("index.js runTraeExport settled guard", indexJs.includes("let settled = false;"));
 
 if (failed > 0) {

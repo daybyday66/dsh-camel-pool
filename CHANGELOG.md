@@ -3,6 +3,20 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v89 · 1.0.49（2026-12-25）
+
+- **WorkBuddy 401 响应式续期与误分类修复**：`classifyUpstreamError` 将 HTTP 401 归为 `session_dead`（不再落成 `client`/400）；`WorkBuddyCredentialStore` 新增 `forceRefresh()`（单飞、同步占位防并发竞态、已轮换跳过、失败 60s 冷却且绝不回退旧 token）；在余额探测、池路由额度、`fetchCatalog`、签到与回环 shim 对话（`chatCompletions`）全链路接入 `withAuthRetry`/401 自动续期并单次重试；登录成功即时清熔断并强刷单路余额。
+- **HTML 错误页净化**：`lib/shared/http.js` 新增并导出 `stripHtmlSummary`，`safeMessage` 与 WorkBuddy `readEnvelope`/`envelopeError` 及 `lib/shared/pool.js` 均不再向前端泄漏 OpenResty 原始 HTML 标签。
+- **Windows 国区版本探测与热路径优化**：`installedCnApp()` 支持读取 `~/.workbuddy/last-launch.json`；`repairToolPairing` 由 $O(M \times T)$ 改为 $O(M + T)$（预建 `answeredToolIds`）；`chatCompletions` 补齐 `releaseAbort()` 清理防止监听器残留；`pool.js` 遇到 401/`session_dead` 时不再保留旧正余额（`stale: false, signedOut: true`）并清理粘性 latch；`forwardChat` 将 `sanitizeForwardBody` 提到路由重试循环之外，避免多路切换重复扫描大体积消息。
+- **面板鉴权失活告警与一键重登**：`src/client/shared/net-error.js` 新增 `cleanErrorText` 与 `authIssue`；概览「需要处理」横幅与路由卡片均识别非 CodeArts 渠道登录失效，将原始 HTML 收敛为中文提示并提供「重新登录」快捷入口（复用现有 `AUTH_PATH` 与平台页签，不新增白名单外路由）。
+- **回归测试**：新增 `scripts/check-workbuddy-auth.mjs`（10 项断言）并并入 `npm run check`。
+
+## 补丁 ux-v88 · 1.0.48（2026-12-25）
+
+- DuMate 个人版按当前登录账号获取短期应用票据，余额、签到和模型请求可脱离桌面进程。按本地模型目录筛选可选项，保留显式回环配置和旧版兼容路径。
+- 一键签到在小浣熊可领取时启动官方安全验证，按服务端回执确认积分。需要交互时在驼峰面板内完成。自动刷新不弹窗，取消或验证失败不计作已签。
+- 合并并发取票、领取预检和余额请求，切换账号、跨日或领取到账时更新状态。超时后仅查询确认，不重复提交。
+
 ## 补丁 ux-v87 · 1.0.47（2026-12-25）
 
 - **排查并修复「已签 7」假阳性误报**：确认此前 7 条 `done` 为 `workbuddy1`、`workbuddy2`、`trae`、`trae2`、`codearts`、`dumate`、`lingxi`；其中 `dumate`（仅调本地 `quota_overview?ignoreLoginBonus=false` 且兜底硬返回 `done`）与 `lingxi`（把当日 `period_key === todayKey && status === "claimable"` 误判为已领）为假阳性，`xiaohuanxiong` 返回 `manual`、`astudio`（`kind: "custom"`）返回 `unsupported` 被旧 Toast 静默省略。

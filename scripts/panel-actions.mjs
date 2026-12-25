@@ -1,7 +1,7 @@
 // 驱动真实面板按钮和挂载回调。剪贴板、时钟、接口均在客户端 VM 内模拟。
 export async function checkPanelActions({ sandbox, reactMock, render, renderSidebar, nodes, textOf, byClass, ok }) {
   const doc = {
-    provider: "dsh-pool", patch: "ux-v87", credits: { total: 125, accounts: [] },
+    provider: "dsh-pool", patch: "ux-v88", credits: { total: 125, accounts: [] },
     pool: { routes: [{ key: "alpha", remaining: 125 }, { key: "beta", remaining: 125, includedInTotal: false }] },
     models: [{ id: "model-a", name: "测试模型", routes: ["alpha", "beta"] }],
   };
@@ -463,6 +463,22 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
     toastTitle.includes("WorkBuddy 账号 1: 已签") && toastTitle.includes("WPS 灵犀: 新领")
     && toastTitle.includes("商汤小浣熊: 需手动") && toastTitle.includes("百度搭子: 未响应"),
     toastTitle);
+  let interactive = false;
+  sandbox.fetch = async (url, init) => {
+    if (!url.includes("/checkin")) return reply(doc);
+    interactive = init.headers["x-camel-interactive"] === "1";
+    return reply({
+      summary: { claimed: 2, done: 3, manual: 1, unavailable: 0, failed: 0 },
+      results: [{ id: "xiaohuanxiong", state: "manual", challengeId: "local-test" }],
+    });
+  };
+  checkinBtn.props.onClick();
+  await tick();
+  const verify = nodes(draw()).find(n => n.props?.challenge?.challengeId === "local-test");
+  ok("点击签到后才挂载小浣熊验证，预检不报成功", interactive && !!verify && !toast());
+  verify?.props.onVerified({ state: "claimed", note: "小浣熊已到账 +300 积分" });
+  await tick();
+  ok("验证完成后刷新小浣熊，汇总只增加一笔新领", toast().includes("已到账 +300") && toast().includes("新领 3") && !toast().includes("需手动"), toast());
   closeToast();
   sandbox.Date = originalDate;
 }

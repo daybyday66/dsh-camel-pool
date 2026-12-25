@@ -923,6 +923,8 @@
 		function HubPanel(props) {
 			const { t, status, setStatus, reload, loadError, busy, section } = props;
 			const [claim, setClaim] = react.useState("idle");
+			const [challenge, setChallenge] = react.useState(null);
+			const checkinLock = react.useRef(false);
 			const [busyId, setBusyId] = react.useState(undefined);
 			const [note, setNote] = react.useState(undefined);
 			const [patchBusy, setPatchBusy] = react.useState(false);
@@ -946,14 +948,15 @@
 			const prefs = status === undefined ? undefined : status.preferences;
 
 			const onCheckinAll = async () => {
-				if (claim === "busy") return;
+				if (checkinLock.current || challenge) return;
+				checkinLock.current = true;
 				if (claimResetTimer.current !== null) { clearTimeout(claimResetTimer.current); claimResetTimer.current = null; }
 				setClaim("busy");
 				setNote(undefined);
 				try {
 					const response = await fetchWithTimeout(CHECKIN_PATH, {
 						method: "POST",
-						headers: { accept: "application/json" },
+						headers: { accept: "application/json", "x-camel-interactive": "1" },
 					}, 30000);
 					const body = await response.json().catch(() => undefined);
 					if (!aliveRef.current) return;
@@ -968,13 +971,16 @@
 						for (const result of body.results) next = mergeClaim(next, result);
 						return { ...prev, channels: next, summary: { ...prev.summary } };
 					});
+					const pending = body.results.find(x => x?.id === "xiaohuanxiong" && x.state === "manual" && x.challengeId);
 					setClaim("done");
-					reload();
+					if (pending) setChallenge(pending);
+					else reload();
 				} catch (error) {
 					if (!aliveRef.current) return;
 					setClaim("failed");
 					failed("checkinFailed", plainError(error));
 				} finally {
+					checkinLock.current = false;
 					if (aliveRef.current) {
 						claimResetTimer.current = setTimeout(() => { if (aliveRef.current) setClaim("idle"); }, 4000);
 					}
@@ -982,18 +988,26 @@
 			};
 
 			const onCheckinOne = async (row) => {
-				if (busyId !== undefined) return;
+				if (checkinLock.current || challenge) return;
+				checkinLock.current = true;
 				setBusyId(row.id);
 				setNote(undefined);
 				try {
 					const response = await fetchWithTimeout(`${CHECKIN_PATH}/${encodeURIComponent(row.id)}`, {
 						method: "POST",
 						headers: { accept: "application/json" },
+						...(row.kind === "xiaohuanxiong" ? {
+							headers: { accept: "application/json", "content-type": "application/json", "x-camel-interactive": "1" },
+							body: JSON.stringify({ action: "prepare" }),
+						} : {}),
 					}, 25000);
 					const body = await response.json().catch(() => undefined);
 					if (!aliveRef.current) return;
 					if (!response.ok) {
 						failed("checkinFailed", (body && (body.message || body.error)) || `HTTP ${response.status}`);
+					} else if (body?.challengeId && body.id === "xiaohuanxiong") {
+						setChallenge(body);
+						return;
 					} else if (body !== undefined) {
 						setStatus((prev) => (prev === undefined ? prev : { ...prev, channels: mergeClaim(prev.channels, body) }));
 					}
@@ -1001,6 +1015,7 @@
 				} catch (error) {
 					if (aliveRef.current) failed("checkinFailed", plainError(error));
 				} finally {
+					checkinLock.current = false;
 					if (aliveRef.current) setBusyId(undefined);
 				}
 			};
@@ -1177,6 +1192,17 @@
 				className: view === id ? "dshc-seg__btn dshc-seg__btn--on" : "dshc-seg__btn", onClick: () => setView(id),
 			}, label);
 
+			if (challenge) return h(poolCreditsClient.RaccoonVerification, {
+				challenge, inline: true,
+				onVerified: result => {
+					if (!aliveRef.current) return;
+					setChallenge(null);
+					if (result?.state !== "done" && result?.state !== "claimed") {
+						setNote(result?.note || t("checkinVerificationIncomplete"));
+					}
+					reload();
+				},
+			});
 			return h("div", { className: "dshc-surface dshc-hub" },
 				h("div", { className: "dshc-head" },
 					section !== undefined ? null : h("div", { className: "dshc-seg", role: "tablist", "aria-label": t("panelTitle") },
@@ -1313,6 +1339,7 @@
 			checkinClaimed: "✓ 已领取",
 			checkinDone: "✓ 已签到",
 			checkinManual: "去 App 领取",
+			checkinVerificationIncomplete: "验证未完成，请重试或在小浣熊领取。",
 			checkinUnsupported: "不适用",
 			checkinUnavailable: "无签到活动",
 			checkinUnknown: "签到状态未知",
@@ -1440,6 +1467,7 @@
 			checkinClaimed: "✓ Claimed",
 			checkinDone: "✓ Checked in",
 			checkinManual: "Claim in App",
+			checkinVerificationIncomplete: "Verification incomplete. Retry or claim in Raccoon.",
 			checkinUnsupported: "not applicable",
 			checkinUnavailable: "no campaign",
 			checkinUnknown: "check-in state unknown",
