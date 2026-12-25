@@ -1,10 +1,10 @@
 # 驼峰开发看板
 
-更新于 2026-12-25 · 1.0.49 / ux-v89 · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
+更新于 2026-12-25 · 1.0.50 / ux-v90 · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
 
 ## 下次从这里开始
 
-本机源码已更新至 1.0.49（ux-v89）。`workbuddy2` 实测服务端会话已撤销（HTTP 401 / `12153` / `invalid_grant: session revoked`），需在重新加载后的驼峰面板「需要处理」或 `WorkBuddy 账号 2` 卡片点「重新登录」扫码恢复。DuMate 个人版在关闭桌面进程后已通过余额查询与真实流式转发，仍需核对当前桌面窗口加载新版后的展示。
+本机源码已更新至 1.0.50（ux-v90）。`workbuddy1` 实测余额已对齐官网（`2,808.98 / 4,511`），小浣熊实测 `6,373 / 7,800`（8 个有效包，最早未耗尽包 `2026-12-30` 到期）。`workbuddy2` 服务端会话已撤销（HTTP 401 / `12153` / `invalid_grant: session revoked`），需在重新加载后的驼峰面板「需要处理」或 `WorkBuddy 账号 2` 卡片点「重新登录」扫码恢复。DuMate 个人版在关闭桌面进程后已通过余额查询与真实流式转发，仍需核对当前桌面窗口加载新版后的展示。
 
 1. 小浣熊今天已领取。下次可领取时，在「概览」点「一键签到」，按需在验证窗口使用「继续验证」。检查领取回执与余额更新。若受限，检查 `lib/providers/xiaohuanxiong/verification.js` 和 `src/client/contributions/pool-credits.js`，保留宿主隔离及官方验证流程。
 2. 核对 `/v1/quota` 与面板中 `bailian` 是否在冷启动后自动补挂（预期 10 条路由，无多余重复）。
@@ -78,6 +78,8 @@
 
 ## 最近完成
 
+- [x] 2026-12-25　**驼峰积分池 1.0.50（ux-v90）**　修复 WorkBuddy 与小浣熊积分总量误显为余量问题：WorkBuddy 读 `*Precise` 小数、自动翻页、分离 `remain`/`capacity` 并合并并发账单请求（真机 `workbuddy1` = `2,808.98 / 4,511`）；小浣熊改查 `type=income` 账单、解析「有效期 N 年/月/天」、FIFO 分配余量并取 `remain > 0` 最早到期（真机 `6,373 / 7,800`，最早 `2026-12-30`）；池内核 `extractCredits()` 补分包容量兜底；灵犀分包补 `size`/`packageName`；路由卡新增剩余百分比提示与 2px 进度条。
+
 - [x] 2026-12-25　**驼峰积分池 1.0.49（ux-v89）**　定位并修复 `workbuddy2` 报错被放大问题（服务端返回 401 / `12153: session revoked`）：补齐 `classifyUpstreamError(401)`→`session_dead`、HTML 错误页摘要净化（`stripHtmlSummary` / `cleanErrorText`）、`WorkBuddyCredentialStore.forceRefresh()` 同步单飞续期与全链路 401 单次重试、登录成功清熔断、`installedCnApp()` Windows 版本探测、`repairToolPairing` $O(M+T)$、`releaseAbort()` 清理、`pool.js` 鉴权失活不保留 stale 余额、`forwardChat` 清洗外提，以及面板鉴权告警横幅与一键重登入口。新增 `scripts/check-workbuddy-auth.mjs`（10 项全绿）。
 
 - [x] 2026-12-25　**驼峰积分池 1.0.48（ux-v88）本地实现**　DuMate 个人版云端取票、余额与模型筛选，桌面进程关闭后经独立积分池代理实测 qwen3.8-flash 返回 HTTP 200、OK 及完整结束帧。小浣熊设置和概览接入官方验证并确认到账，改进请求去重、跨日和账号切换。宿主 0.3.0-rc.5 与安装包 npm run check、构建一致性、导入自检、verify:gate 和 verify:authless 通过。独立包跳过的宿主适配器、undici 和 Git 索引检查已在本机仓库补测。未重启桌面端，未提交或发布。
@@ -85,5 +87,3 @@
 - [x] 2026-12-25　**驼峰积分池 1.0.47（ux-v87）**　排查确认「已签 7」含 `dumate` 与 `lingxi` 两处假阳性，`xiaohuanxiong`（`manual`）与 `astudio`（`custom`）被旧 Toast 静默省略。已修复 WPS 灵犀判定并实测 `+100`、接入百度搭子 AES-256-GCM Cookie 双端签到（含 `dumate-version`）并实测 `+500`、为讯飞 AStudio 新增自定义签到探针并实测 `+100`、收紧商汤小浣熊状态判定（保持 `manual-required` 不绕过验证码），并补齐面板 Toast 分项计数与逐渠道悬停明细。
 
 - [x] 2026-12-25　**驼峰积分池 1.0.46（ux-v86）**　完成适配器同步注册、并行预热、重载交接、`credentials` 晚到补挂修复、空档位过滤、用量归档标记、面板首屏与用量瞬态重试/切页复位及停机 `listModels` 保护。独立/宿主双环境 23 项自检、13 个冷启动场景、在线 12 次稳定探测、9 渠道 + 合并 `Flash Max` 真实推理及旧会话独立宿主回放全部通过。已打包并提交同步至 GitHub；重开桌面端后可核对 `bailian` 自动补挂与首屏体验。
-
-- [x] 2026-12-25　**驼峰积分池 1.0.45**　已合并此轮前的工作区改动。轮转恢复、组合限流排期、用量聚合和额度接口、流式终止与单路刷新已实现并验证。重新打开桌面端后面板显示 ux-v85，额度与模型接口各连续检查 12 次，读数稳定。提交和远端同步以 Git 记录为准。

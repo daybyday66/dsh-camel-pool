@@ -1846,7 +1846,7 @@
 		if (g === undefined) { g = { sample: a, count: 0, remain: 0, size: 0, hasSize: false, earliestMs: Number.isFinite(ms) ? ms : undefined }; byKey.set(key, g); out.push(g); }
 		g.count += 1;
 		const rem = accountRemain(a); if (Number.isFinite(rem)) g.remain += rem;
-		const sz = Number(a && a.size); if (Number.isFinite(sz)) { g.size += sz; g.hasSize = true; }
+		const sz = Number(a && (a.size ?? a.total)); if (Number.isFinite(sz)) { g.size += sz; g.hasSize = true; }
 		}
 		return out.sort((a, b) => (a.earliestMs ?? Infinity) - (b.earliestMs ?? Infinity));
 		})();
@@ -2449,8 +2449,15 @@
 			h('span', { className: 'dcp-route-card__main' },
 				h('span', { className: 'dcp-route-card__line' },
 					h('span', { className: 'dcp-row__name', title: name }, name),
-					hasNum ? h('span', { className: 'dcp-row__num' }, fmt(remain), Number.isFinite(totalN) && totalN > 0 ? h('span', { className: 'dcp-row__of' }, ' / ' + fmt(totalN)) : null)
+					hasNum ? h('span', {
+						className: 'dcp-row__num',
+						title: !r.syntheticBalance && Number.isFinite(totalN) && totalN > 0
+							? '剩余 ' + Math.round(Math.max(0, Math.min(100, (remain / totalN) * 1000))) / 10 + '%（' + fmt(remain) + ' / ' + fmt(totalN) + '）'
+							: undefined,
+					}, fmt(remain), Number.isFinite(totalN) && totalN > 0 ? h('span', { className: 'dcp-row__of' }, ' / ' + fmt(totalN)) : null)
 						: h('span', { className: 'dcp-row__num dcp-row__num--off' }, r?.syntheticBalance && !r.fallbackReason ? t('unlimitedQuota') : (listedWithoutBalance(r) ? t('routeNoReading') : '—'))),
+				!r.syntheticBalance && hasNum && Number.isFinite(totalN) && totalN > 0 ? h('span', { className: 'dcp-route-card__bar', 'aria-hidden': 'true' },
+					h('span', { className: 'dcp-route-card__barfill' + (low ? ' dcp-route-card__barfill--warn' : ''), style: { width: Math.max(0, Math.min(100, Math.round((remain / totalN) * 1000) / 10)) + '%' } })) : null,
 				expLabel || tags.length > 0 ? h('span', { className: 'dcp-route-card__info' }, expLabel ? h('span', { className: expiry.urgent ? 'dcp-warn' : undefined, title: expiry.title }, expLabel) : null, ...tags) : null,
 				cleanErr ? h('span', { className: 'dcp-route-card__error' + (unreachable ? ' dcp-warn' : ''), title: cleanErr }, unreachable ? t('routeOfflineText', { reason: netText(cleanErr, t) }) : (authBroken ? t('routeAuthExpiredText') : cleanErr)) : null),
 			chevron(isRouteOpen)),

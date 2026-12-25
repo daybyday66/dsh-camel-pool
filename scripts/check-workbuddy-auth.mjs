@@ -19,8 +19,12 @@ const {
   O: classifyUpstreamError,
   b: WorkBuddyCredentialStore,
   _: WorkBuddyCatalog,
+  D: WorkBuddyUpstreamClient,
   isWorkBuddyAuthError,
 } = await import("../lib/providers/workbuddy/variants-CnrmSn0Q.js");
+const { formatBalance: formatXhxBalance, parseGrantExpiryMs } = await import("../lib/providers/xiaohuanxiong/index.js");
+const { formatLingxiCredits } = await import("../lib/providers/lingxi/index.js");
+const { resolveCreditExpiry } = await import("../lib/shared/credit-expiry.js");
 const { createWorkBuddyShim } = await import("../lib/providers/workbuddy/index.js");
 const {
   registerPoolRoute,
@@ -313,6 +317,106 @@ try {
   assert.match(clientCode, /function authIssue\(/);
   assert.match(clientCode, /openReloginForRoute/);
   ok("client cleanErrorText / authIssue / plainError and relogin wiring");
+
+  // 8. WorkBuddy precise decimals + capacity + pool extractCredits fallback
+  const wbTotalRoute = "wb-total-fallback-test";
+  registerPoolRoute({
+    key: wbTotalRoute,
+    kind: "workbuddy",
+    providerId: wbTotalRoute,
+    channelId: wbTotalRoute,
+    displayName: "WB Total",
+    chatUrl: () => "http://127.0.0.1:1/v1/chat/completions",
+    token: () => "t",
+    models: () => [],
+    credits: async () => ({
+      credits: {
+        total: 2808.98,
+        accounts: [
+          { packageName: "Base", remain: 0, size: 500 },
+          { packageName: "Bonus", remain: 2808.98, size: 4011 },
+        ],
+      },
+    }),
+  });
+  try {
+    await refreshPoolCredits({ force: true, only: [wbTotalRoute] });
+    const c = poolRouteCredits(wbTotalRoute);
+    assert.equal(c?.remaining, 2808.98);
+    assert.equal(c?.total, 4511);
+    ok("pool extractCredits derives total capacity from package sizes when only total=remain is passed");
+  } finally {
+    unregisterPoolRoute(wbTotalRoute);
+  }
+
+  // 8b. WorkBuddy explicit { remain, total } preserves capacity even when packages omit sizes
+  const wbExplicitRoute = "wb-explicit-total-test";
+  registerPoolRoute({
+    key: wbExplicitRoute,
+    kind: "workbuddy",
+    providerId: wbExplicitRoute,
+    channelId: wbExplicitRoute,
+    displayName: "WB Explicit",
+    chatUrl: () => "http://127.0.0.1:1/v1/chat/completions",
+    token: () => "t",
+    models: () => [],
+    credits: async () => ({
+      credits: { remain: 2808.98, total: 4511, accounts: [{ remain: 2808.98 }] },
+    }),
+  });
+  try {
+    await refreshPoolCredits({ force: true, only: [wbExplicitRoute] });
+    const c = poolRouteCredits(wbExplicitRoute);
+    assert.equal(c?.remaining, 2808.98);
+    assert.equal(c?.total, 4511);
+    ok("pool extractCredits keeps explicit remain/total separate");
+  } finally {
+    unregisterPoolRoute(wbExplicitRoute);
+  }
+
+  // 9. Xiaohuanxiong type=income bills: expiry parsing, active total, FIFO allocation, earliest active expiry
+  const fixedNow = Date.parse("2026-12-25T10:00:00+08:00");
+  const xhxDoc = { data: { available_points: 6373, daily_points: 373, reward_points: 6000, total_chargeable_points: 6373 } };
+  const xhxBills = {
+    items: [
+      { biz_type: "daily_grant", event_name: "每日积分领取", points: 300, grant_at: "2026-12-25T00:00:00+08:00", expire_at: "2026-12-31T23:59:59+08:00" },
+      { biz_type: "daily_grant", event_name: "每日积分发放", points: 300, grant_at: "2026-12-24T00:00:00+08:00", expire_at: "2026-12-30T23:59:59+08:00" },
+      { biz_type: "daily_grant", event_name: "每日积分发放", points: 300, grant_at: "2026-12-19T00:00:00+08:00", expire_at: "2026-12-25T23:59:59+08:00" },
+      { biz_type: "daily_grant", event_name: "已过期包", points: 300, grant_at: "2026-12-15T00:00:00+08:00", expire_at: "2026-12-21T23:59:59+08:00" },
+      { biz_type: "reward_grant", event_name: "新人注册礼包", points: 3000, created_at: "2026-12-15T04:23:44+08:00", subtitle: "2026-12-15 04:23 · 有效期 1 年" },
+      { biz_type: "reward_grant", event_name: "桌面端登录奖励", points: 3000, created_at: "2026-12-15T04:23:57+08:00", subtitle: "2026-12-15 04:23 · 有效期 1 年" },
+    ],
+  };
+  const xhxParsed = formatXhxBalance(xhxDoc, xhxBills, fixedNow);
+  assert.equal(xhxParsed.credits.remain, 6373);
+  assert.equal(xhxParsed.credits.total, 6900); // 3*300 active daily + 6000 reward (expired excluded)
+  assert.equal(xhxParsed.credits.accounts.length, 5);
+  assert.equal(xhxParsed.credits.endTime, Date.parse("2026-12-30T23:59:59+08:00"));
+  assert.equal(xhxParsed.credits.expiring, 0);
+  const expMeta = resolveCreditExpiry(xhxParsed.credits);
+  assert.equal(expMeta.expiryAmount, 73);
+  assert.equal(parseGrantExpiryMs(xhxBills.items[4]), Date.parse("2027-12-15T04:23:44+08:00"));
+  // Legacy numeric signature still works
+  const xhxLegacy = formatXhxBalance(xhxDoc, Date.parse("2026-12-26T23:59:59+08:00"), fixedNow);
+  assert.equal(xhxLegacy.credits.remain, 6373);
+  assert.equal(xhxLegacy.credits.endTime, Date.parse("2026-12-26T23:59:59+08:00"));
+  ok("xiaohuanxiong formatBalance computes real active total, FIFO packs, and earliest non-empty expiry");
+
+  // 10. Lingxi accounts include size and packageName
+  const lx = formatLingxiCredits({
+    result: "ok",
+    data: {
+      total_balance: 100,
+      bonus_credits: [{ sku_key: "bonus_daily", balance: 100, value: 300, expire_time: "2026-12-31T23:59:59+08:00" }],
+    },
+  }, { now: fixedNow });
+  assert.equal(lx.credits.accounts[0].size, 300);
+  assert.equal(lx.credits.accounts[0].total, 300);
+  assert.equal(lx.credits.accounts[0].packageName, "灵犀赠送智点");
+  ok("lingxi accounts expose size and packageName");
+
+  // 11. WorkBuddyClient constructor still wired properly
+  assert.equal(typeof new WorkBuddyUpstreamClient().fetchCredits, "function");
 
   console.log(`\n[wb-auth] ${passed} checks PASS`);
 } finally {

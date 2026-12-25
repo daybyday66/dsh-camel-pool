@@ -3,6 +3,13 @@
 本文件记录池内核与面板的行为变更。`patch` 字段（`GET /plugins/dsh-pool/status` 的
 `patch`）就是这里的版本号——面板页脚会把它显示成「内核标记」，两者逐字对应。
 
+## 补丁 ux-v90 · 1.0.50（2026-12-25）
+
+- **WorkBuddy 精确小数、总容量与翻页**：`fetchCredits()` 优先读取 `*Precise` 字符串小数（如 `2808.98` 不再被整型截断为 `2808`），按 `TotalCount` 自动翻页（最多 5 页 / 500 条），同时返回 `total`（余量，兼容旧消费者）与 `capacity`（总容量，`fetchEnterpriseCredits` 同步补充）；`workbuddy/index.js` 增加 `fetchCreditsSingleFlight()` 合并设置页与池路由的并发账单请求，并向池显式传 `{ remain, total: capacity, accounts }`。
+- **小浣熊真实总容量、FIFO 分包与精确到期**：账单查询改为 `type=income&page_size=100`（按 `has_more` 翻页）；新增 `parseGrantExpiryMs()` 支持解析 `subtitle` 中的「有效期 N 天/月/年」；`formatBalance()` 基于未过期收入包计算真实总量（如 `6,373 / 7,800` 而非误用 `total_chargeable_points` 显示 `6,373 / 6,373`），按 FIFO（先到期先消耗）把余量分配进有效包 `accounts[]`，最早到期仅取 `remain > 0` 的包（避免把已耗尽的旧包误报为即将到期）。保留旧签名兼容。
+- **池内核防呆、灵犀对齐与路由卡进度条**：`lib/shared/pool.js` `extractCredits()` 在显式 `remain` 缺席时从分包 `size`/`total` 汇总真实容量，杜绝任何渠道退化成 `remain / remain`；`lib/providers/lingxi/index.js` 为 `accounts[]` 补充 `size` 与可读 `packageName`；面板 `groupedAccounts` 兼容 `a.size ?? a.total`，路由卡片数字悬停显示精确剩余百分比并增加极简 2px 进度条（低余额自动切换警告色）。
+- **回归测试**：在 `scripts/check-workbuddy-auth.mjs` 新增 WorkBuddy 总容量回退/显式分离、小浣熊收入包 FIFO 与精确到期、灵犀分包字段断言。
+
 ## 补丁 ux-v89 · 1.0.49（2026-12-25）
 
 - **WorkBuddy 401 响应式续期与误分类修复**：`classifyUpstreamError` 将 HTTP 401 归为 `session_dead`（不再落成 `client`/400）；`WorkBuddyCredentialStore` 新增 `forceRefresh()`（单飞、同步占位防并发竞态、已轮换跳过、失败 60s 冷却且绝不回退旧 token）；在余额探测、池路由额度、`fetchCatalog`、签到与回环 shim 对话（`chatCompletions`）全链路接入 `withAuthRetry`/401 自动续期并单次重试；登录成功即时清熔断并强刷单路余额。
