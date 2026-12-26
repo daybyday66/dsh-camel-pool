@@ -54,6 +54,11 @@ test("one driver registration → chat, balance, calendar and both status endpoi
   assert.equal(timeline.days.length, 1);
   assert.equal(timeline.days[0].items[0].packageName, "Trial");
   assert.equal(timeline.days[0].items[0].route, route.key);
+  // A failed update must leave the existing slot usable through the actual shim.
+  const failed = Promise.withResolvers();
+  ctx.logger.warn = (_, error) => { if (error?.message === "candidate failed") failed.resolve(); };
+  t.after(registerDriver({ ...virtualDriver(origin, expires), start() { throw new Error("candidate failed"); } }));
+  await failed.promise;
   const { port, token } = JSON.parse(readFileSync(join(home, ".pool-shim.json"), "utf8"));
   const model = status.models.find(group => group.routes.includes(route.key)).id;
   const res = await fetch("http://127.0.0.1:" + port + "/v1/chat/completions", {
@@ -65,7 +70,7 @@ test("one driver registration → chat, balance, calendar and both status endpoi
   assert.equal(res.status, 200, text);
   assert.match(text, /fixture reply/);
   assert.deepEqual(requests, [["/v1/chat/completions", "Bearer fixture-token", "virtual-lab/example-4"]]);
-  unregister();
+  assert.equal(unregister(), true);
   assert.equal((await get("/plugins/dsh-pool/status")).pool.routes.length, 0);
   assert.equal((await get("/plugins/dsh-connect/calendar")).days.length, 0);
 });
@@ -158,4 +163,83 @@ test("driver lifecycle: startup cancellation, same-kind hot swap and duplicate k
   assert.equal(entryOf("generation").route.displayName, "new");
   assert.equal(removeNew(), true);
   assert.equal(entryOf("generation"), undefined);
+});
+
+test("in-flight A drains after hot swap, new requests use B and late A cannot reset B", { timeout: 15000 }, async t => {
+  const { ctx, home, prefs, base } = await testHost(t);
+  const { registerDriver } = await import("../lib/drivers/registry.js");
+  const { entryOf, onPoolRoutesChanged } = await import("../lib/core/route-table.js");
+  const { breakers, routePerf } = await import("../lib/core/circuit-breaker.js");
+  const pool = await import("../lib/providers/pool/index.js");
+  const gate = Promise.withResolvers();
+  const lateFailure = Promise.withResolvers();
+  const firstStarted = Promise.withResolvers();
+  const secondStarted = Promise.withResolvers();
+  const ready = Promise.withResolvers();
+  const mounted = Promise.withResolvers();
+  const calls = [], disposed = [];
+  const template = virtualDriver("http://127.0.0.1:1", new Date(Date.now() + 3600000).toISOString());
+  const driver = name => ({
+    ...template, displayName: name,
+    create: () => ({
+      ...template.create(),
+      dispose: () => disposed.push(name),
+      fetch: async () => {
+        calls.push(name);
+        if (name === "A") {
+          if (calls.length === 2) {
+            secondStarted.resolve();
+            await lateFailure.promise;
+            return new Response("rate limited", { status: 429 });
+          }
+          firstStarted.resolve();
+          await gate.promise;
+        }
+        return new Response('data: {"choices":[{"delta":{"content":"reply ' + name + '"}}]}\n\ndata: [DONE]\n\n', {
+          headers: { "content-type": "text/event-stream" },
+        });
+      },
+    }),
+  });
+  t.after(gate.resolve);
+  t.after(lateFailure.resolve);
+  t.after(registerDriver(driver("A")));
+  ctx.logger.info = line => { if (line.includes("积分池已挂载")) ready.resolve(); };
+  ctx.logger.error = (_, error) => ready.reject(error);
+  pool.apply(ctx, { readPreferences: prefs });
+  await ready.promise;
+  const { port, token } = JSON.parse(readFileSync(join(home, ".pool-shim.json"), "utf8"));
+  const status = await (await fetch(base + "/plugins/dsh-pool/status")).json();
+  const model = status.models.find(m => m.routes.includes(template.kind)).id;
+  const chat = () => fetch("http://127.0.0.1:" + port + "/v1/chat/completions", {
+    method: "POST", signal: AbortSignal.timeout(5000),
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "ping" }], stream: true }),
+  }).then(res => res.text());
+  const first = chat();
+  await Promise.race([firstStarted.promise, first.then(text => assert.fail(text))]);
+  const failing = chat();
+  await Promise.race([secondStarted.promise, failing.then(text => assert.fail(text))]);
+  t.after(onPoolRoutesChanged(() => {
+    if (entryOf(template.kind)?.route.displayName === "B") mounted.resolve();
+  }));
+  t.after(registerDriver(driver("B")));
+  await mounted.promise;
+  const beforeDrain = [...disposed];
+  assert.match(await chat(), /reply B/);
+  const health = structuredClone(routePerf.get(template.kind));
+  const cooldown = { at: Date.now(), kind: "quota", ttlMs: 60000 };
+  breakers.set(template.kind, cooldown);
+  lateFailure.resolve();
+  await failing;
+  assert.equal(breakers.get(template.kind), cooldown);
+  assert.deepEqual(disposed, []);
+  gate.resolve();
+  assert.match(await first, /reply A/);
+  await delay(0);
+  assert.deepEqual(calls, ["A", "A", "B"]);
+  assert.deepEqual(beforeDrain, []);
+  assert.deepEqual(disposed, ["A"]);
+  assert.equal(breakers.get(template.kind), cooldown);
+  assert.deepEqual(routePerf.get(template.kind), health);
 });
