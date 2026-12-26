@@ -13,12 +13,20 @@ for (const key of Object.keys(process.env)) {
 }
 
 try {
-  const { registerDriver, createDriverRoute } = await import("../lib/drivers/registry.js");
+  const { registerDriver, registerDriverLoader, createDriverRoute, startDriverRoute } = await import("../lib/drivers/registry.js");
   const { assertRoute } = await import("../lib/drivers/contract.js");
   const { structuredFailureKind, checkinFailureState, streamBodyError } = await import("../lib/drivers/errors.js");
-  const { routeOpenWindows, acquireRouteInflight, inflightCountOf, noteRouteFailure, breakerReport } =
+  const { poolRoutes, routeOpenWindows, acquireRouteInflight, inflightCountOf, noteRouteFailure, breakerReport } =
     await import("../lib/shared/pool.js");
   const windows = list => list.map(([maxOpens, windowMs]) => ({ maxOpens, windowMs }));
+  // 未导入尾自登记 provider 前，createDriverRoute 应明确区分“尚未加载”与“未知驱动”。
+  assert.throws(() => createDriverRoute("codearts"), /not loaded|startDriverRoute/);
+  const removeCodeartsLoader = registerDriverLoader("codearts", () => import("../lib/providers/codearts/index.js"));
+  const lazyCodearts = await startDriverRoute("codearts", async () => "");
+  assertRoute(lazyCodearts);
+  assert.equal(lazyCodearts.kind, "codearts");
+  assert.deepEqual(poolRoutes(), []);
+  removeCodeartsLoader();
   // 先 import 各渠道 provider（模块尾 registerDriver 登记），再经统一入口造路由：
   // 断言面必须与生产面走同一条路，否则驱动登记写错时这里看不见。
   for (const [kind, limit, tail, opens] of [
@@ -33,6 +41,7 @@ try {
     assert.equal(route.maxInflight, limit);
     assert.equal(route.inflightTailMs ?? 0, tail);
     assert.deepEqual(routeOpenWindows(route), windows(opens));
+    assert.deepEqual(poolRoutes(), [], kind + " driver.create() must not register into pool");
   }
   for (const kind of ["qiniu", "bailian"]) {
     const route = createDriverRoute(kind, async () => "", async () => ({}));
@@ -48,12 +57,23 @@ try {
   for (const kind of ["workbuddy", "trae", "qoder", "custom"]) {
     assert.throws(() => createDriverRoute(kind), /key/, kind + " 未登记");
   }
+  assert.equal(createDriverRoute("trae", {
+    key: "trae-spec-check", chatUrl: () => "http://127.0.0.1/", token: () => "t", models: () => [],
+  }).probeTimeoutMs, 12_000);
+  assert.equal(createDriverRoute("custom", {
+    key: "custom-spec-check", chatUrl: () => "http://127.0.0.1/", token: () => "t", models: () => [],
+  }).allowUncuratedModels, true);
   const fixture = { kind: "fixture", create: () => ({ kind: "other" }) };
+  const fixtureReloaded = {
+    kind: "fixture",
+    create: () => ({ kind: "fixture", key: "fx", chatUrl: () => "http://127.0.0.1/", token: () => "t", models: () => [] }),
+  };
   const remove = registerDriver(fixture);
-  assert.throws(() => registerDriver(fixture), /duplicate/);
-  assert.throws(() => createDriverRoute("fixture"), /key/);
-  assert.equal(remove(), true);
-  assert.throws(() => createDriverRoute("fixture"), /unknown/);
+  const removeReloaded = registerDriver(fixtureReloaded);
+  assert.equal(remove(), false);
+  assert.equal(createDriverRoute("fixture").key, "fx");
+  assert.equal(removeReloaded(), true);
+  assert.throws(() => createDriverRoute("fixture"), /unknown driver:/);
   console.log("[drivers] real gate defaults, optional gates and registry PASS");
 
   for (const code of ["capacity", "model_access_denied", "context_overflow", "local_gate", "auth", "transport", "content_filter"]) {
@@ -72,7 +92,7 @@ try {
   const root = fileURLToPath(new URL("../lib/", import.meta.url));
   for (const file of readdirSync(root, { recursive: true })) {
     const name = file.replaceAll("\\", "/");
-    if (!name.endsWith(".js")) continue;
+    if (!/\.(?:m?js)$/.test(name)) continue;
     assert.doesNotMatch(readFileSync(join(root, file), "utf8"), /legacy-adapter/, name);
   }
   console.log("[drivers] legacy adapter fully removed PASS");

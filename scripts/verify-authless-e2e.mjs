@@ -66,7 +66,7 @@ try {
   CR = await import(pathToFileURL(path.join(ROOT, "lib/providers/pool/custom-routes.js")).href);
   PL = await import(pathToFileURL(path.join(ROOT, "lib/providers/pool/index.js")).href);
 } catch (e) {
-  if (e && e.code === "ERR_MODULE_NOT_FOUND") {
+  if (e && e.code === "ERR_MODULE_NOT_FOUND" && !process.env.DSH_HOST_DEPS_DIR) {
     skip("verify-authless-e2e", "宿主依赖缺失：" + String(e.message).split("\n")[0] + "（见 docs/SELFCHECK.md 的宿主依赖说明）");
   }
   throw e;

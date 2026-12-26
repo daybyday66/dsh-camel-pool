@@ -333,7 +333,7 @@ mustContain(path.join(ROOT, "lib/panel.js"), "if (p && Number.isFinite(p.attempt
 mustContain(path.join(ROOT, "lib/core/model-policy.js"), "deepseek-v4-flash-official", "Trae 兜底 id 进白名单（不再静默过滤）");
 mustContain(path.join(ROOT, "lib/core/model-catalog.js"), "export function routeModelDiagnostics", "路由掉线诊断函数在位");
 mustContain(path.join(ROOT, "lib/core/model-catalog.js"), "droppedModels", "状态文档透出被白名单丢掉的 id");
-mustContain(path.join(ROOT, "lib/core/stream-pipeline.js"), 'entry.route.kind === "trae" ? 12000 : 6000', "Trae 首字节探测 12s（冷启动不再记熔断）");
+mustContain(path.join(ROOT, "lib/core/stream-pipeline.js"), "entry.route.probeTimeoutMs", "首字节探测超时走 PoolRoute.probeTimeoutMs 契约（Trae 声明 12s）");
 mustContain(path.join(ROOT, "lib/providers/trae/index.js"), "clearBreakers(instanceId)", "Trae 登录/续期成功清熔断");
 mustNotContain(path.join(ROOT, "lib/index.js"), "models-trae2.json", "trae2 不再读不存在的目录快照");
 mustNotContain(path.join(ROOT, "lib/client.js"), "geminiQuotaSec", "客户端已删 Gemini 死代码");
@@ -381,7 +381,7 @@ mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export asyn
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "await registerCustomRoutes({ readPreferences, ctx, logger: ctx.logger, signal: shutdown.signal, addDisposer });", "start() 里真的调用了自定义路由装载");
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "options.addDisposer?.(release);", "自定义路由随热重载回收（release 进 addDisposer）");
 mustContain(path.join(ROOT, "lib/core/model-catalog.js"), "const hasBypass = [...group.candidates.keys()].some", "白名单旁路：自定义/豆包模型不被静默过滤（ux-doubao 起变量改名 hasBypass）");
-mustContain(path.join(ROOT, "lib/core/model-catalog.js"), "route.kind === \"custom\" || route.kind === \"doubao\"", "旁路集合同时收集 custom 与 doubao 路由的 key");
+mustContain(path.join(ROOT, "lib/core/model-catalog.js"), "route.allowUncuratedModels === true", "白名单旁路走 PoolRoute.allowUncuratedModels 契约（custom/doubao/lingxi 声明）");
 mustContain(path.join(ROOT, "lib/core/model-catalog.js"), "customRouteKeys.add(route.key)", "旁路按 route.kind 收集 key");
 mustContain(path.join(ROOT, "lib/core/model-catalog.js"), "synthetic: true", "旁路给合成 curated 条目（比较器读 c.tier 不抛）");
 // ux-v38：Trae 多槽被自动 adopt 成同一个号。这条链每一环缺了都会退回事故态，逐环上闸。

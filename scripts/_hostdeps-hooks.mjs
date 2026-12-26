@@ -14,7 +14,8 @@ import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
 // 测试只接受显式指定的宿主依赖目录，避免误用其它插件或临时解包副本。
-const ROOTS = process.env.DSH_HOST_DEPS_DIR ? [path.resolve(process.env.DSH_HOST_DEPS_DIR)] : [];
+const rawHostDepsDir = process.env.DSH_HOST_DEPS_DIR?.trim();
+const ROOTS = rawHostDepsDir ? [path.resolve(rawHostDepsDir)] : [];
 const FOUND = new Map();
 
 function splitName(spec) {

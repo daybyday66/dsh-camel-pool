@@ -1809,6 +1809,7 @@ if (failed > 0) {
   const relCustom = registerPoolRoute({
     ...fakeRoute("order-custom", 5, { status: "signed-in", credits: { remaining: 100, total: 100 } }),
     kind: "custom",
+    allowUncuratedModels: true,
     models: () => [
       { id: "mock-authless/free", name: "mock-authless/free", contextWindow: 200000, maxTokens: 16000, input: ["text"] },
       { id: "gpt-6.3-astra", name: "gpt-6.3-astra", contextWindow: 200000, maxTokens: 16000, input: ["text"] },

@@ -53,6 +53,39 @@ export function missingHostDeps(names, root = REPO_ROOT) {
   return missing;
 }
 
+const REQUIRED_HOST_DEP_PACKAGES = [
+  "@deepseek-ai/dsh-llm-pi-ai",
+  "undici",
+];
+
+/** 校验显式设置的 DSH_HOST_DEPS_DIR 是否存在且包含必需宿主依赖包。 */
+export function assertValidHostDepsDir() {
+  const raw = process.env.DSH_HOST_DEPS_DIR;
+  if (!raw || raw.trim() === "") return undefined;
+  const resolved = path.resolve(raw.trim());
+  let reason = "";
+  let isDir = false;
+  try {
+    isDir = fs.existsSync(resolved) && fs.statSync(resolved).isDirectory();
+  } catch {
+    isDir = false;
+  }
+  if (!isDir) {
+    reason = "目录不存在";
+  } else {
+    const missing = REQUIRED_HOST_DEP_PACKAGES.filter(
+      (name) => !fs.existsSync(path.join(resolved, ...name.split("/"), "package.json")),
+    );
+    if (missing.length > 0) reason = "缺少 " + missing.map((name) => name + "/package.json").join("、");
+  }
+  if (reason) {
+    console.error(`[hostdeps] DSH_HOST_DEPS_DIR 无效：${resolved}（${reason}）`);
+    console.error(`[hostdeps] Windows 宿主依赖路径应为：%LOCALAPPDATA%\\Programs\\DeepSeek Harness\\resources\\app\\dsh\\node_modules（注意不是显示名 "the coding assistant" 目录）`);
+    process.exit(1);
+  }
+  return resolved;
+}
+
 /** 注册宿主依赖兜底解析（详见 _hostdeps-hooks.mjs）。
  *
  * 必须在 import lib/providers/pool/index.js 之前调用：
@@ -60,6 +93,7 @@ export function missingHostDeps(names, root = REPO_ROOT) {
  *   installHostDeps();
  * 只影响本进程，不动 profile、不动宿主。*/
 export function installHostDeps() {
+  assertValidHostDepsDir();
   const hookUrl = pathToFileURL(path.join(SCRIPTS_DIR, "_hostdeps-hooks.mjs")).href;
   register(hookUrl);
 }

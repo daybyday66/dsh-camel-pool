@@ -120,7 +120,7 @@ async function loopback(pool, core, proxy) {
     assert.deepEqual(models().map(m => m.id), ["free-auto"]);
     assert.equal(reads - before, 1, "one catalog read for both regular and free models");
     countCatalog();
-    const clearCustom = mount("custom", [{ id: "free-auto" }], { kind: "custom" });
+    const clearCustom = mount("custom", [{ id: "free-auto" }], { kind: "custom", allowUncuratedModels: true });
     const listed = models().filter(m => m.id === "free-auto");
     assert.equal(listed.length, 1);
     assert.notEqual(listed[0].name, "free-auto");

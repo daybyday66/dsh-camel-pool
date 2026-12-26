@@ -15,12 +15,13 @@ import { registerHooks } from "node:module";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { assertValidHostDepsDir } from "./_paths.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const mode = process.argv[2];
 
 if (mode === undefined) {
-  const deps = process.env.DSH_HOST_DEPS_DIR;
+  const deps = process.env.DSH_HOST_DEPS_DIR?.trim() ? assertValidHostDepsDir() : "";
   const undici = deps ? join(deps, "undici", "index.js") : "";
   const modes = existsSync(undici) ? ["bare", "undici"] : ["bare"];
   if (modes.length === 1) console.log("[net] skip: undici 分支（未指定 DSH_HOST_DEPS_DIR，或其中没有 undici）");
