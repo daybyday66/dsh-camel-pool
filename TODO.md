@@ -1,10 +1,10 @@
 # 驼峰开发看板
 
-更新于 2026-12-26 · 1.0.50 / ux-v90 · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
+更新于 2026-12-27 · 1.0.50 / ux-v90 · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
 
 ## 下次从这里开始
 
-M2 已验收。M3 骨架与冷启动优化基于 `800acae`，仅在 `refactor/v2` 本地提交，未合并、未同步。dsh 先打开 `lib/panel/router.js` 与 `lib/panel/services/overview.js`，对照已接通的概览服务，再按 `rg -n "TODO\(dsh\)" lib/panel lib/drivers src/client/pool` 的 10 处标记接力。保持 33 个导出、7 组路由和 classic script 兼容，逐项核对标注的行为与测试。下列宿主观察项保留。
+M4 三条主链路已在 `refactor/v2` 本地验收。dsh 先看 `src/client/pool/proxy-view.js` 和 `calendar-view.js` 的 `TODO(dsh)`，验收代理输入提示、保存失败重试、临期筛选、深浅色及 380px 布局。再按 `scripts/check-m4.mjs` 和 `scripts/check-driver-e2e.mjs` 中的标记补边界测试。变动后重建客户端并用宿主依赖复跑全检。下列宿主观察项保留。
 
 1. 在桌面版 DeepSeek Harness 重新加载 `dsh-camel-pool` 后，打开侧栏「驼峰积分池」核对：概览余额卡/交互分布条/快捷跳转/折叠代金券/签到明细回执、路由搜索与筛选、路由↔模型互跳、用量页 14 天多指标趋势与平台展开明细、设置页「偏好设置 / 积分包」子页签、`/` 与 `Escape` 快捷键以及「展开工作台」宽视图。
 2. 此前待观察项保持不变：小浣熊下次实际领取、冷启动后 `bailian` 自动补挂（预期 10 条路由）、概览与用量页瞬态重试及 `workbuddy2` 扫码重登。
@@ -80,6 +80,8 @@ M2 已验收。M3 骨架与冷启动优化基于 `800acae`，仅在 `refactor/v2
 
 ## 最近完成
 
+- [x] 2026-12-27　**M4 单路代理、积分到期日历、驱动注册（refactor/v2）**　自定义路由代理设置按槽位即时生效，日历按上海日期分组并剔除合成余额。只读驱动示例见 `scripts/fixtures/virtual-driver.js`。19 个分片构建通过，宿主依赖下 `check` 32/32（69.35 秒，0 跳过），含传递边的 `check:imports` 零违例，`check:cold` 与 `verify` 通过。回环测试覆盖三种代理协议，新视图已模拟验证。仅本地提交，未合并、同步或发布。
+
 - [x] 2026-12-26　**M3 面板与冷启动（refactor/v2）**　`lib/panel.js` 收至 3,341 字节，概览服务和其余服务的兼容入口已接通。前端 17 分片，模拟宿主 380px 深浅色 10 个场景无横向溢出。宿主依赖下 `npm run build:client`、`npm run check`（29/29，79.42 秒，零跳过）、`npm run check:imports`、`npm run check:cold`（13 个原场景及 4 个去重场景）通过。离线默认配置并发回放 120 秒，每 30 秒模拟 3 组面板读取及 1 次池状态查询，单秒 CPU 用时峰值从 172 降至 94 ms。桌面宿主仍需实测。
 
 - [x] 2026-12-26　**M2 驱动层收口（refactor/v2）**　九类渠道全部经 `createDriverRoute` / `startDriverRoute` 注册：`lib/drivers/contract.js` 增可选 `start` 与 `specDriver()`，`lib/drivers/registry.js` 增 `startDriverRoute`（`start` 返回 `undefined` 表示条件不足先不挂），codearts/doubao/dumate/lingxi/xiaohuanxiong 在 provider 尾自登记，workbuddy/trae/qoder/custom 走 `specDriver` 保留 provider 内现算的路由规格，原生闸门（`maxInflight` / 开窗 / 超时）语义未改；`lib/drivers/legacy-adapter.js` 已删，`scripts/check-drivers.mjs` 增「legacy adapter fully removed」断言；`package.json` 的 `verify` 入口换成 `verify-uxv19-gate`、删 `verify:e2e`/`verify:net`，`files` 改为排除 `scripts/probes`，26 个 `probe-*.mjs` 已 `git mv` 到 `scripts/probes/`；另删除 6 个无入口孤儿脚本（`verify-uxv10`/`verify-uxv11-e2e`/`verify-uxv12-escape`/`verify-gemini-429`/`verify-gemini-429-e2e`/`gemini-oauth-login`）并清掉对应 `files` 排除项。宿主 0.3.0-rc.5 依赖下 `build:client`（12 分片 / 9067 行）与 `npm run check`（28/28 脚本）全绿，无跳过项。已实现、已验证并在 `refactor/v2` 本地提交；未推送远端，未做实机渠道调用。宿主重载后的目视验收见「下次从这里开始」。
@@ -87,5 +89,3 @@ M2 已验收。M3 骨架与冷启动优化基于 `800acae`，仅在 `refactor/v2
 - [x] 2026-12-26　**M1 四层架构与内核拆解（refactor/v2）**　落盘脱敏 `baseline-v1.0.50.md`，建立 `lib/drivers/`、`lib/core/` 与 `lib/state/` 并在 `lib/shared/pool.js`（1.9 KB）与 `lib/providers/pool/index.js`（24.9 KB）保留顶层 Facade；目录单次读取、`forwardChat` 流式重放边界、三份状态文件幂等迁移与原样回滚均已补齐单测。宿主 0.3.0-rc.5 依赖下 `build:client`、`check`（28/28 脚本、81/81 JS 语法）、`check:imports` 与 `check:cold`（13/13）全绿，无跳过项；未做实机渠道调用，未推送远端。
 
 - [x] 2026-12-26　**1.0.50 免费自动路由**　按当前最高优先级与 promoId 裁决，使用未舍入数值。池、回环及鉴权重试发出前复核，禁止付费回退。宿主依赖下构建、全检 25/25（68.17 秒）、导入及冷启动 13/13 通过，含 3,200 组促销组合。未做线上调用，提交与同步结果见 v2 基线。
-
-- [x] 2026-12-25　**驼峰积分池 1.0.50（ux-v90）**　修复 WorkBuddy 与小浣熊积分总量误显为余量问题：WorkBuddy 读 `*Precise` 小数、自动翻页、分离 `remain`/`capacity` 并合并并发账单请求（真机 `workbuddy1` = `2,808.98 / 4,511`）；小浣熊改查 `type=income` 账单、解析「有效期 N 年/月/天」、FIFO 分配余量并取 `remain > 0` 最早到期（真机 `6,373 / 7,800`，最早 `2026-12-30`）；池内核 `extractCredits()` 补分包容量兜底；灵犀分包补 `size`/`packageName`；路由卡新增剩余百分比提示与 2px 进度条。

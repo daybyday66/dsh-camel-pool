@@ -460,6 +460,8 @@ const CLIENT_SHARED_PARTS = [
   "src/client/pool/checkin-view.js",
   "src/client/pool/settings-view.js",
   "src/client/pool/usage-view.js",
+  "src/client/pool/calendar-view.js",
+  "src/client/pool/proxy-view.js",
   "src/client/styles/polish.js",
 ];
 const CLIENT_GLOBALS = new Set([

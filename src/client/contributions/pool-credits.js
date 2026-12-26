@@ -232,6 +232,13 @@
 		tabOverview: '概览',
 		tabModels: '模型',
 		tabUsage: '用量',
+		tabCalendar: '到期',
+		calendarEmpty: '暂无已知到期记录',
+		calendarError: '到期日历读取失败',
+		calendarTotals: '即将到期 · 累计积分',
+		calendarLater: '30 天后',
+		proxyTitle: '自定义路由代理',
+		proxyInherit: '继承全局', proxyDirect: '直连', proxyCustom: '独立代理', proxySave: '保存',
 		tabDetail: '设置',
 		usageDay: '今日',
 		usageWeek: '本周',
@@ -584,6 +591,13 @@
 		tabOverview: 'Overview',
 		tabModels: 'Models',
 		tabUsage: 'Usage',
+		tabCalendar: 'Expiry',
+		calendarEmpty: 'No known expiries',
+		calendarError: 'Could not load the expiry calendar',
+		calendarTotals: 'Expiring credits · cumulative',
+		calendarLater: 'After 30 days',
+		proxyTitle: 'Custom route proxies',
+		proxyInherit: 'Inherit', proxyDirect: 'Direct', proxyCustom: 'Custom proxy', proxySave: 'Save',
 		tabDetail: 'Settings',
 		usageDay: 'Today',
 		usageWeek: 'This week',
@@ -841,6 +855,7 @@
 		const icons = {
 			overview: 'M2 2h5v5H2zM10 2h4v5h-4zM2 10h5v4H2zM10 10h4v4h-4z',
 			models: 'M8 1.5 14.5 5 8 8.5 1.5 5zM1.5 8.2 8 11.7l6.5-3.5M1.5 11.3 8 14.7l6.5-3.4',
+			calendar: 'M2 3h12v11H2zM2 6h12M5 1v4M11 1v4M5 9h2M9 9h2',
 			usage: 'M2 2v12h12M5.5 10V7M9 10V3M12.5 10V5',
 			detail: 'M2 5h2m4 0h6M2 11h6m4 0h2M8 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0M12 11a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
 			packs: 'M2 5 8 2l6 3v6l-6 3-6-3zM2 5l6 3 6-3M8 8v6M5 3.5l6 3',
@@ -2112,7 +2127,7 @@
 				glyph(props.expandedView ? icons.compact : icons.expand, 15)),
 			h('button', { type: 'button', className: 'dcp-iconbtn', onClick: onClose, 'aria-label': t('close'), title: t('close') }, glyph(CLOSE_PATH, 16)),
 		);
-		const tabList = [['overview', 'tabOverview'], ['models', 'tabModels'], ['usage', 'tabUsage'], ['detail', 'tabDetail']];
+		const tabList = [['overview', 'tabOverview'], ['models', 'tabModels'], ['usage', 'tabUsage'], ['calendar', 'tabCalendar'], ['detail', 'tabDetail']];
 		const onTabKeyDown = (e, idx) => {
 		let nextIdx = -1;
 		if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabList.length;
@@ -2617,7 +2632,7 @@
 						mId !== '' ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm dcp-btn--mono', title: t('modelIdCopy'), onClick: () => onCopyModelId(mId) }, mId) : null)) : null,
 			);
 		};
-		// ── PoolCreditsPanel 视图组件已拆分至 src/client/pool/{overview-view,route-search,credits-view,checkin-view,settings-view,usage-view}.js ──
+		// ── PoolCreditsPanel 视图组件已拆分至 src/client/pool/{overview-view,route-search,credits-view,checkin-view,settings-view,usage-view,calendar-view,proxy-view}.js ──
 		const librarySec = poolModelLibrarySection({
 			doc, hasError, libModels, libFiltered, offersList, modelRoute, setModelRoute, routeNameByKey,
 			boostOn, modelSearch, libQuery, setLibQuery, libFilter, setLibFilter, libraryRow,
@@ -2643,8 +2658,9 @@
 				routes: st.error ? undefined : routes,
 				measuredBalance: r => countedRoute(r) && !r.syntheticBalance ? routeRemaining(r) : NaN })
 			: view === 'models' ? librarySec
+			: view === 'calendar' ? h(PoolCalendarView, { t, fmt, at: st.at })
 			: view === 'detail' ? poolSettingsView({
-				t, glyph, icons, accountCount: accounts.length, showingPacks, setShowPackages, accountsSec, prefsSec, note,
+				t, glyph, icons, settingsPath: POOL_SETTINGS_PATH, accountCount: accounts.length, showingPacks, setShowPackages, accountsSec, prefsSec, note,
 			})
 			: poolOverviewView({
 				t, pending: doc === undefined && !hasError, totalCard, addSec, attention, expiryBar, routesSec,

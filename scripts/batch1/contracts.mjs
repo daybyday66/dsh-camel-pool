@@ -108,7 +108,7 @@ function paths({ ctx, routes, registry }) {
     probeRoute: "/plugins/dsh-qoder-connect/1/probe",
   });
   const expected = {
-    "dsh-connect": "status checkin settings models auth usage",
+    "dsh-connect": "status checkin settings models auth usage calendar",
     "dsh-connect/codearts": "status checkin",
     "dsh-connect/doubao": "status login checkin",
     "dsh-connect/dumate": "status checkin",

@@ -42,7 +42,7 @@
 				h('div', { className: 'dcp-preferences' }, rows)));
 		}
 
-		function poolSettingsView({ t, glyph, icons, accountCount, showingPacks, setShowPackages, accountsSec, prefsSec, note }) {
+		function poolSettingsView({ t, glyph, icons, settingsPath, accountCount, showingPacks, setShowPackages, accountsSec, prefsSec, note }) {
 			const h = react.createElement;
 			const detailTabs = accountCount === 0 ? null : h('div', { className: 'dcp-segs dcp-detail__tabs', role: 'group', 'aria-label': t('tabDetail') },
 				h('button', { type: 'button', className: 'dcp-seg' + (!showingPacks ? ' dcp-seg--on' : ''),
@@ -50,5 +50,5 @@
 				h('button', { type: 'button', className: 'dcp-seg dcp-packages-tab' + (showingPacks ? ' dcp-seg--on' : ''),
 					'aria-pressed': showingPacks ? 'true' : 'false', onClick: () => setShowPackages(true) }, glyph(icons.packs, 14), t('packsTab'),
 					h('span', { className: 'dcp-result-count' }, String(accountCount))));
-			return h(react.Fragment, null, detailTabs, showingPacks ? accountsSec : h('div', { className: 'dcp-prefs-grid' }, prefsSec), note);
+			return h(react.Fragment, null, detailTabs, showingPacks ? accountsSec : h('div', { className: 'dcp-prefs-grid' }, prefsSec, h(PoolRouteProxySettings, { t, settingsPath })), note);
 		}

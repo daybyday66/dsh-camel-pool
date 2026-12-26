@@ -33,6 +33,8 @@ const PART_FILES = [
   "pool/checkin-view.js",
   "pool/settings-view.js",
   "pool/usage-view.js",
+  "pool/calendar-view.js",
+  "pool/proxy-view.js",
   "contributions/pool-credits.js",
   "contributions/codearts.js",
   "styles/polish.js",

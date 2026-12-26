@@ -439,7 +439,7 @@
 				h("span", { className: `dshc-dot dshc-dot--${off ? "off" : stateDot(row)}`, "aria-hidden": "true" }),
 				h("div", { className: "dshc-row__main" },
 					h("div", { className: "dshc-row__head" },
-						h("span", { className: "dshc-name" }, row.displayName),
+						h("span", { className: "dshc-name", title: row.description }, row.displayName),
 						row.productLabel != null && row.productLabel !== ""
 							? h("span", { className: "dshc-pill", title: t("productHint", { product: row.productLabel }) }, row.productLabel) : null,
 						off ? h("span", { className: "dshc-pill" }, t("channelDisabled")) : null,
@@ -453,8 +453,8 @@
 								h("div", { className: "dshc-models__head" },
 									h("span", { className: "dshc-muted" }, t("modelsCaption")),
 									h("span", { className: "dshc-row__acts" },
-										h("button", { type: "button", className: "dshc-btn dshc-btn--ghost dshc-btn--sm", disabled: busyAll === true, onClick: () => onToggleAll(row, false) }, t("modelsAllOn")),
-										h("button", { type: "button", className: "dshc-btn dshc-btn--ghost dshc-btn--sm", disabled: busyAll === true, title: t("modelsAllOffHint"), onClick: () => onToggleAll(row, true) }, t("modelsAllOff")))),
+										h("button", { type: "button", className: "dshc-btn dshc-btn--ghost dshc-btn--sm", disabled: row.readOnly === true || busyAll === true, onClick: () => onToggleAll(row, false) }, t("modelsAllOn")),
+										h("button", { type: "button", className: "dshc-btn dshc-btn--ghost dshc-btn--sm", disabled: row.readOnly === true || busyAll === true, title: t("modelsAllOffHint"), onClick: () => onToggleAll(row, true) }, t("modelsAllOff")))),
 								models.length > 8
 									? h("input", {
 											type: "search", className: "dshc-input", value: modelQuery,
@@ -466,7 +466,7 @@
 									...filteredModels.map((model) =>
 										h("label", { key: model.id, className: "dshc-check", title: model.id },
 											h("input", {
-												type: "checkbox", checked: model.disabled !== true, disabled: busyModel !== undefined,
+												type: "checkbox", checked: model.disabled !== true, disabled: row.readOnly === true || busyModel !== undefined,
 												onChange: () => void toggleModel(model),
 											}),
 											h("span", { className: "dshc-ellipsis" }, model.name),
