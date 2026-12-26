@@ -2,8 +2,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-import { legacyGemini, repoRoot, skip } from "./_paths.mjs";
-import { dshHomeDir } from "../lib/shared/dsh-home.js";
+import { legacyGemini, repoRoot, skip } from "../_paths.mjs";
+import { dshHomeDir } from "../../lib/shared/dsh-home.js";
 
 export function prepareProbe({ legacy, key, oauth, proxy, controller, refresh, nodes }) {
   const root = repoRoot(process.argv[2]);

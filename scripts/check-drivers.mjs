@@ -19,13 +19,15 @@ try {
   const { routeOpenWindows, acquireRouteInflight, inflightCountOf, noteRouteFailure, breakerReport } =
     await import("../lib/shared/pool.js");
   const windows = list => list.map(([maxOpens, windowMs]) => ({ maxOpens, windowMs }));
+  // 先 import 各渠道 provider（模块尾 registerDriver 登记），再经统一入口造路由：
+  // 断言面必须与生产面走同一条路，否则驱动登记写错时这里看不见。
   for (const [kind, limit, tail, opens] of [
     ["codearts", 2, 5000, [[3, 60000]]], ["doubao", 1, 8000, [[1, 5000]]],
     ["dumate", 2, 0, []], ["lingxi", 1, 0, []],
     ["xiaohuanxiong", 1, 0, [[1, 12000], [4, 60000], [20, 3600000]]],
   ]) {
-    const provider = await import("../lib/providers/" + kind + "/index.js");
-    const route = provider[kind + "Route"](kind === "codearts" ? async () => "" : undefined);
+    await import("../lib/providers/" + kind + "/index.js");
+    const route = createDriverRoute(kind, kind === "codearts" ? async () => "" : undefined);
     assertRoute(route);
     assert.equal(route.kind, kind);
     assert.equal(route.maxInflight, limit);
@@ -41,13 +43,17 @@ try {
     assert.equal(inflightCountOf(route.key), 0);
     for (const fn of release) fn();
   }
-  // TODO(dsh): M2 每迁入一种渠道驱动，将上方直调 provider[kind + "Route"] 改为 createDriverRoute(kind, ...)，并在删除 legacy-adapter.js 后把下方边界断言收紧为禁止任何文件残留 legacy-adapter 引用。
-  const fixture = { kind: "custom", create: () => ({ kind: "other" }) };
+  // 规格驱动（workbuddy / trae / qoder / custom）由 registry.js 内置登记，没有 create 参数
+  // 时返回的路由缺 key —— 用「registration 存在」这条路径断言它们确实登记过。
+  for (const kind of ["workbuddy", "trae", "qoder", "custom"]) {
+    assert.throws(() => createDriverRoute(kind), /key/, kind + " 未登记");
+  }
+  const fixture = { kind: "fixture", create: () => ({ kind: "other" }) };
   const remove = registerDriver(fixture);
   assert.throws(() => registerDriver(fixture), /duplicate/);
-  assert.throws(() => createDriverRoute("custom"), /key/);
+  assert.throws(() => createDriverRoute("fixture"), /key/);
   assert.equal(remove(), true);
-  assert.throws(() => createDriverRoute("custom"), /unknown/);
+  assert.throws(() => createDriverRoute("fixture"), /unknown/);
   console.log("[drivers] real gate defaults, optional gates and registry PASS");
 
   for (const code of ["capacity", "model_access_denied", "context_overflow", "local_gate", "auth", "transport", "content_filter"]) {
@@ -66,10 +72,10 @@ try {
   const root = fileURLToPath(new URL("../lib/", import.meta.url));
   for (const file of readdirSync(root, { recursive: true })) {
     const name = file.replaceAll("\\", "/");
-    if (!name.endsWith(".js") || name.startsWith("core/") || name === "providers/pool/index.js") continue;
-    assert.doesNotMatch(readFileSync(join(root, file), "utf8"), /["'][^"'\n]*legacy-adapter\.js["']/, name);
+    if (!name.endsWith(".js")) continue;
+    assert.doesNotMatch(readFileSync(join(root, file), "utf8"), /legacy-adapter/, name);
   }
-  console.log("[drivers] legacy adapter import boundary PASS");
+  console.log("[drivers] legacy adapter fully removed PASS");
 } finally {
   rmSync(home, { recursive: true, force: true });
 }

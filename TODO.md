@@ -4,7 +4,7 @@
 
 ## 下次从这里开始
 
-M0（`v1.0.50` @ `653c8b0`，已同步远端 `main`）与 M1（已在 `refactor/v2` 提交并离线全绿）均已完成。下一步由 dsh 在 `refactor/v2` 接手 M2：打开 `lib/drivers/registry.js`、`lib/drivers/legacy-adapter.js`、`lib/providers/pool/index.js`、`scripts/check-drivers.mjs`，按 `qiniu`/`bailian` 样板逐个迁入其余 9 类渠道驱动并删除 `legacy-adapter.js`，同时替换 `package.json` 的 `verify-uxv10/11/12` 入口并收拢 26 个 `probe-*.mjs`。下列宿主观察项保留。
+M0（`v1.0.50` @ `653c8b0`，已同步远端 `main`）、M1 与 M2（均已在 `refactor/v2` 提交并离线全绿）均已完成。下一步：在桌面版 the coding assistant 重新加载 `dsh-camel-pool` 后，按下面第 1、2 条做宿主目视验收，重点核对 `bailian` 自动补挂（预期 10 条路由）、各渠道原生闸门（`maxInflight` / 开窗）与余额/签到是否与改动前一致；验收通过后由用户决定是否把 `refactor/v2` 合回 `main` 并 `npm run sync`。下列宿主观察项保留。
 
 1. 在桌面版 DeepSeek Harness 重新加载 `dsh-camel-pool` 后，打开侧栏「驼峰积分池」核对：概览余额卡/交互分布条/快捷跳转/折叠代金券/签到明细回执、路由搜索与筛选、路由↔模型互跳、用量页 14 天多指标趋势与平台展开明细、设置页「偏好设置 / 积分包」子页签、`/` 与 `Escape` 快捷键以及「展开工作台」宽视图。
 2. 此前待观察项保持不变：小浣熊下次实际领取、冷启动后 `bailian` 自动补挂（预期 10 条路由）、概览与用量页瞬态重试及 `workbuddy2` 扫码重登。
@@ -13,7 +13,7 @@ M0（`v1.0.50` @ `653c8b0`，已同步远端 `main`）与 M1（已在 `refactor/
 
 ## 正在做
 
-- [ ] **M2**　按 `lib/drivers/qiniu.js` 与 `lib/drivers/bailian.js` 样板将剩余 9 类渠道驱动接入 `lib/drivers/registry.js`，删除 `lib/drivers/legacy-adapter.js`，替换 `package.json` 中 `verify-uxv10/11/12` 入口并收拢 26 个 `probe-*.mjs`（详见仓库内 `TODO(dsh)` 标注）。
+- [ ] **各路由模型目录梳理与对齐（待排期，暂不修改代码）**　后续修模型目录时统一按以下四项处理：① **小浣熊补齐模型**：`lib/providers/xiaohuanxiong/index.js` 当前静态写死 5 项（12-16 快照，且当时 `sn-glm-5-3` 报 400 被剔除），漏了客户端新增的 `sn-glm-5-4`、`sn-kimi-k3-2-flash`、`sn-deepseek-v4-1-flash-1214`（及商汤自研 `sn-sensenova-6-9-flash` / `sn-sensenova-6-8-flash-lite`；3 个内部 `raccoon-*` 隐藏项不接）；后续实测补齐映射，新模型按需同步到 `lib/core/model-policy.js` 的 `CURATED_MODELS` 白名单（注意遵循 200109 频控节拍）。② **全渠道 `deepseek-v4.1-flash` 1017/1214 取舍规则**：若某条路由同时提供 `1017` 和 `1214` 两个版本，只保留 `1214`（例如小浣熊现同时有 `sn-deepseek-v4-1-flash-1017` 与 `sn-deepseek-v4-1-flash-1214`，需切到 `1214`）；若某条路由只有一个版本，则保留那一个；修复时全渠道排查（小浣熊、`codearts`、`doubao`、`lingxi`、`workbuddy`、`trae`、`dumate`、`astudio` 等）并核对 `ID_ALIASES`。③ **AStudio 路由精简为指定 6 个模型**：只保留 `Spark-X2.6`、`Spark-X2.6-Lite`（限免）、`GLM-5.4`、`GLM-5.3`、`GLM-5.3-Flash`、`DeepSeek-V4.1-Flash`（移除 `Auto`、`GLM-5.2`、`DeepSeek-V4-Pro`、`DeepSeek-V4-Flash`、`Kimi-K2.8` 及本地暂不支持项），修复时同步核对新增项（如 `Spark-X2.6-Lite`、`GLM-5.4`）的真实上游 ID，并更新 `~/.astudio-shim/astudio-shim.mjs` 与 `$DSH_HOME/connect-channels.json`。④ **DuMate 内置模型可用性排查**：复查 `lib/providers/dumate/index.js` 与本机 `opencode.json`（`QianfanPersonalQuota.models`）及云端目录中尚未映射的内置模型（如 `doubao-seed-2-0-pro`、`doubao-seed-2-1-lite`、`ernie-v55-flash-preview`、`glm-5`、`qwen3.5-*` 等，排除内部路由/OCR/embedding/多模态/mock），实测筛选可用纯文本对话模型并按需补进映射与 `CURATED_MODELS`。
 
 - [ ] **积分池工作台与 DuMate 签到修复（本地已实现并离线/预览验证，待宿主重载）**　已完成：① DuMate `410105` 客户端引导、会话内待核对标记、聚焦自动复查、签到汇总点名失败/手动路由，以及登录积分与签到积分区分；② 用量页 14 天请求/Token/积分多指标趋势、平台可排序表与展开模型明细、容器查询窄屏适配；③ 概览余额卡、交互式扣费分布条、快捷跳转（路由/模型/套餐）、签到明细回执、可折叠代金券卡（兼容 `remain`）、路由搜索与「即将到期/需关注」筛选、路由↔模型互跳、模型 ID 快捷复制、设置页「偏好设置 / 积分包」子页签、`/` 聚焦搜索与 `Escape` 清空、`展开工作台` 双栏宽视图、非遮挡底部 Toast 及 `320px`/`390px` 窄屏适配。已验证：`npm run build:client`（12 分片 / 9067 行）、`npm run check`（24/24 全绿）、`npm run check:imports` 全绿、本地 Edge 无头预览（desktop/wide/narrow/320/errors/empty 全部 `widthOverflow: 0`、无控制台报错）。跳过：`verify:gate`/`verify:authless` 与 `undici` 分支（未设置 `DSH_HOST_DEPS_DIR`）。剩余：桌面端重载实机目视验收。封板时一并提交并 `npm run sync`。
 
@@ -80,6 +80,8 @@ M0（`v1.0.50` @ `653c8b0`，已同步远端 `main`）与 M1（已在 `refactor/
 
 ## 最近完成
 
+- [x] 2026-12-26　**M2 驱动层收口（refactor/v2）**　九类渠道全部经 `createDriverRoute` / `startDriverRoute` 注册：`lib/drivers/contract.js` 增可选 `start` 与 `specDriver()`，`lib/drivers/registry.js` 增 `startDriverRoute`（`start` 返回 `undefined` 表示条件不足先不挂），codearts/doubao/dumate/lingxi/xiaohuanxiong 在 provider 尾自登记，workbuddy/trae/qoder/custom 走 `specDriver` 保留 provider 内现算的路由规格，原生闸门（`maxInflight` / 开窗 / 超时）语义未改；`lib/drivers/legacy-adapter.js` 已删，`scripts/check-drivers.mjs` 增「legacy adapter fully removed」断言；`package.json` 的 `verify` 入口换成 `verify-uxv19-gate`、删 `verify:e2e`/`verify:net`，`files` 改为排除 `scripts/probes`，26 个 `probe-*.mjs` 已 `git mv` 到 `scripts/probes/`；另删除 6 个无入口孤儿脚本（`verify-uxv10`/`verify-uxv11-e2e`/`verify-uxv12-escape`/`verify-gemini-429`/`verify-gemini-429-e2e`/`gemini-oauth-login`）并清掉对应 `files` 排除项。宿主 0.3.0-rc.5 依赖下 `build:client`（12 分片 / 9067 行）与 `npm run check`（28/28 脚本）全绿，无跳过项。已实现、已验证并在 `refactor/v2` 本地提交；未推送远端，未做实机渠道调用。宿主重载后的目视验收见「下次从这里开始」。
+
 - [x] 2026-12-26　**M1 四层架构与内核拆解（refactor/v2）**　落盘脱敏 `baseline-v1.0.50.md`，建立 `lib/drivers/`、`lib/core/` 与 `lib/state/` 并在 `lib/shared/pool.js`（1.9 KB）与 `lib/providers/pool/index.js`（24.9 KB）保留顶层 Facade；目录单次读取、`forwardChat` 流式重放边界、三份状态文件幂等迁移与原样回滚均已补齐单测。宿主 0.3.0-rc.5 依赖下 `build:client`、`check`（28/28 脚本、81/81 JS 语法）、`check:imports` 与 `check:cold`（13/13）全绿，无跳过项；未做实机渠道调用，未推送远端。
 
 - [x] 2026-12-26　**1.0.50 免费自动路由**　按当前最高优先级与 promoId 裁决，使用未舍入数值。池、回环及鉴权重试发出前复核，禁止付费回退。宿主依赖下构建、全检 25/25（68.17 秒）、导入及冷启动 13/13 通过，含 3,200 组促销组合。未做线上调用，提交与同步结果见 v2 基线。
@@ -87,5 +89,3 @@ M0（`v1.0.50` @ `653c8b0`，已同步远端 `main`）与 M1（已在 `refactor/
 - [x] 2026-12-25　**驼峰积分池 1.0.50（ux-v90）**　修复 WorkBuddy 与小浣熊积分总量误显为余量问题：WorkBuddy 读 `*Precise` 小数、自动翻页、分离 `remain`/`capacity` 并合并并发账单请求（真机 `workbuddy1` = `2,808.98 / 4,511`）；小浣熊改查 `type=income` 账单、解析「有效期 N 年/月/天」、FIFO 分配余量并取 `remain > 0` 最早到期（真机 `6,373 / 7,800`，最早 `2026-12-30`）；池内核 `extractCredits()` 补分包容量兜底；灵犀分包补 `size`/`packageName`；路由卡新增剩余百分比提示与 2px 进度条。
 
 - [x] 2026-12-25　**驼峰积分池 1.0.49（ux-v89）**　定位并修复 `workbuddy2` 报错被放大问题（服务端返回 401 / `12153: session revoked`）：补齐 `classifyUpstreamError(401)`→`session_dead`、HTML 错误页摘要净化（`stripHtmlSummary` / `cleanErrorText`）、`WorkBuddyCredentialStore.forceRefresh()` 同步单飞续期与全链路 401 单次重试、登录成功清熔断、`installedCnApp()` Windows 版本探测、`repairToolPairing` $O(M+T)$、`releaseAbort()` 清理、`pool.js` 鉴权失活不保留 stale 余额、`forwardChat` 清洗外提，以及面板鉴权告警横幅与一键重登入口。新增 `scripts/check-workbuddy-auth.mjs`（10 项全绿）。
-
-- [x] 2026-12-25　**驼峰积分池 1.0.48（ux-v88）本地实现**　DuMate 个人版云端取票、余额与模型筛选，桌面进程关闭后经独立积分池代理实测 qwen3.8-flash 返回 HTTP 200、OK 及完整结束帧。小浣熊设置和概览接入官方验证并确认到账，改进请求去重、跨日和账号切换。宿主 0.3.0-rc.5 与安装包 npm run check、构建一致性、导入自检、verify:gate 和 verify:authless 通过。独立包跳过的宿主适配器、undici 和 Git 索引检查已在本机仓库补测。未重启桌面端，未提交或发布。
