@@ -865,7 +865,7 @@
 		}
 
 		// ---- 共享状态：侧栏与弹窗共用一份请求，避免双 fetch 与数字互相打架 ----
-		let shared = { doc: undefined, at: 0, busy: false, error: '', prefs: undefined, prefsBusy: false, prefError: '', prefReadError: '', prefSaved: false };
+		let shared = { doc: undefined, at: 0, busy: false, error: '', prefs: undefined, prefsBusy: false, prefError: '', prefReadError: '', prefSaved: false, lastFailedPref: null };
 		const listeners = new Set();
 		const storeTimers = new Set();
 		function storeLater(fn, ms) {
@@ -966,7 +966,7 @@
 				prefsRead?.abort();
 				prefsRead = null;
 			}
-			patch({ busy: false, refreshingRoute: '', prefError: '', prefSaved: false });
+			patch({ busy: false, refreshingRoute: '', prefError: '', prefSaved: false, lastFailedPref: null });
 		}
 		function loadPool(force, routeKey, attempt = 0) {
 			if (inFlight !== null) {
@@ -1090,7 +1090,7 @@
 			prefsRead?.abort();
 			prefsRead = null;
 			const revision = ++prefRevision;
-			patch({ prefsBusy: true, prefError: '', prefReadError: '', prefSaved: false });
+			patch({ prefsBusy: true, prefError: '', prefReadError: '', prefSaved: false, lastFailedPref: null });
 			const ctrl = new AbortController();
 			const to = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
 			try {
@@ -1102,22 +1102,26 @@
 				const v = await r.json().catch(() => undefined);
 				if (!r.ok) throw new Error(String((v && (v.message || v.error)) || ('HTTP ' + r.status)));
 				const next = (v && typeof v.autoCheckin === 'boolean') ? v : Object.assign({}, shared.prefs, body);
-				patch({ prefs: next, prefError: '', prefSaved: readers > 0 });
+				patch({ prefs: next, prefError: '', prefSaved: readers > 0, lastFailedPref: null });
 				if (readers) storeLater(() => {
 					if (revision === prefRevision && shared.prefSaved) patch({ prefSaved: false });
 				}, 2200);
 				if (reloadAfter && readers) storeLater(() => { void loadPool(false); }, 350);
 			} catch (e) {
 				if (readers) {
-					patch({ prefError: errMsg(e, null, REQUEST_TIMEOUT_MS) });
-					storeLater(() => { if (revision === prefRevision && shared.prefError) patch({ prefError: '' }); }, 4000);
+					patch({ prefError: errMsg(e, null, REQUEST_TIMEOUT_MS), lastFailedPref: { body, reloadAfter } });
 				} else {
-					patch({ prefs: undefined }); // 下次打开时重新读取实际值。
+					patch({ prefs: undefined, lastFailedPref: null }); // 下次打开时重新读取实际值。
 				}
 			} finally {
 				clearTimeout(to);
 				patch({ prefsBusy: false });
 			}
+		}
+		function retryLastPref() {
+			const last = shared.lastFailedPref;
+			if (!last) return Promise.resolve();
+			return updatePrefField(last.body, last.reloadAfter);
 		}
 		function setAutoCheckin(on) {
 		return updatePrefField({ autoCheckin: on === true }, false);
@@ -1333,8 +1337,13 @@
 				}))
 				.finally(() => { clearTimeout(to); });
 		}
-		function postJson(path, body, timeoutMs = 30000, headers = {}) {
+		function postJson(path, body, timeoutMs = 30000, headers = {}, externalSignal = undefined) {
 			const ctrl = new AbortController();
+			const onAbort = () => ctrl.abort(externalSignal?.reason);
+			if (externalSignal) {
+				if (externalSignal.aborted) ctrl.abort(externalSignal.reason);
+				else externalSignal.addEventListener('abort', onAbort, { once: true });
+			}
 			const to = setTimeout(() => ctrl.abort(), timeoutMs);
 			return fetch(path, {
 				method: 'POST', credentials: 'same-origin',
@@ -1344,7 +1353,10 @@
 			}).then((r) => r.json().catch(() => undefined).then((v) => {
 				if (r.ok !== true) throw new Error(String((v && (v.message || v.error)) || ('HTTP ' + r.status)));
 				return v;
-			})).finally(() => { clearTimeout(to); });
+			})).finally(() => {
+				clearTimeout(to);
+				externalSignal?.removeEventListener?.('abort', onAbort);
+			});
 		}
 		function loginSpec(channel, options) {
 			if (channel === undefined || channel === null) return undefined;
@@ -1485,65 +1497,7 @@
 			return react.createElement('span', { className: 'dcp-warn' }, String(props.kind || '') + ' ' + duration);
 		}
 
-		// 仅在用户点击一键签到且领取预检成功时挂载。第三方 SDK 在不透明来源的 iframe
-		// 中运行，不能读取宿主 DOM、凭据或挑战编号。只使用 SDK 返回的真实验证参数。
-		function RaccoonVerification({ challenge, onVerified, t = safeT(), inline = false }) {
-			const frame = react.useRef(null);
-			const [sending, setSending] = react.useState(false);
-			react.useEffect(() => {
-				const ctrl = new AbortController();
-				let submitted = false;
-				let stopped = false;
-				const end = result => {
-					if (stopped) return;
-					stopped = true;
-					onVerified(result);
-				};
-				let timer = setTimeout(() => end(), 15000);
-				const receive = async e => {
-					if (stopped || submitted || e.origin !== 'null' || !frame.current ||
-						e.source !== frame.current.contentWindow || e.data?.type !== 'camel-raccoon') return;
-					if (e.data.event === 'error') return end();
-					if (e.data.event === 'ready') {
-						clearTimeout(timer);
-						timer = setTimeout(() => end(), 100000);
-						return;
-					}
-					const param = e.data.param;
-					if (e.data.event !== 'verify' || typeof param !== 'string' || !param || param.length > 32768) return;
-					submitted = true;
-					setSending(true);
-					clearTimeout(timer);
-					timer = setTimeout(() => ctrl.abort(), 26000);
-					let result;
-					try {
-						const res = await fetch(POOL_CHECKIN_PATH + '/xiaohuanxiong', {
-							method: 'POST', credentials: 'same-origin', signal: ctrl.signal,
-							headers: { 'content-type': 'application/json', 'x-camel-interactive': '1' },
-							body: JSON.stringify({ action: 'complete', challengeId: challenge.challengeId, captchaParam: param }),
-						});
-						if (res.ok) result = await res.json();
-					} catch { /* 网络中断后不自行重放领取 */ }
-					if (stopped) return;
-					const ok = result?.state === 'claimed' || result?.state === 'done';
-					frame.current?.contentWindow?.postMessage({ type: 'camel-result', ok }, '*');
-					end(result);
-				};
-				window.addEventListener('message', receive);
-				return () => {
-					stopped = true;
-					clearTimeout(timer);
-					ctrl.abort();
-					window.removeEventListener('message', receive);
-				};
-			}, [challenge.challengeId]);
-			return h('section', { className: 'dcp-verify', style: inline ? { position: 'relative', minHeight: 440 } : undefined, role: 'dialog', 'aria-label': t('verifyTitle') },
-				h('div', { className: 'dcp-head' },
-					h('strong', { className: 'dcp-head__title' }, t('verifyTitle')),
-					h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: sending, onClick: () => onVerified() }, t('verifyCancel'))),
-				h('div', { className: 'dcp-verify__hint', role: 'status' }, t(sending ? 'verifyPending' : 'verifyHint')),
-				h('iframe', { ref: frame, title: t('verifyTitle'), sandbox: 'allow-scripts', referrerPolicy: 'no-referrer', src: '/plugins/dsh-connect/xiaohuanxiong/verify' }));
-		}
+		const RaccoonVerification = poolCreateRaccoonVerification({ checkinPath: POOL_CHECKIN_PATH, fallbackT: safeT });
 
 		// 切换窗口可能关闭浮层。只在本次会话保留待核对标记，不保存登录信息。
 		let pendingDuMate = null;
@@ -1558,6 +1512,7 @@
 		const [duMate, setDuMate] = react.useState(pendingDuMate);
 		const [duMateBusy, setDuMateBusy] = react.useState(false);
 		const duMateLock = react.useRef(false);
+		const duMateCtrlRef = react.useRef(null);
 		const [challenge, setChallenge] = react.useState(null);
 		const [toast, setToast] = react.useState(null);
 		const [copied, setCopied] = react.useState(false);
@@ -1641,6 +1596,8 @@
 			return () => {
 				panelAlive.current = false;
 				claimLock.current?.abort();
+				duMateCtrlRef.current?.abort();
+				duMateCtrlRef.current = null;
 				caCtrlRef.current?.abort();
 				caCtrlRef.current = null;
 				loginRunIdRef.current += 1;
@@ -1863,17 +1820,7 @@
 			}),
 		);
 		function auxSwitchRow(labelKey, shortKey, hintKey, on, onToggle) {
-			return h('button', {
-				key: labelKey, type: 'button', className: 'dcp-switch dcp-switch--aux', onClick: onToggle,
-				disabled: !prefsReady, 'aria-busy': st.prefsBusy ? 'true' : 'false', 'aria-pressed': on ? 'true' : 'false',
-				title: t(hintKey),
-				'aria-label': t(labelKey) + ': ' + (on ? t('autoCheckinOn') : t('autoCheckinOff')),
-			},
-			h('span', { className: 'dcp-switch__text' },
-				h('span', { className: 'dcp-switch__label' }, t(labelKey)),
-				h('span', { className: 'dcp-switch__hint' }, t(shortKey))),
-			h('span', { className: on ? 'dcp-switch__track dcp-switch__track--on' : 'dcp-switch__track' },
-				h('span', { className: 'dcp-switch__knob' })));
+			return poolSwitchRow({ labelKey, shortKey, hintKey, on, onToggle, prefsReady, prefsBusy: st.prefsBusy, t });
 		}
 		const prefGroups = [
 			['prefsGeneral',
@@ -1909,14 +1856,16 @@
 		const checkDuMate = async (open = false) => {
 			if (!duMate || duMateLock.current || claimLock.current) return;
 			duMateLock.current = true;
+			const ctrl = new AbortController();
+			duMateCtrlRef.current = ctrl;
 			setDuMateBusy(true);
 			try {
 				if (open) {
-					const reply = await postJson('/plugins/dsh-connect/dumate/checkin', {}, 8000, { 'x-camel-interactive': 'open-dumate' });
+					const reply = await postJson('/plugins/dsh-connect/dumate/checkin', {}, 8000, { 'x-camel-interactive': 'open-dumate' }, ctrl.signal);
 					if (!reply?.opened) throw new Error(t('dumateOpenFailed'));
 					return;
 				}
-				const result = await postJson(POOL_CHECKIN_PATH + '/dumate?confirm=1', {}, 16000);
+				const result = await postJson(POOL_CHECKIN_PATH + '/dumate?confirm=1', {}, 16000, {}, ctrl.signal);
 				if (!panelAlive.current || pendingDuMate !== duMate) return;
 				if (result?.state === 'done') {
 					pendingDuMate = null;
@@ -1928,8 +1877,11 @@
 					showToast({ ok: false, text: result?.state === 'manual' ? t('dumateHint') : result?.note || t('checkinFailed') });
 				}
 			} catch (e) {
-				showToast({ ok: false, text: open ? t('dumateOpenFailed') : errMsg(e, t, 16000) });
+				if (panelAlive.current && !ctrl.signal.aborted) {
+					showToast({ ok: false, text: open ? t('dumateOpenFailed') : errMsg(e, t, 16000) });
+				}
 			} finally {
+				if (duMateCtrlRef.current === ctrl) duMateCtrlRef.current = null;
 				duMateLock.current = false;
 				if (panelAlive.current) setDuMateBusy(false);
 			}
@@ -1942,17 +1894,7 @@
 		}, [duMate]);
 		react.useEffect(() => { if (duMate) void checkDuMate(); }, []);
 
-		const checkinIssues = (rows, sum) => {
-			const group = (key, field, ...states) => {
-				if (!(sum[field] > 0)) return '';
-				const names = rows.filter(x => x && states.includes(x.state))
-					.map(x => String(x.displayName || x.id || '')).filter(Boolean).join('、');
-				return t(key, { [field]: sum[field] }) + (names ? '（' + names + '）' : '');
-			};
-			return group('checkinSummaryManual', 'manual', 'manual')
-				+ group('checkinSummaryUnavailable', 'unavailable', 'unavailable', 'signed-out')
-				+ group('checkinSummaryFail', 'failed', 'failed');
-		};
+		const checkinIssues = (rows, sum) => poolCheckinIssues(rows, sum, t);
 		const onCheckin = async () => {
 		if (claimLock.current || challenge || duMateLock.current) return;
 		claimLock.current = new AbortController();
@@ -2144,11 +2086,7 @@
 		const caInUse = caLoggedIn || caStale || caErr !== '' || routes.some(r => r.key === 'codearts');
 		const caAlert = doc !== undefined && !caHealthy && caInUse;
 		const caAsksLogin = caNeedsLogin || !caLoggedIn;
-		const attnRow = (key, tone, name, detail, action, title) => h('div', { className: 'dcp-attn__row', key, title },
-			h('span', { className: tone === 'err' ? 'dcp-dot dcp-dot--err' : 'dcp-dot', 'aria-hidden': 'true' }),
-			h('span', { className: 'dcp-attn__name' }, name),
-			h('span', { className: 'dcp-attn__text' }, detail),
-			action);
+		const attnRow = poolAttentionRow;
 		const codeartsRow = !caAlert ? null : attnRow('codearts', caErrKind === 'auth' ? 'err' : 'warn', qt('caShort'), caReason,
 			h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: caBusy, 'aria-busy': caBusy ? 'true' : 'false', onClick: caAsksLogin ? caLogin : caRetry },
 				caBusy ? qt(caNeedsLogin ? 'caLoggingIn' : 'caRetrying') : qt(caAsksLogin ? 'caRelogin' : 'caRetry')),
@@ -2230,15 +2168,10 @@
 		},
 		h('span', { className: 'dcp-dot', 'aria-hidden': 'true' }),
 		h('span', { className: 'dcp-toast__text', title: activeToast.title || activeToast.text }, activeToast.text),
-		h('button', { type: 'button', className: 'dcp-iconbtn dcp-iconbtn--sm', onClick: () => { showToast(null); if (st.prefError) patch({ prefError: '' }); }, 'aria-label': t('dismiss') }, glyph(CLOSE_PATH, 12)),
+		h('button', { type: 'button', className: 'dcp-iconbtn dcp-iconbtn--sm', onClick: () => { showToast(null); if (st.prefError) patch({ prefError: '', lastFailedPref: null }); }, 'aria-label': t('dismiss') }, glyph(CLOSE_PATH, 12)),
 		);
 
-		const expRoutes = countedRoutes.filter(r => !r.syntheticBalance && routeRemaining(r) > 0);
-		const expSorted = expRoutes.map(r => ({ r, info: expiryInfo(r, nowMs, qt) }))
-			.filter(x => x.info && x.info.ms > nowMs).sort((x, y) => x.info.ms - y.info.ms);
-		const missing = expRoutes.length - expSorted.length;
-		const expVisible = expOpen ? expSorted : expSorted.slice(0, EXPIRY_PREVIEW_COUNT);
-		const expHiddenCount = expSorted.length - EXPIRY_PREVIEW_COUNT;
+		const { expRoutes, expSorted, missing } = poolExpiryEntries({ countedRoutes, routeRemaining, expiryInfo, nowMs, qt });
 		const jumpToRoute = key => {
 			setView('overview');
 			setRouteQuery('');
@@ -2277,88 +2210,29 @@
 				routeSearch.current?.closest?.('.dcp-sec')?.scrollIntoView?.({ block: 'start' });
 			}, 0);
 		};
-		const expChips = expVisible.map(({ r, info }) => {
-			const name = String(r.displayName || r.key);
-			const time = creditClock(info.ms, true, nowMs);
-			return h('button', {
-				type: 'button', key: r.key, title: info.title, onClick: () => jumpToRoute(r.key),
-				className: 'dcp-expbar__chip' + (info.urgent ? ' dcp-expbar__chip--soon' : ''),
-				'aria-label': [qt('expiryJump', { name }), info.amountText, info.relative, time, info.source].filter(Boolean).join(' · '),
-			},
-			h('span', { className: 'dcp-expbar__name' }, name),
-			info.amountText ? h('span', { className: 'dcp-expbar__amount' }, info.amountText) : null,
-			h('span', { className: 'dcp-expbar__time' },
-				h('span', { className: 'dcp-expbar__relative' }, info.relative),
-				h('time', { dateTime: new Date(info.ms).toISOString() }, time),
-				info.source ? h('span', null, info.source) : null));
+		const expiryBar = poolExpiryBar({
+			expRoutes, expSorted, missing, expOpen, setExpOpen, previewCount: EXPIRY_PREVIEW_COUNT,
+			jumpToRoute, nowMs, qt, t, glyph, icons,
 		});
-		const expiryBar = expRoutes.length === 0 ? null : h('section', { className: 'dcp-sec', 'aria-label': qt('expiryTitle') },
-			h('div', { className: 'dcp-sec__head' },
-				h('h3', { className: 'dcp-sec__title' }, glyph(icons.time, 15), qt('expiryTitle')),
-				h('span', { className: 'dcp-sec__note' }, qt('expiryZone') + (missing > 0 ? ' · ' + qt('expiryMissing', { count: missing }) : '')),
-				expHiddenCount > 0 ? h('button', {
-					type: 'button', className: 'dcp-expbar__toggle dcp-btn dcp-btn--ghost dcp-btn--sm dcp-btn--end',
-					'aria-expanded': expOpen, onClick: () => setExpOpen(v => !v),
-				}, expOpen ? t('showLess') : qt('expiryMore', { count: expHiddenCount })) : null),
-			expChips);
 
 		// 分布条与下方路由共用扣费名次。鼠标悬停和键盘聚焦都能查看金额占比。
 		const distRoutes = countedRoutes.filter((r) => r.syntheticBalance !== true && Number.isFinite(Number(r.remaining)) && Number(r.remaining) > 0).sort(byRank);
 		const distSum = distRoutes.reduce((s, r) => s + Number(r.remaining), 0);
-		const distText = r => {
-			const share = Number(r.remaining) / distSum * 100;
-			return [r.displayName || r.key, fmt(r.remaining) + ' ' + t('creditUnit'),
-				t('shareOfBalance', { value: share < 1 ? '<1%' : fmt(Math.round(share * 10) / 10) + '%' })].join(' · ');
-		};
-		const hoveredRoute = distRoutes.find(r => r.key === distKey);
-		const distBar = distSum > 0 && distRoutes.length > 1 ? h(react.Fragment, null,
-			h('div', { className: 'dcp-dist', role: 'group', 'aria-label': t('distNote') },
-				distRoutes.map((r, idx) => h('button', {
-					type: 'button', 'aria-label': distText(r),
-					onFocus: () => setDistKey(r.key), onBlur: () => setDistKey(''),
-					onMouseEnter: () => setDistKey(r.key), onMouseLeave: () => setDistKey(''),
-					key: String(r.key || idx),
-					className: 'dcp-dist__seg ' + seqClass(routeRank(r)) + (openRouteKey === r.key ? ' dcp-dist__seg--open' : ''),
-					style: { width: (Number(r.remaining) / distSum * 100) + '%' },
-					title: distText(r),
-					onClick: () => { setDistKey(''); jumpToRoute(r.key); },
-				}))),
-			h('div', { className: 'dcp-dist__note' }, hoveredRoute ? distText(hoveredRoute) : t('distNote'))) : null;
+		const distBar = poolDistBar({
+			distRoutes, distSum, distKey, setDistKey, openRouteKey, jumpToRoute, seqClass, routeRank, fmt, t,
+		});
 
 		const readable = doc !== undefined && !emptyCredits && !(hasSynthetic && total === 0);
 		// 一条路由都没有时只引导接入，不摆出一排零。
 		const unset = doc !== undefined && routes.length === 0;
 		const totalText = readable ? fmt(total) : unset ? t('noRoutes')
 			: (doc === undefined ? t(hasError ? 'unavailable' : 'loading') : t(emptyCredits ? 'unavailable' : 'unlimitedQuota'));
-		const checkinLabel = t({ busy: 'checkinBusy', done: 'checkinDone', failed: 'checkinFailed' }[claim] || 'checkinAll');
-		const quickLink = (icon, text, go, disabled = false) => h('button', {
-			type: 'button', disabled, className: 'dcp-jump', onClick: go,
-		}, glyph(icons[icon], 14), text, glyph('M6 4l4 4-4 4', 11));
-		const totalCard = h('section', { className: 'dcp-total', 'aria-label': t('remaining') },
-			h('div', { className: 'dcp-balance' }, h('div', { className: 'dcp-balance__figure' },
-			h('div', { className: 'dcp-total__label' }, t('balance'), isOff ? h('span', { className: 'dcp-tag', style: { marginLeft: '8px' } }, t('inactive')) : null),
-			h('div', { className: 'dcp-total__main' },
-				h('div', { className: 'dcp-total__value' + (readable ? '' : ' dcp-total__value--text') + (isOff ? ' dcp-total__value--off' : '') }, totalText),
-				readable ? h('span', { className: 'dcp-total__unit' }, t('creditUnit')) : null)),
-			h('div', { className: 'dcp-actions' },
-				unset ? null : h('button', {
-					type: 'button', className: 'dcp-btn dcp-btn--solid', title: t('checkinHint'),
-					onClick: () => void onCheckin(), disabled: claim === 'busy' || duMateBusy, 'aria-busy': claim === 'busy' ? 'true' : 'false',
-				}, claim === 'busy' ? glyph(REFRESH_PATH, 15, 'dcp-spin') : glyph(icons.checkin, 15), checkinLabel),
-				h('button', {
-					ref: addButton,
-					type: 'button', className: addOpen === true ? 'dcp-btn dcp-btn--on' : (unset ? 'dcp-btn dcp-btn--solid' : 'dcp-btn'),
-					onClick: addToggle, 'aria-expanded': addOpen === true ? 'true' : 'false',
-				}, addOpen === true ? t('addRouteHide') : '＋ ' + t('addRoute')))),
-			distBar,
-			(isOff || emptyCredits) ? h('div', { className: 'dcp-total__sub' },
-				isOff ? t('disabledHint') : unset ? t('noRoutesHint') : st.busy ? t('probing')
-					: models > 0 && routes.some(r => r?.consumeRank > 0) ? t('noMeteredRoutes') : t('routeCreditsUnknownHint')) : null,
-			doc === undefined || unset ? null : h('div', { className: 'dcp-meta' },
-				quickLink('routes', t('routes', { count: routes.length }), focusRoutes),
-				quickLink('models', t('models', { count: models }), () => openModels()),
-				quickLink('packs', t('packages', { count: accounts.length }), () => openPackages(), !accounts.length)),
-		);
+		const totalCard = poolTotalCard({
+			t, readable, unset, isOff, emptyCredits, hasSynthetic: doc === undefined ? undefined : hasSynthetic,
+			busy: st.busy, totalText, models, routes, accountCount: accounts.length,
+			claim, duMateBusy, addOpen, addButton, addToggle, onCheckin, distBar,
+			focusRoutes, openModels, openPackages, glyph, icons, refreshPath: REFRESH_PATH,
+		});
 
 		const brokenByKey = new Map();
 		for (const b of broken) { if (b && b.key) brokenByKey.set(String(b.key), b); }
@@ -2407,13 +2281,8 @@
 				brokenRest > 0 ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--ghost dcp-btn--sm', 'aria-expanded': attnOpen ? 'true' : 'false', onClick: () => setAttnOpen(v => !v) },
 					attnOpen ? t('showLess') : t('attnMore', { count: brokenRest })) : null,
 				h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm dcp-btn--end', disabled: brkBusy !== '', onClick: () => void onResetBreaker('') }, t('breakerClearAll'))) : null);
-		const duMateRow = !duMate ? null : attnRow('dumate-checkin', 'warn', 'DuMate', h('span', { style: { whiteSpace: 'normal' } }, t('dumateHint')),
-			h('span', { className: 'dcp-attn__actions' }, duMate.canOpen ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm',
-				disabled: duMateBusy || claim === 'busy', onClick: () => void checkDuMate(true) }, t('dumateOpen')) : null,
-				h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm',
-					disabled: duMateBusy || claim === 'busy', onClick: () => void checkDuMate() }, t('dumateConfirm'))), t('dumateHint'));
-		const attention = !duMateRow && !codeartsRow && authBrokenRows.length === 0 && !breakerBar ? null
-			: h('section', { className: 'dcp-attn', 'aria-label': t('attnTitle') }, duMateRow, codeartsRow, authBrokenRows, breakerBar);
+		const duMateRow = poolDuMateConfirmRow({ duMate, duMateBusy, claim, checkDuMate, attnRow, t });
+		const attention = poolAttentionSection({ t, duMateRow, codeartsRow, authBrokenRows, breakerBar });
 		// 有可选模型且未报告异常的路由可能不提供余额。缺少读数不代表余额为零。
 		const listedWithoutBalance = r => Number(r?.modelCount) > 0 && !r.fallbackReason && !r.signedOut && !r.creditsUnknown && !r.error;
 		const filteredRoutes = routes.filter((r) => {
@@ -2667,37 +2536,14 @@
 		);
 
 		const hasBurnFirst = Array.isArray(doc && doc.pool && doc.pool.burnFirst) && doc.pool.burnFirst.length > 0;
-		const searchBox = (ref, value, setValue, label) => h('label', { className: 'dcp-search', title: t('shortcutSearch') },
-			glyph(icons.search, 15), h('input', {
-				ref, className: 'dcp-input', type: 'search', value, placeholder: label, 'aria-label': label,
-				'aria-keyshortcuts': '/', onChange: e => setValue(e.target.value),
-			}), value ? null : h('kbd', { 'aria-hidden': 'true' }, '/'));
-		const resetRoutes = () => { setRouteQuery(''); setRouteFilter('all'); };
-		const emptySearch = (text, reset) => h('div', { className: 'dcp-empty' }, text, h('button', {
-			className: 'dcp-btn dcp-btn--ghost dcp-btn--sm', type: 'button', onClick: reset,
-		}, t('resetFilters')));
-		const routesSec = routes.length === 0 ? null : h('section', { className: 'dcp-sec dcp-routes' },
-			h('div', { className: 'dcp-tools' },
-			h('div', { className: 'dcp-sec__head' },
-				h('h3', { className: 'dcp-sec__title' }, glyph(icons.routes, 15), t('routesTitle')),
-				h('span', { className: 'dcp-result-count' }, searchRoutes ? visibleRoutes.length + ' / ' + routes.length : visibleRoutes.length),
-				h('span', { className: 'dcp-sec__note', title: t('orderHint') },
-					hasBurnFirst ? t('orderBurnFirst') : (voucherFirst ? t('orderVoucher') : t('orderCredits'))),
-				hiddenRouteCount > 0 && !searchRoutes ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--ghost dcp-btn--sm dcp-btn--end', onClick: () => setShowAllRoutes((v) => !v) },
-					showAllRoutes ? t('showLess') : t('showAll', { count: routes.length })) : null),
-			h('div', { className: 'dcp-filterbar' },
-				searchBox(routeSearch, routeQuery, setRouteQuery, t('findRoute')),
-				h('div', { className: 'dcp-segs', role: 'group', 'aria-label': t('routesTitle') },
-					[['all', 'libFilterAll'], ['soon', 'routeSoon'], ['attention', 'routeAttention']].map(([key, label]) =>
-						h('button', { key, type: 'button', 'aria-pressed': routeFilter === key,
-							className: 'dcp-seg' + (routeFilter === key ? ' dcp-seg--on' : ''),
-							onClick: () => setRouteFilter(key) }, t(label)))))),
-			routeRows.length ? h('div', { className: 'dcp-list' }, routeRows) : searchRoutes ? emptySearch(t('routeEmpty'), resetRoutes) : null,
-		);
+		const routesSec = poolRoutesSection({
+			routes, visibleRoutes, routeRows, searchRoutes, hiddenRouteCount, showAllRoutes, setShowAllRoutes,
+			routeSearch, routeQuery, setRouteQuery, routeFilter, setRouteFilter, hasBurnFirst, voucherFirst,
+			t, glyph, icons,
+		});
 
 		// —— 模型库独立页签 ——
 		const libQ = String(libQuery || '').trim().toLowerCase();
-		const resetModels = () => { setLibQuery(''); setLibFilter('all'); setModelRoute(''); };
 		const libFiltered = libModels.filter((m) => {
 		if (!m) return false;
 		if (modelRoute && !modelIndex.get(modelRoute)?.includes(m)) return false;
@@ -2771,66 +2617,23 @@
 						mId !== '' ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm dcp-btn--mono', title: t('modelIdCopy'), onClick: () => onCopyModelId(mId) }, mId) : null)) : null,
 			);
 		};
-		const librarySec = h('section', { className: 'dcp-sec dcp-library' },
-			h('div', { className: 'dcp-tools' },
-			h('div', { className: 'dcp-sec__head' },
-				h('h3', { className: 'dcp-sec__title' }, glyph(icons.models, 15), t('modelLibrary')),
-				h('span', { className: 'dcp-result-count', title: t('libHint') }, libFiltered.length === libModels.length ? libModels.length : libFiltered.length + ' / ' + libModels.length),
-				modelRoute ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm dcp-btn--on', onClick: () => setModelRoute(''),
-					'aria-label': t('clearFilter'), title: t('clearFilter') }, routeNameByKey.get(modelRoute) || modelRoute, glyph(CLOSE_PATH, 11)) : null,
-				boostOn ? react.createElement('span', { className: 'dcp-lib__effort', title: t('autoBoostHint') }, t('effortAuto')) : null),
-			libModels.length > 0 ? h('div', { className: 'dcp-filterbar' },
-				searchBox(modelSearch, libQuery, setLibQuery, t('libSearchPlaceholder')),
-				h('div', { className: 'dcp-segs', role: 'group' },
-					...[['all', 'libFilterAll'], ['free', 'libFilterFree'], ['reasoning', 'libFilterReasoning']].map(([fk, fl]) => h('button', {
-						key: fk, type: 'button', 'aria-pressed': libFilter === fk ? 'true' : 'false',
-						className: libFilter === fk ? 'dcp-seg dcp-seg--on' : 'dcp-seg',
-						onClick: () => setLibFilter(fk),
-					}, t(fl))))) : null),
-			offersList,
-			libModels.length === 0
-				? h('div', { className: 'dcp-empty' }, doc === undefined ? (hasError ? t('unavailable') : t('loading')) : t('noModels'))
-				: (libFiltered.length === 0 ? emptySearch(t('noModelMatch'), resetModels) : h('div', { className: 'dcp-list' }, libFiltered.map(libraryRow))),
-		);
+		// ── PoolCreditsPanel 视图组件已拆分至 src/client/pool/{overview-view,route-search,credits-view,checkin-view,settings-view,usage-view}.js ──
+		const librarySec = poolModelLibrarySection({
+			doc, hasError, libModels, libFiltered, offersList, modelRoute, setModelRoute, routeNameByKey,
+			boostOn, modelSearch, libQuery, setLibQuery, libFilter, setLibFilter, libraryRow,
+			t, glyph, icons, closePath: CLOSE_PATH,
+		});
 
 		// —— 设置与套餐页签 ——
-		const prefFeedback = st.prefReadError ? h('div', { className: 'dcp-pref-feedback dcp-pref-feedback--err', role: 'alert' },
-			h('span', { title: st.prefReadError }, t('prefReadFailed')),
-			h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => void loadPrefs() }, t('retry')))
-			: (st.prefsBusy || st.prefSaved || !st.prefs) ? h('div', { className: 'dcp-pref-feedback', role: 'status' },
-				st.prefsBusy ? t('prefSaving') : (st.prefSaved ? t('prefSaved') : t('loading'))) : null;
-		const prefsSec = prefGroups.map(([titleKey, ...rows], i) => h('section', { className: 'dcp-sec', key: titleKey },
-			h('div', { className: 'dcp-sec__head' }, h('h3', { className: 'dcp-sec__title' }, t(titleKey)), i === 0 ? prefFeedback : null),
-			h('div', { className: 'dcp-preferences' }, rows)));
+		const prefFeedback = poolPrefFeedback({ st, loadPrefs, retryLastPref, t });
+		const prefsSec = poolPrefsSections({ prefGroups, prefFeedback, t });
 
-		const accountsSec = !showingPacks ? null : h('section', { className: 'dcp-sec' },
-			h('div', { className: 'dcp-sec__head' },
-				h('h3', { className: 'dcp-sec__title' }, t('accountsTitle')),
-				h('span', { className: 'dcp-sec__note' }, t('packages', { count: groupedAccounts.length }) + ' · ' + t('expiryZone')),
-				matchingAccounts.length > positiveCount ? react.createElement('button', {
-					type: 'button', className: 'dcp-btn dcp-btn--ghost dcp-btn--sm dcp-btn--end', 'aria-pressed': hideZero ? 'true' : 'false',
-					onClick: () => setHideZero((v) => !v),
-				}, hideZero ? t('showZero', { count: matchingAccounts.length }) : t('hideZero', { count: positiveCount })) : null),
-			h('div', { className: 'dcp-filterbar' },
-				searchBox(packageSearch, query, setQuery, t('searchPlaceholder')),
-				packageRoute ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--on',
-					onClick: () => setPackageRoute(''), 'aria-label': t('clearFilter'), title: t('clearFilter') }, routeNameByKey.get(packageRoute) || packageRoute, glyph(CLOSE_PATH, 10)) : null),
-			groupedAccounts.length === 0 ? emptySearch(t('noMatch'), () => { setQuery(''); setPackageRoute(''); setHideZero(false); }) : null,
-			shown.length > 0 ? h('div', { className: 'dcp-pack-list' }, shown.map((g, i) => {
-				const a = g.sample;
-				const info = cleanAccountLabel(a, i);
-				const isZero = (Number.isFinite(g.remain) && g.remain <= 0) || g.earliestMs <= nowMs;
-				const expS = g.earliestMs === undefined ? '—' : (g.earliestMs <= nowMs ? t('expiryPast') + ' · ' : '') + shortClock(g.earliestMs);
-				return h('div', { className: isZero ? 'dcp-row dcp-row--zero' : 'dcp-row', key: String((a && a.route) || '') + ':' + accountPkgName(a) + ':' + i, title: info.full + (g.count > 1 ? ' · ×' + g.count : '') },
-					info.badge ? h('span', { className: 'dcp-tag' }, routeNameByKey.get(a?.route) || info.badge) : null,
-					h('span', { className: 'dcp-row__name' }, info.name),
-					g.count > 1 ? h('span', { className: 'dcp-row__of' }, '×' + g.count) : null,
-					h('span', { className: 'dcp-row__num' }, fmt(g.remain), g.hasSize ? h('span', { className: 'dcp-row__of' }, ' / ' + fmt(g.size)) : null),
-					h('span', { className: 'dcp-expiry', title: g.earliestMs === undefined ? t('expiryUnknown') : creditClock(g.earliestMs) + ' UTC+8' }, expS));
-			})) : null,
-			q !== '' || groupedAccounts.length <= COLLAPSED_COUNT ? null : h('button', { type: 'button', className: 'dcp-more', 'aria-expanded': expanded ? 'true' : 'false', onClick: () => setExpanded(!expanded) },
-				expanded ? t('showLess') : t('showAll', { count: groupedAccounts.length })),
-		);
+		const accountsSec = poolAccountsSection({
+			showingPacks, groupedAccounts, matchingAccounts, positiveCount, hideZero, setHideZero,
+			shown, collapsedCount: COLLAPSED_COUNT, expanded, setExpanded, q, query, setQuery, packageSearch,
+			packageRoute, setPackageRoute, routeNameByKey, cleanAccountLabel, accountPkgName,
+			nowMs, shortClock, fmt, t, glyph, icons, closePath: CLOSE_PATH,
+		});
 		const note = doc === undefined ? null : h('div', { className: 'dcp-note' },
 			t('patch', { patch: String(doc.patch || '-') }) + ' · ' + t('fetchedAt', { time: clock(st.at) }));
 
@@ -2850,36 +2653,11 @@
 					countedRoutes, voucherOpen, setVoucherOpen, t, fmt, glyph, icons, chevron, clockIso, shortClock,
 				}),
 			});
-		const onPanelKeyDown = (e) => {
-			if (!e || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
-			const tag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
-			const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-			if (e.key === 'Escape' && addOpen && view === 'overview') {
-				e.preventDefault();
-				e.stopPropagation();
-				addToggle();
-				return;
-			}
-			if (e.key === 'Escape' && inField) {
-				if (view === 'overview' && routeQuery) { e.preventDefault(); e.stopPropagation(); setRouteQuery(''); return; }
-				if (view === 'models' && libQuery) { e.preventDefault(); e.stopPropagation(); setLibQuery(''); return; }
-				if (view === 'detail' && showingPacks && query) { e.preventDefault(); e.stopPropagation(); setQuery(''); return; }
-			}
-			if (inField) return;
-			if (e.key === '/') {
-				const target = view === 'overview' ? routeSearch.current : (view === 'models' ? modelSearch.current : (view === 'detail' ? packageSearch.current : null));
-				if (target) { e.preventDefault(); target.focus?.(); return; }
-				if (view === 'detail' && !showingPacks && accounts.length > 0) {
-					e.preventDefault();
-					setShowPackages(true);
-					later(() => packageSearch.current?.focus?.({ preventScroll: true }), 0);
-					return;
-				}
-			}
-			if (e.key !== 'r' && e.key !== 'R') return;
-			e.preventDefault();
-			refreshAll();
-		};
+		const onPanelKeyDown = (e) => poolHandlePanelKeyDown(e, {
+			view, addOpen, addToggle, routeQuery, setRouteQuery, libQuery, setLibQuery,
+			showingPacks, query, setQuery, routeSearch, modelSearch, packageSearch,
+			accountCount: accounts.length, setShowPackages, later, refreshAll,
+		});
 		return react.createElement('div', { className: 'dcp-pop-inner', onKeyDown: onPanelKeyDown },
 		head, tabs, inUsage ? null : live,
 		react.createElement('div', { key: view, className: 'dcp-body', id: 'dcp-tabpanel', role: 'tabpanel', 'aria-busy': (inUsage ? usagePane.busy : st.busy) ? 'true' : 'false', 'aria-labelledby': 'dcp-tab-' + view }, body),

@@ -649,6 +649,269 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
   const sbPanelAfter = sbDialogAfter?.children?.[0];
   sbPanelAfter.props.onExpand();
   ok("再次点击展开按钮可恢复收起态", nodes(sbDraw()).find(n => n.props?.role === "dialog")?.children?.[0]?.props.expandedView === false);
+
+  // ── 回归 1：签到验证弹层防重复提交、待核对不计成功、卸载取消请求与监听 ──
+  const verifyMount = (RaccoonVerificationComp, props) => {
+    const vState = [];
+    const vRefs = [];
+    const vEffects = [];
+    const prevS = reactMock.useState, prevR = reactMock.useRef, prevE = reactMock.useEffect;
+    const drawV = () => {
+      let si = 0, ri = 0;
+      reactMock.useState = (init) => {
+        const i = si++;
+        if (!(i in vState)) vState[i] = typeof init === "function" ? init() : init;
+        return [vState[i], (next) => { vState[i] = typeof next === "function" ? next(vState[i]) : next; }];
+      };
+      reactMock.useRef = (init) => (vRefs[ri++] ??= { current: init });
+      reactMock.useEffect = (fn) => vEffects.push(fn);
+      try { return RaccoonVerificationComp(props); } finally {
+        reactMock.useState = prevS;
+        reactMock.useRef = prevR;
+        reactMock.useEffect = prevE;
+      }
+    };
+    const tree = drawV();
+    const stopFns = vEffects.map((fn) => fn()).filter((fn) => typeof fn === "function");
+    return { tree, refs: vRefs, unmount: () => stopFns.forEach((fn) => fn()) };
+  };
+  const winMsgListeners = new Set();
+  const prevWinAdd = sandbox.window.addEventListener;
+  const prevWinRem = sandbox.window.removeEventListener;
+  sandbox.window.addEventListener = (type, fn) => {
+    if (type === "message") winMsgListeners.add(fn);
+    return prevWinAdd?.(type, fn);
+  };
+  sandbox.window.removeEventListener = (type, fn) => {
+    if (type === "message") winMsgListeners.delete(fn);
+    return prevWinRem?.(type, fn);
+  };
+  const RaccoonComp = sandbox.exports?.RaccoonVerification || nodes(draw()).find((n) => n.props?.challenge)?.type || (() => {
+    // Capture directly from rendered verification modal via checkin flow
+    return null;
+  })();
+  let RaccoonTarget = RaccoonComp;
+  if (!RaccoonTarget) {
+    const savedF = sandbox.fetch;
+    sandbox.fetch = async (url) => url.includes("/checkin")
+      ? reply({ summary: { claimed: 0, done: 1, manual: 1, unavailable: 0, failed: 0 }, results: [{ id: "alpha", state: "done" }, { id: "xiaohuanxiong", state: "manual", challengeId: "dup-test" }] })
+      : reply(benchDoc);
+    tab("overview");
+    const cBtn = button("一键签到") || button("已提交领取") || button("签到失败");
+    cBtn.props.onClick();
+    await tick();
+    const vNode = nodes(draw()).find((n) => n.props?.challenge?.challengeId === "dup-test");
+    RaccoonTarget = vNode?.type;
+    // Also verify receipt counts manual as NOT succeeded (1 / 2, not 2 / 2)
+    ok("签到回执中待核对（manual）不计为成功", textOf(byClass(draw(), "dcp-receipt")).includes("1 / 2"));
+    vNode?.props.onVerified();
+    sandbox.fetch = savedF;
+  }
+  if (RaccoonTarget) {
+    const verifyPosts = [];
+    let abortSignals = [];
+    const deferred = Promise.withResolvers();
+    const savedF = sandbox.fetch;
+    sandbox.fetch = (url, init) => {
+      verifyPosts.push({ url, body: init?.body });
+      abortSignals.push(init?.signal);
+      return deferred.promise;
+    };
+    const verifiedResults = [];
+    const mounted = verifyMount(RaccoonTarget, { challenge: { challengeId: "c-dup" }, onVerified: (r) => verifiedResults.push(r) });
+    const fakeWin = { postMessage() {} };
+    mounted.refs[0].current = { contentWindow: fakeWin };
+    const msgEvent = { origin: "null", source: fakeWin, data: { type: "camel-raccoon", event: "verify", param: "tok-1" } };
+    for (const fn of [...winMsgListeners]) { fn(msgEvent); fn(msgEvent); }
+    await tick();
+    ok("验证弹层重复提交只发送一次 complete 请求", verifyPosts.length === 1 && verifyPosts[0].url.endsWith("/checkin/xiaohuanxiong"));
+    mounted.unmount();
+    ok("验证弹层卸载中止在途请求并移除 message 监听", abortSignals[0]?.aborted === true && winMsgListeners.size === 0);
+    deferred.resolve(reply({ state: "claimed" }));
+    await tick();
+    ok("验证弹层卸载后迟到响应不回调 onVerified", verifiedResults.length === 0);
+    sandbox.fetch = savedF;
+  } else {
+    ok("获取到 RaccoonVerification 组件", false);
+  }
+  sandbox.window.addEventListener = prevWinAdd;
+  sandbox.window.removeEventListener = prevWinRem;
+
+  // ── 回归 2：偏好保存失败可内联重试，且切换子页签/主标签保留搜索与零余额筛选 ──
+  {
+    const savedF = sandbox.fetch;
+    let prefServer = { autoCheckin: true, poolCostFirst: false };
+    const sentPatches = [];
+    let failOnce = true;
+    sandbox.fetch = async (url, init) => {
+      if (url.includes("/settings")) {
+        if (init?.method === "POST") {
+          sentPatches.push(JSON.parse(init.body));
+          if (failOnce) {
+            failOnce = false;
+            return { ok: false, status: 503, json: async () => ({ error: "temporarily-unavailable" }) };
+          }
+          prefServer = { ...prefServer, ...JSON.parse(init.body) };
+          return reply(prefServer);
+        }
+        return reply(prefServer);
+      }
+      return reply(benchDoc);
+    };
+    tab("detail");
+    const autoBtn = () => byClass(draw(), "dcp-switch--aux")[1];
+    const beforePressed = autoBtn().props["aria-pressed"];
+    autoBtn().props.onClick();
+    await tick();
+    const errBox = () => byClass(draw(), "dcp-pref-feedback--err")[0];
+    ok("偏好保存失败显示内联错误与重试按钮", !!errBox() && textOf(errBox()).includes("重试") && sentPatches.length === 1);
+    const retryPrefBtn = nodes(errBox()).find((n) => n.type === "button");
+    retryPrefBtn.props.onClick();
+    await tick();
+    ok("点击偏好重试重发原 patch 并保存成功",
+      sentPatches.length === 2 &&
+      JSON.stringify(sentPatches[0]) === JSON.stringify(sentPatches[1]) &&
+      autoBtn().props["aria-pressed"] !== beforePressed &&
+      textOf(draw()).includes("设置已保存"));
+
+    // 子页签（偏好 ↔ 积分包）与主标签切换保留 query 与 hideZero
+    byClass(draw(), "dcp-packages-tab")[0].props.onClick();
+    const packInput = () => nodes(draw()).find((n) => n.type === "input" && n.props?.type === "search");
+    const zeroToggle = () => byClass(draw(), "dcp-btn--end").find((n) => n.props?.["aria-pressed"] !== undefined);
+    packInput().props.onChange({ target: { value: "Alpha" } });
+    // Toggle hideZero if shown (benchDoc has positive packs, add zero pack temporarily via benchDoc check)
+    const prevZero = zeroToggle()?.props?.["aria-pressed"];
+    if (prevZero !== undefined) zeroToggle().props.onClick();
+    // Switch to Preferences and back to Packages
+    byClass(draw(), "dcp-detail__tabs")[0].children[0].props.onClick();
+    byClass(draw(), "dcp-packages-tab")[0].props.onClick();
+    const afterSubSwitchQuery = packInput()?.props?.value;
+    const afterSubSwitchZero = zeroToggle()?.props?.["aria-pressed"];
+    // Switch to Overview and back to Settings -> Packages
+    tab("overview");
+    tab("detail");
+    byClass(draw(), "dcp-packages-tab")[0].props.onClick();
+    ok("偏好/积分包子页签及主标签切换保留搜索关键词",
+      afterSubSwitchQuery === "Alpha" && packInput()?.props?.value === "Alpha" &&
+      (prevZero === undefined || afterSubSwitchZero !== prevZero));
+    sandbox.fetch = savedF;
+  }
+
+  // ── 回归 3：用量页 14 天趋势指标切换/键盘导航、380px 窄屏与可见性恢复单次刷新 ──
+  {
+    const trendData = Array.from({ length: 14 }, (_, i) => ({
+      date: `2026-12-${String(i + 1).padStart(2, "0")}`,
+      requests: i + 1,
+      served: i + 1,
+      failed: 0,
+      credits: (i + 1) * 10,
+      tokens: { input: (i + 1) * 100, output: (i + 1) * 50, total: (i + 1) * 150 },
+    }));
+    const usageFixture = {
+      ok: true,
+      generatedAt: "2026-12-14T08:00:00Z",
+      timezone: "Asia/Shanghai (UTC+8)",
+      windows: { day: { from: "2026-12-14", to: "2026-12-14", requests: 14, served: 14, failed: 0, credits: 140, tokens: { input: 1400, output: 700, total: 2100 }, platforms: [] } },
+      trend: trendData,
+      health: [],
+      creditHistory: [],
+      ledger: { days: 14 },
+    };
+    tab("usage");
+    const uState = [];
+    const drawTrend = () => {
+      let si = 0;
+      const prevS = reactMock.useState;
+      reactMock.useState = (init) => {
+        const i = si++;
+        if (!(i in uState)) uState[i] = typeof init === "function" ? init() : init;
+        return [uState[i], (next) => { uState[i] = typeof next === "function" ? next(uState[i]) : next; }];
+      };
+      try {
+        const uNode = nodes(draw()).find((n) => n.type?.name === "PoolUsageSection");
+        return uNode.type({ ...uNode.props, doc: usageFixture, failed: false, busy: false, retrying: false });
+      } finally { reactMock.useState = prevS; }
+    };
+    let uTree = drawTrend();
+    const chartSegs = () => byClass(byClass(uTree, "dcp-usage__chart"), "dcp-seg");
+    const trendCols = () => byClass(uTree, "dcp-usage__trend-col");
+    ok("14 天趋势图渲染 14 列与 3 指标按钮", trendCols().length === 14 && chartSegs().length === 3);
+    // Switch metric to Tokens (index 1)
+    chartSegs()[1].props.onClick();
+    uTree = drawTrend();
+    ok("趋势图切换指标至 Token", chartSegs()[1].props["aria-pressed"] === true &&
+      textOf(byClass(uTree, "dcp-usage__selected")).includes("Token"));
+    // Keyboard ArrowLeft / Home focus movement
+    const focusedIdx = [];
+    const fakeCols = Array.from({ length: 14 }, (_, idx) => ({ focus() { focusedIdx.push(idx); } }));
+    trendCols()[0].props.onKeyDown({
+      key: "End", preventDefault() {}, stopPropagation() {},
+      currentTarget: { parentElement: { children: fakeCols } },
+    });
+    ok("趋势图键盘 End 聚焦末日柱", focusedIdx[0] === 13);
+
+    // Visibility resume triggers single refresh (debounced within 15s)
+    const visListeners = new Set();
+    const prevAdd = sandbox.document.addEventListener;
+    const prevRem = sandbox.document.removeEventListener;
+    sandbox.document.addEventListener = (name, fn) => { if (name === "visibilitychange") visListeners.add(fn); };
+    sandbox.document.removeEventListener = (name, fn) => { if (name === "visibilitychange") visListeners.delete(fn); };
+    const visHooks = [];
+    reactMock.useEffect = (fn) => { if (String(fn).includes("POOL_USAGE_PATH")) visHooks.push(fn); };
+    draw();
+    reactMock.useEffect = () => {};
+    let visCalls = 0;
+    const savedF = sandbox.fetch;
+    sandbox.fetch = async () => { visCalls += 1; return reply(usageFixture); };
+    sandbox.document.visibilityState = "visible";
+    const stopVis = visHooks[0]();
+    await tick();
+    visCalls = 0;
+    now += 16000;
+    for (const fn of visListeners) fn();
+    for (const fn of visListeners) fn();
+    await tick();
+    ok("用量页恢复可见 15s 内仅触发单次刷新", visCalls === 1);
+    stopVis();
+    sandbox.fetch = savedF;
+    sandbox.document.addEventListener = prevAdd;
+    sandbox.document.removeEventListener = prevRem;
+
+    // 380px narrow viewport renders all 4 tabs and clamps panel width <= 364px
+    sandbox.window.innerWidth = 380;
+    sandbox.window.innerHeight = 760;
+    const mockBtnEl = { getBoundingClientRect: () => ({ left: 8, right: 200, top: 680, bottom: 716 }), contains: () => false };
+    // sbRefs[0] is usePool's lastVisAtRef; PoolSidebarEntry's first ref (btn) is sbRefs[1].
+    const prevBtnVal = sbRefs[1]?.current;
+    const narrowEffects = [];
+    const prevE = reactMock.useEffect;
+    reactMock.useEffect = (fn) => narrowEffects.push(fn);
+    let narrowTree = sbDraw();
+    reactMock.useEffect = prevE;
+    // Inject mock button node onto the sidebar button ref and invoke the open/place effect
+    const sideBtn = byClass(narrowTree, "dcp-side")[0];
+    if (sbRefs[1]) sbRefs[1].current = mockBtnEl;
+    if (sideBtn?.props?.ref) sideBtn.props.ref.current = mockBtnEl;
+    // Re-capture effect bound to the updated btn ref
+    const narrowStops = [];
+    reactMock.useEffect = (fn) => { if (String(fn).includes("place()")) narrowStops.push(fn()); };
+    sbDraw();
+    reactMock.useEffect = prevE;
+    // Also trigger the toggle button to invoke place() directly if effect was skipped
+    byClass(sbDraw(), "dcp-side")[0]?.props?.onClick?.();
+    byClass(sbDraw(), "dcp-side")[0]?.props?.onClick?.();
+    narrowTree = sbDraw();
+    if (sbRefs[1]) sbRefs[1].current = prevBtnVal;
+    for (const tabKey of ["overview", "models", "usage", "detail"]) {
+      tab(tabKey);
+      ok(`380px 窄屏渲染 ${tabKey} 页签`, Boolean(draw()));
+    }
+    const narrowDialog = nodes(narrowTree).find((n) => n.props?.role === "dialog");
+    const narrowWidth = parseInt(String(narrowDialog?.props?.style?.width || "0"), 10);
+    ok("380px 视口弹层宽度收敛至 <= 364px", narrowWidth > 0 && narrowWidth <= 364, narrowWidth);
+    narrowStops.filter((fn) => typeof fn === "function").forEach((fn) => fn());
+  }
+
   closeBench();
   sandbox.window.innerWidth = prevWin.innerWidth;
   sandbox.window.innerHeight = prevWin.innerHeight;

@@ -1,4 +1,3 @@
-		// TODO(dsh): 将趋势图与平台明细样式按视图归拢，补测 380px 切页、隐藏中止、恢复单次刷新和瞬态重试。
 		function usePoolUsage(live, pollMs, timeoutMs) {
 			const POOL_USAGE_PATH = '/plugins/dsh-connect/usage';
 			const [doc, setDoc] = react.useState(undefined);
@@ -75,6 +74,7 @@
 						}
 						return;
 					}
+					if (document.visibilityState !== 'visible') return;
 					const now = Date.now();
 					if (now - lastVisAt < 15000) return;
 					lastVisAt = now;
