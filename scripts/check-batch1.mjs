@@ -15,18 +15,19 @@ Object.assign(process.env, {
 });
 installHostDepsStub();
 const entry = new URL("../lib/providers/pool/index.js", import.meta.url).href;
+const proxy = new URL("../lib/providers/pool/proxy.js", import.meta.url).href;
 const fixture = new URL("./batch1/host.mjs", import.meta.url).href;
 const hostDeps = new Set([
   "@earendil-works/pi-ai", "@deepseek-ai/dsh-llm-pi-ai", "@deepseek-ai/dsh-atomic-write",
 ]);
 const poolDeps = new Set([
-  "node:http", "./routes-builtin.js", "./custom-routes.js", "../codearts/index.js",
+  "./routes-builtin.js", "./custom-routes.js", "../codearts/index.js",
   "../doubao/index.js", "../dumate/index.js", "../xiaohuanxiong/index.js",
   "../lingxi/index.js",
 ]);
 registerHooks({
   resolve(id, ctx, next) {
-    if (hostDeps.has(id) || (ctx.parentURL === entry && poolDeps.has(id))) {
+    if (hostDeps.has(id) || (ctx.parentURL === proxy && id === "node:http") || (ctx.parentURL === entry && poolDeps.has(id))) {
       return { url: fixture, shortCircuit: true };
     }
     return next(id, ctx);

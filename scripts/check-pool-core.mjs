@@ -671,12 +671,12 @@ ok("ux-v54 无 expiringAt 的 expiring 不算当日桶", expiringToday({ expirin
 // 用源码契约断言，不动态 import qoder 模块（它拉 @earendil-works/pi-ai 重依赖，check 该封闭）。
 // 若有人把 isQueuedRejection 的正则改漏 10605、或池分类器不再把 capacity 短路出来，CI 直接红。
 const qSrc = readFileSync(new URL("../lib/providers/qoder/index.js", import.meta.url), "utf8");
-const classifierSrc = readFileSync(new URL("../lib/providers/pool/classifier.js", import.meta.url), "utf8");
+const classifierSrc = readFileSync(new URL("../lib/drivers/errors.js", import.meta.url), "utf8");
 ok("ee4026d: isQueuedRejection 正则含 10605", /\/10605\|/.test(qSrc) || qSrc.includes("10605"), "qoder index missing 10605 token");
 ok("ee4026d: isQueuedRejection 正则含 isQueued", qSrc.includes("isQueued"), "qoder index missing isQueued token");
 ok("ee4026d: isQueuedRejection 出口映射 capacity", /return\s+['"]capacity['"]/.test(qSrc) || qSrc.includes('"capacity"'), "qoder index not returning capacity");
 ok("ee4026d: 池分类器保留 capacity 分类通道", classifierSrc.includes("capacity"), "classifier missing capacity branch");
-ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_?000|capacity\s*:\s*20000/.test(readFileSync(new URL("../lib/shared/pool.js", import.meta.url), "utf8")));
+ok("ee4026d: 池侧 capacity TTL=20000（BREAKER_TTL_MS）", /capacity\s*:\s*20_?000|capacity\s*:\s*20000/.test(readFileSync(new URL("../lib/core/circuit-breaker.js", import.meta.url), "utf8")));
 
 
 // ── ux-v55：操作员登记的真实到期覆盖政策估算 + 签到滚动 +1 天 ──────────

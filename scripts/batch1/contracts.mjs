@@ -142,7 +142,7 @@ function paths({ ctx, routes, registry }) {
   for (const path of ["/start", "/poll"]) assert.ok(wb.includes("${prefix}" + path));
   assert.deepEqual(readWorkbuddyVariants().map(v => [v.statusPath, v.probePath]),
     [["/plugins/dsh-workbuddy-connect/2/status", "/plugins/dsh-workbuddy-connect/2/probe"]]);
-  const proxy = read("lib/providers/pool/index.js");
+  const proxy = read("lib/providers/pool/proxy.js");
   assert.deepEqual([...proxy.matchAll(/url\.pathname === "([^"]+)"/g)].map(m => m[1]),
     ["/healthz", "/v1/models", "/models", "/v1/chat/completions", "/chat/completions"]);
   console.log("[batch1] " + snapshot.length + " route registrations, aliases, proxy paths, 13 preferences: PASS");
@@ -262,7 +262,7 @@ function anchors() {
   }, { timeout: 1000 });
   assert.equal(cases.length, 268);
   const digest = createHash("sha256").update(JSON.stringify(cases.sort())).digest("hex");
-  assert.equal(digest, "ba5ec7e6cd7d4ccef4b82e1ec0e41597a5412052fc86d16c9d178d26e4a6348f",
+  assert.equal(digest, "76f9868c8de19f1b903cc4f23295a8d71eba26bfff6338e7682df3285415aa89",
     "check-all literal contracts changed");
   const sources = new Map();
   for (const [type, file, needle, n] of cases) {

@@ -4,7 +4,7 @@
 
 ## 下次从这里开始
 
-1.0.50 封板验证通过。同步 main 后从 v1.0.50 切出 refactor/v2，记录脱敏基线，拆分内核，验证流式重放、兼容迁移及冷启动。下列宿主观察项保留。
+M0（`v1.0.50` @ `653c8b0`，已同步远端 `main`）与 M1（已在 `refactor/v2` 提交并离线全绿）均已完成。下一步由 dsh 在 `refactor/v2` 接手 M2：打开 `lib/drivers/registry.js`、`lib/drivers/legacy-adapter.js`、`lib/providers/pool/index.js`、`scripts/check-drivers.mjs`，按 `qiniu`/`bailian` 样板逐个迁入其余 9 类渠道驱动并删除 `legacy-adapter.js`，同时替换 `package.json` 的 `verify-uxv10/11/12` 入口并收拢 26 个 `probe-*.mjs`。下列宿主观察项保留。
 
 1. 在桌面版 DeepSeek Harness 重新加载 `dsh-camel-pool` 后，打开侧栏「驼峰积分池」核对：概览余额卡/交互分布条/快捷跳转/折叠代金券/签到明细回执、路由搜索与筛选、路由↔模型互跳、用量页 14 天多指标趋势与平台展开明细、设置页「偏好设置 / 积分包」子页签、`/` 与 `Escape` 快捷键以及「展开工作台」宽视图。
 2. 此前待观察项保持不变：小浣熊下次实际领取、冷启动后 `bailian` 自动补挂（预期 10 条路由）、概览与用量页瞬态重试及 `workbuddy2` 扫码重登。
@@ -12,6 +12,8 @@
 小浣熊的最小请求间隔、Trae 超长会话和新版通道、真实派活、灵犀选择器与面板交互按「正在做」各条继续观察。以下是 ux-v83 留下的观察项。当天的签到积分用完后打开设置页 CodeArts，预期账号行只剩「套餐周期至 2027-01-03」。下次遇到断网时看积分池面板，预期刚启动、没有历史余额的路由标「连不上」，有历史余额的标「离线 · 时间」，下面都是中文原因；恢复网络后余额自动回来。再看 `.codearts-usage.json`：12-23 起用过 CodeArts 后，预期同时保留 12-22 和当天的记录。然后正常使用 CodeArts，查 `.pool-route.log`：连续两次 `stream-content_filter` 后应出现 `content-pause`，随后同一模型先走其他路由。
 
 ## 正在做
+
+- [ ] **M2**　按 `lib/drivers/qiniu.js` 与 `lib/drivers/bailian.js` 样板将剩余 9 类渠道驱动接入 `lib/drivers/registry.js`，删除 `lib/drivers/legacy-adapter.js`，替换 `package.json` 中 `verify-uxv10/11/12` 入口并收拢 26 个 `probe-*.mjs`（详见仓库内 `TODO(dsh)` 标注）。
 
 - [ ] **积分池工作台与 DuMate 签到修复（本地已实现并离线/预览验证，待宿主重载）**　已完成：① DuMate `410105` 客户端引导、会话内待核对标记、聚焦自动复查、签到汇总点名失败/手动路由，以及登录积分与签到积分区分；② 用量页 14 天请求/Token/积分多指标趋势、平台可排序表与展开模型明细、容器查询窄屏适配；③ 概览余额卡、交互式扣费分布条、快捷跳转（路由/模型/套餐）、签到明细回执、可折叠代金券卡（兼容 `remain`）、路由搜索与「即将到期/需关注」筛选、路由↔模型互跳、模型 ID 快捷复制、设置页「偏好设置 / 积分包」子页签、`/` 聚焦搜索与 `Escape` 清空、`展开工作台` 双栏宽视图、非遮挡底部 Toast 及 `320px`/`390px` 窄屏适配。已验证：`npm run build:client`（12 分片 / 9067 行）、`npm run check`（24/24 全绿）、`npm run check:imports` 全绿、本地 Edge 无头预览（desktop/wide/narrow/320/errors/empty 全部 `widthOverflow: 0`、无控制台报错）。跳过：`verify:gate`/`verify:authless` 与 `undici` 分支（未设置 `DSH_HOST_DEPS_DIR`）。剩余：桌面端重载实机目视验收。封板时一并提交并 `npm run sync`。
 
@@ -78,6 +80,8 @@
 
 ## 最近完成
 
+- [x] 2026-12-26　**M1 四层架构与内核拆解（refactor/v2）**　落盘脱敏 `baseline-v1.0.50.md`，建立 `lib/drivers/`、`lib/core/` 与 `lib/state/` 并在 `lib/shared/pool.js`（1.9 KB）与 `lib/providers/pool/index.js`（24.9 KB）保留顶层 Facade；目录单次读取、`forwardChat` 流式重放边界、三份状态文件幂等迁移与原样回滚均已补齐单测。宿主 0.3.0-rc.5 依赖下 `build:client`、`check`（28/28 脚本、81/81 JS 语法）、`check:imports` 与 `check:cold`（13/13）全绿，无跳过项；未做实机渠道调用，未推送远端。
+
 - [x] 2026-12-26　**1.0.50 免费自动路由**　按当前最高优先级与 promoId 裁决，使用未舍入数值。池、回环及鉴权重试发出前复核，禁止付费回退。宿主依赖下构建、全检 25/25（68.17 秒）、导入及冷启动 13/13 通过，含 3,200 组促销组合。未做线上调用，提交与同步结果见 v2 基线。
 
 - [x] 2026-12-25　**驼峰积分池 1.0.50（ux-v90）**　修复 WorkBuddy 与小浣熊积分总量误显为余量问题：WorkBuddy 读 `*Precise` 小数、自动翻页、分离 `remain`/`capacity` 并合并并发账单请求（真机 `workbuddy1` = `2,808.98 / 4,511`）；小浣熊改查 `type=income` 账单、解析「有效期 N 年/月/天」、FIFO 分配余量并取 `remain > 0` 最早到期（真机 `6,373 / 7,800`，最早 `2026-12-30`）；池内核 `extractCredits()` 补分包容量兜底；灵犀分包补 `size`/`packageName`；路由卡新增剩余百分比提示与 2px 进度条。
@@ -85,5 +89,3 @@
 - [x] 2026-12-25　**驼峰积分池 1.0.49（ux-v89）**　定位并修复 `workbuddy2` 报错被放大问题（服务端返回 401 / `12153: session revoked`）：补齐 `classifyUpstreamError(401)`→`session_dead`、HTML 错误页摘要净化（`stripHtmlSummary` / `cleanErrorText`）、`WorkBuddyCredentialStore.forceRefresh()` 同步单飞续期与全链路 401 单次重试、登录成功清熔断、`installedCnApp()` Windows 版本探测、`repairToolPairing` $O(M+T)$、`releaseAbort()` 清理、`pool.js` 鉴权失活不保留 stale 余额、`forwardChat` 清洗外提，以及面板鉴权告警横幅与一键重登入口。新增 `scripts/check-workbuddy-auth.mjs`（10 项全绿）。
 
 - [x] 2026-12-25　**驼峰积分池 1.0.48（ux-v88）本地实现**　DuMate 个人版云端取票、余额与模型筛选，桌面进程关闭后经独立积分池代理实测 qwen3.8-flash 返回 HTTP 200、OK 及完整结束帧。小浣熊设置和概览接入官方验证并确认到账，改进请求去重、跨日和账号切换。宿主 0.3.0-rc.5 与安装包 npm run check、构建一致性、导入自检、verify:gate 和 verify:authless 通过。独立包跳过的宿主适配器、undici 和 Git 索引检查已在本机仓库补测。未重启桌面端，未提交或发布。
-
-- [x] 2026-12-25　**驼峰积分池 1.0.47（ux-v87）**　排查确认「已签 7」含 `dumate` 与 `lingxi` 两处假阳性，`xiaohuanxiong`（`manual`）与 `astudio`（`custom`）被旧 Toast 静默省略。已修复 WPS 灵犀判定并实测 `+100`、接入百度搭子 AES-256-GCM Cookie 双端签到（含 `dumate-version`）并实测 `+500`、为讯飞 AStudio 新增自定义签到探针并实测 `+100`、收紧商汤小浣熊状态判定（保持 `manual-required` 不绕过验证码），并补齐面板 Toast 分项计数与逐渠道悬停明细。

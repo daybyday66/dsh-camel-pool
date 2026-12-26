@@ -114,7 +114,12 @@ async function loopback(pool, core, proxy) {
   try {
     const unknown = "outside-catalog-only";
     const clearFree = mount("only", [{ id: unknown, rate: 0 }]);
+    let reads = 0;
+    const countCatalog = mount("count", [], { models() { reads++; return new Set([{ id: unknown, rate: 0 }]); } });
+    const before = reads;
     assert.deepEqual(models().map(m => m.id), ["free-auto"]);
+    assert.equal(reads - before, 1, "one catalog read for both regular and free models");
+    countCatalog();
     const clearCustom = mount("custom", [{ id: "free-auto" }], { kind: "custom" });
     const listed = models().filter(m => m.id === "free-auto");
     assert.equal(listed.length, 1);

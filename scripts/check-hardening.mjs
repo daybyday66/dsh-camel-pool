@@ -140,27 +140,27 @@ mustContain("lib/shared/net-rescue.js", "withDefaultUserAgent(input, raw)", "dir
 mustContain("lib/shared/usage.js", "function scheduleFlushRetry(fails)", "账本落盘失败重试");
 mustContain("lib/shared/usage.js", "function stampMs(at)", "无时区时间戳按 Asia/Shanghai 解释");
 mustContain("lib/shared/usage.js", "suspect: true", "异常积分跳变保留基线");
-mustContain("lib/shared/pool.js", "const creditRefreshInFlight = new Map();", "余额刷新 in-flight 合并");
-mustContain("lib/shared/pool.js", "creditSampleAt.delete(key);", "注销清理采样时间戳");
+mustContain("lib/core/credits-service.js", "const creditRefreshInFlight = new Map();", "余额刷新 in-flight 合并");
+mustContain("lib/core/route-registry.js", "creditSampleAt.delete(key);", "注销清理采样时间戳");
 mustContain("lib/shared/node.js", "renameSync(tmp, path);", "状态文件原子写");
 mustContain("lib/channel-registry.js", "${process.pid}", "注册表临时文件唯一化");
 mustContain("lib/panel.js", "path: HUB_CHECKIN_ROUTE", "签到前缀路由不带尾部斜杠以匹配 /checkin/<id>");
 mustContain("lib/panel.js", "if (id === \"\") {", "裸签到路径回退一键签到");
-mustContain("lib/providers/pool/classifier.js", "function firstJsonObject(text)", "结构化错误体宽松解析");
+mustContain("lib/drivers/errors.js", "function firstJsonObject(text)", "结构化错误体宽松解析");
 // 取消失败要被接住并带上下文报告。实际超时、拒绝和切路由由 batch1/stream.mjs 验证。
-mustContain("lib/providers/pool/index.js", "reader = openPoolReader(upstream.body, controller.signal, reportStreamIssue);", "上游读取绑定客户端取消信号");
-mustContain("lib/providers/pool/index.js", "reader.arm(probeTimeoutMs,", "首帧探测超时已接入读取器");
-mustContain("lib/providers/pool/stream-reader.js", 'Promise.resolve(reader.cancel()).catch(error => report("cancel", error));', "probe 超时取消不产生未处理 rejection");
-mustContain("lib/providers/pool/stream-reader.js", 'signal.removeEventListener("abort", cancel);', "关闭后不残留取消监听");
-mustContain("lib/providers/pool/index.js", "kind });", "失败路由带分类");
-mustContain("lib/providers/pool/index.js", "const routeFetch = typeof entry.route.fetch === \"function\" ? entry.route.fetch : directFetch;", "池转发兜底直连（billion-context 接管全局 fetch 后不再被本地 422）");
-mustContain("lib/providers/pool/classifier.js", "function localGateRefusal(status, text)", "本机拦截层（bili gate）单独可辨识");
+mustContain("lib/core/stream-pipeline.js", "reader = openPoolReader(upstream.body, controller.signal, reportStreamIssue);", "上游读取绑定客户端取消信号");
+mustContain("lib/core/stream-pipeline.js", "reader.arm(probeTimeoutMs,", "首帧探测超时已接入读取器");
+mustContain("lib/core/stream-reader.js", 'Promise.resolve(reader.cancel()).catch(error => report("cancel", error));', "probe 超时取消不产生未处理 rejection");
+mustContain("lib/core/stream-reader.js", 'signal.removeEventListener("abort", cancel);', "关闭后不残留取消监听");
+mustContain("lib/core/response-errors.js", "kind });", "失败路由带分类");
+mustContain("lib/core/forward-pipeline.js", "const routeFetch = typeof entry.route.fetch === \"function\" ? entry.route.fetch : directFetch;", "池转发兜底直连（billion-context 接管全局 fetch 后不再被本地 422）");
+mustContain("lib/drivers/errors.js", "function localGateRefusal(status, text)", "本机拦截层（bili gate）单独可辨识");
 // 匿名线路（authless）须贯通注册表、路由、转发和面板，避免向上游发送空 Bearer。
 mustContain("lib/channel-registry.js", "authless: true } : {}", "authless 从注册表读取侧透传");
 mustContain("lib/channel-registry.js", "匿名线路（无需密钥）", "authless 凭据提示改为无需密钥");
 mustContain("lib/providers/pool/custom-routes.js", "entry.authless === true ? async () => \"\" : readKey", "authless 线路 token() 恒为空串");
 mustContain("lib/providers/pool/custom-routes.js", "if (entry.authless === true) {", "authless 线路跳过「无 key 不注册」闸门");
-mustContain("lib/providers/pool/index.js", "if (typeof token === \"string\" && token !== \"\")", "空 token 不发 Authorization 头");
+mustContain("lib/core/forward-pipeline.js", "if (typeof token === \"string\" && token !== \"\")", "空 token 不发 Authorization 头");
 mustContain("lib/panel.js", "if (target?.authless === true) return true;", "authless 空槽位视为已配置");
 
 // ④ 面板残留凭据拦截 + 原子删除回滚（隔离临时 DSH_HOME）

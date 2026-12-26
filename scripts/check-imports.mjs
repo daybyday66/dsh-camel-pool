@@ -281,7 +281,7 @@ const GLOBALS = new Set(`
  * 名字 → 声明它的文件集合。
  *
  * 不能用「第 0 列」判断模块级：池内核整个主体缩在工厂函数里
- * （providers/pool/index.js 的 toPoolModel 就缩在 2 空格处），按第 0 列收会把它
+ * （providers/pool/adapter.js 的 toPoolModel 就缩在 2 空格处），按第 0 列收会把它
  * 当成「别的文件才有」，于是自己调自己反而被报成漏定义（第一版就这么误报的）。
  * 所以直接复用 declaredNames 的 local 集合：任何深度的声明都算「本文件有」，
  * 跨文件的同名声明才进 where 表。
@@ -512,7 +512,7 @@ if (invokedDirectly) {
 
   if (process.argv.includes("--selftest")) {
     // 跨模块闸的自测：把 ux-v16 那次真实事故（池内核用 str 却没定义）在内存里复原。
-    const poolFile = path.join(root, "lib/providers/pool/classifier.js");
+    const poolFile = path.join(root, "lib/drivers/errors.js");
     const poolSrc = fs.readFileSync(poolFile, "utf8").replaceAll("\r\n", "\n");
     const poolBroken = poolSrc.replace(/(?:export )?function str\(value\) \{\n  return typeof value === "string" \? value : "";\n\}\n\n/, "");
     if (poolBroken === poolSrc) {
@@ -520,7 +520,7 @@ if (invokedDirectly) {
       process.exit(1);
     }
     const leaks = findLeakedHelpers(root, { [poolFile]: poolBroken });
-    if (!leaks.some((h) => h.name === "str" && h.file.endsWith("providers/pool/classifier.js"))) {
+    if (!leaks.some((h) => h.name === "str" && h.file.endsWith("drivers/errors.js"))) {
       console.error("[selftest] 跨模块闸漏报了内存构造的 str 事故");
       process.exit(1);
     }
