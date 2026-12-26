@@ -38,13 +38,14 @@ for (const rel of ["icon.svg", "cordis.patch.yml", "lib/index.js", "lib/client.j
 // 2. Cross-file identity alignment
 const cordisPatch = fs.readFileSync(path.join(ROOT, "cordis.patch.yml"), "utf8");
 const indexJs = fs.readFileSync(path.join(ROOT, "lib/index.js"), "utf8");
-const panelJs = fs.readFileSync(path.join(ROOT, "lib/panel.js"), "utf8");
+const panelJs = fs.readFileSync(path.join(ROOT, "lib/panel/router.js"), "utf8");
+const prefsJs = fs.readFileSync(path.join(ROOT, "lib/core/panel-preferences.js"), "utf8");
 const clientJs = fs.readFileSync(path.join(ROOT, "lib/client.js"), "utf8");
 
 ok("cordis.patch.yml id=dsh-camel-pool", cordisPatch.includes("- id: dsh-camel-pool"));
 ok("cordis.patch.yml name=dsh-camel-pool", cordisPatch.includes("name: dsh-camel-pool"));
 ok("lib/index.js export name=dsh-camel-pool", indexJs.includes('export const name = "dsh-camel-pool"'));
-ok("lib/panel.js HUB_SETTINGS_NS=dsh-camel-pool", panelJs.includes('export const HUB_SETTINGS_NS = "dsh-camel-pool"'));
+ok("panel preferences HUB_SETTINGS_NS=dsh-camel-pool", prefsJs.includes('export const HUB_SETTINGS_NS = "dsh-camel-pool"'));
 ok("lib/client.js loader id=dsh-camel-pool", clientJs.includes('id: "dsh-camel-pool"'));
 
 // 3. src/client -> lib/client.js sync check

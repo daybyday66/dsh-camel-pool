@@ -46,16 +46,16 @@ function mustContain(file, needle, label) {
 }
 
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'POOL_STATUS_PATH = "/plugins/dsh-pool/status"', "对外状态路径");
-mustContain(path.join(ROOT, "lib/panel.js"), '"dsh-camel-pool"', "settings 命名空间");
+mustContain(path.join(ROOT, "lib/core/panel-preferences.js"), '"dsh-camel-pool"', "settings 命名空间");
 mustContain(path.join(ROOT, "lib/core/route-registry.js"), 'export function registerPoolRoute', "池路由注册契约");
 mustContain(path.join(ROOT, "lib/core/route-selector.js"), 'export function orderedRoutesFor', "排序内核契约");
 mustContain(path.join(ROOT, "lib/core/credits-service.js"), 'export async function refreshPoolCredits', "积分刷新契约");
 mustContain(path.join(ROOT, "lib/core/credits-service.js"), "export function sampleUsageCredits", "用量积分采样契约");
 mustContain(path.join(ROOT, "lib/core/stream-pipeline.js"), "sampleUsageCredits(entry.routeKey)", "成功分支接线积分采样");
 mustContain(path.join(ROOT, "lib/providers/pool/adapter.js"), 'BOOT_PLACEHOLDER', "池启动占位模型锚点");
-mustContain(path.join(ROOT, "lib/panel.js"), 'autoCheckin', "白名单键 autoCheckin");
-mustContain(path.join(ROOT, "lib/panel.js"), 'poolVoucherFirst', "白名单键 poolVoucherFirst");
-mustContain(path.join(ROOT, "lib/panel.js"), 'poolBurnExpiringFirst', "白名单键 poolBurnExpiringFirst");
+mustContain(path.join(ROOT, "lib/core/panel-preferences.js"), 'autoCheckin', "白名单键 autoCheckin");
+mustContain(path.join(ROOT, "lib/core/panel-preferences.js"), 'poolVoucherFirst', "白名单键 poolVoucherFirst");
+mustContain(path.join(ROOT, "lib/core/panel-preferences.js"), 'poolBurnExpiringFirst', "白名单键 poolBurnExpiringFirst");
 mustContain(path.join(ROOT, "lib/core/route-selector.js"), 'expiring', "expiring 信号入池内核");
 
 // ── 3. 负向断言（P2-3 白名单唯一真相源 / 隐藏钩子接线）─────────────
@@ -98,7 +98,7 @@ mustNotContain(path.join(ROOT, "lib/core/model-policy.js"), "gemini-4-argon", "�
 // ── 4. ux-v14 断言（当日额度优先 / 结构化错误分类 / 版本可查）─────────
 mustContain(path.join(ROOT, "lib/shared/credit-expiry-policy.js"), "export function policyCreditExpiry", "官网积分政策模块在位");
 mustContain(path.join(ROOT, "lib/core/credits-service.js"), "policyCreditExpiry", "官网积分政策回退已接入池内核");
-mustContain(path.join(ROOT, "lib/panel.js"), "policyCreditExpiryFields", "渠道卡片标注政策估算");
+mustContain(path.join(ROOT, "lib/drivers/channel-status.js"), "policyCreditExpiryFields", "渠道卡片标注政策估算");
 mustContain(path.join(ROOT, "lib/core/route-selector.js"), "expiringAtMs", "池内核识别当日过期时刻");
 mustContain(path.join(ROOT, "lib/core/route-selector.js"), "burnExpiringFirst", "latch 让位开关");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "poolKindOf", "codearts 错误体归一为池词汇");
@@ -145,14 +145,14 @@ mustContain(path.join(ROOT, "lib/providers/trae/index.js"), "const credited = Ma
 mustContain(path.join(ROOT, "lib/providers/trae/index.js"), "credited === 0", "余额没涨时标注而不是假报成功");
 mustContain(path.join(ROOT, "lib/providers/trae/checkin-device.js"), "export function createCheckinDevices", "签到设备号台账模块在位");
 mustContain(path.join(ROOT, "lib/providers/trae/checkin-device.js"), "renameSync(tmp, file);", "签到台账原子写");
-mustContain(path.join(ROOT, "lib/panel.js"), ".codearts-accounts.json", "渠道页认出 codearts 多账号台账");
+mustContain(path.join(ROOT, "lib/drivers/channel-slots.js"), ".codearts-accounts.json", "渠道页认出 codearts 多账号台账");
 // ux-v45：claim 成功后余额读不到不能静默放过 —— 必须显式标「未校验到账」，
 // 否则 code 0 但额度没进账的情况会被面板当成已到账。由 check-checkin-claim.mjs 兜底。
 mustContain(path.join(ROOT, "lib/providers/trae/index.js"), "本次未校验到账", "余额读不到时标未校验 note");
 mustContain(path.join(ROOT, "scripts/check-checkin-claim.mjs"), "claimDailyCheckin", "claim 接线层 mock 闸在位");
 // ux-v46：note 必须从服务端一路透到面板。normalizeClaim 旧代码只认 payload.message，
 // 把 trae 的「未校验到账 / 余额未增加」（都在 note 里）丢掉；手动签到成功分支也不读 body.note。
-mustContain(path.join(ROOT, "lib/panel.js"), 'typeof payload.note === "string"', "normalizeClaim 优先取 payload.note");
+mustContain(path.join(ROOT, "lib/drivers/channel-status.js"), 'typeof payload.note === "string"', "normalizeClaim 优先取 payload.note");
 mustCount(path.join(ROOT, "lib/client.js"), "setNote(body.note)", 2, "trae/qoder 手动签到成功分支透 note");
 mustContain(path.join(ROOT, "scripts/check-checkin-claim.mjs"), "9095", "claim 测试覆盖 9095 设备门");
 // ux-v47：同档同类路由的 300 分滞回均衡。缺任一条，两条同日到期的同渠道路由会退化成
@@ -230,7 +230,7 @@ mustContain(path.join(ROOT, "lib/shared/expiry-registry.js"), "export function r
 mustContain(path.join(ROOT, "lib/shared/expiry-registry.js"), "pool-expiry-real.json", "登记文件路径约定在位");
 mustContain(path.join(ROOT, "lib/core/credits-service.js"), 'import { registryExpiry } from "../shared/expiry-registry.js";', "池内核接入登记表");
 mustContain(path.join(ROOT, "lib/core/credits-service.js"), "const reg = registryExpiry(route?.key);", "extractCredits 按路由查登记");
-mustContain(path.join(ROOT, "lib/panel.js"), "rollRegistryExpiry(id, 1)", "签到到账后滚动登记到期日");
+mustContain(path.join(ROOT, "lib/core/checkin.js"), "rollRegistryExpiry(id, 1)", "签到到账后滚动登记到期日");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v55 登记值覆盖政策估算", "登记覆盖估算断言在位");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v55 签到滚动 +1 天", "签到滚动断言在位");
 
@@ -325,9 +325,9 @@ mustContain(path.join(ROOT, "lib/shared/dsh-home.js"), "export function configur
 mustContain(path.join(ROOT, "lib/index.js"), "configureDshHome(resolveDshHome());", "ux-v58 宿主 DI 已接线");
 mustContain(path.join(ROOT, "lib/shared/expiry-registry.js"), "tryDshHomeDir()", "ux-v58 登记表走统一解析");
 mustContain(path.join(ROOT, "scripts/check-pool-core.mjs"), "ux-v58 解析不到家目录必须抛错（不静默回退 ~/.dsh）", "ux-v58 哨兵断言在位");
-mustContain(path.join(ROOT, "lib/panel.js"), "ux-v58：pending 只保留", "ux-v58 补领队列按天/上限清理在位");
-mustContain(path.join(ROOT, "lib/panel.js"), "if (!okDay || !okAttempts) delete raw.pending[id];", "ux-v58 死记录清理逻辑在位");
-mustContain(path.join(ROOT, "lib/panel.js"), "if (p && Number.isFinite(p.attempts) && p.attempts >= 24) return false;", "ux-v58 上限判据不再要求同一天");
+mustContain(path.join(ROOT, "lib/core/checkin.js"), "ux-v58：pending 只保留", "ux-v58 补领队列按天/上限清理在位");
+mustContain(path.join(ROOT, "lib/core/checkin.js"), "if (!okDay || !okAttempts) delete raw.pending[id];", "ux-v58 死记录清理逻辑在位");
+mustContain(path.join(ROOT, "lib/core/checkin.js"), "if (p && Number.isFinite(p.attempts) && p.attempts >= 24) return false;", "ux-v58 上限判据不再要求同一天");
 
 // ux-v29：路由「莫名其妙掉了」的三处根因回归闸。
 mustContain(path.join(ROOT, "lib/core/model-policy.js"), "deepseek-v4-flash-official", "Trae 兜底 id 进白名单（不再静默过滤）");
@@ -367,14 +367,14 @@ mustContain(path.join(ROOT, "lib/channel-registry.js"), "custom: { multi: true }
 mustContain(path.join(ROOT, "lib/channel-registry.js"), "export function normalizeCustomBaseUrl", "上游地址归一化单一事实源");
 mustContain(path.join(ROOT, "lib/channel-registry.js"), "if (kind === \"custom\" && customBaseUrl === undefined) return undefined;", "custom 条目缺 baseUrl 直接丢弃");
 mustContain(path.join(ROOT, "lib/channel-registry.js"), 'kind: "custom",', "channelOf 有 custom 支（否则 allChannels 过滤掉、面板无行）");
-mustContain(path.join(ROOT, "lib/panel.js"), "return probeCustomChannel(channel);", "custom 探活走本地合成（不打空 statusPath）");
+mustContain(path.join(ROOT, "lib/core/channel-probes.js"), "return probeCustomChannel(channel, options);", "custom 探活走本地合成（不打空 statusPath）");
 // custom 余额探针（2026-12-24）：probeCustomChannel 是 probeChannel 的提前返回分支，
 // **不走** normalizeChannel —— 探针原始文档（remaining/total）直接出去的话，前端读
 // credits.label/progress 全是 undefined，那一行仍然只显示「—」。所以这里必须自己调一次
 // creditsOf，且门禁只在「配好密钥 + 声明了探针」时才去问余额。
-mustContain(path.join(ROOT, "lib/panel.js"), 'credits = creditsOf("custom", balance, channel.id);', "custom 余额在面板侧就地归一化（否则前端拿不到 label）");
-mustContain(path.join(ROOT, "lib/panel.js"), "hasCustomCreditsProbe(channel)", "custom 只有声明了探针才问余额");
-mustContain(path.join(ROOT, "lib/panel.js"), 'if (kind === "custom") {', "creditsOf 有 custom 支");
+mustContain(path.join(ROOT, "lib/core/channel-probes.js"), 'credits = creditsOf("custom", balance, channel.id);', "custom 余额在面板侧就地归一化（否则前端拿不到 label）");
+mustContain(path.join(ROOT, "lib/core/channel-probes.js"), "hasCustomCreditsProbe(channel)", "custom 只有声明了探针才问余额");
+mustContain(path.join(ROOT, "lib/drivers/channel-status.js"), 'if (kind === "custom") {', "creditsOf 有 custom 支");
 mustContain(path.join(ROOT, "lib/shared/http.js"), "await readBody(req)", "面板和领取回调共用有界 JSON 读取");
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export function createCustomRoute", "注册表条目 → 池路由的转换器在位");
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export async function refreshCustomModels", "面板「更新模型」有实现");
@@ -393,8 +393,8 @@ mustContain(path.join(ROOT, "lib/providers/trae/keepalive.js"), "localUserId: ty
 mustContain(path.join(ROOT, "lib/providers/trae/keepalive.js"), "desktopUserId: desktopUid ===", "status() 透出桌面端当前账号");
 mustContain(path.join(ROOT, "lib/providers/trae/index.js"), "identity: {", "trae 池路由上报账号归属（同号判定的唯一数据源）");
 mustContain(path.join(ROOT, "lib/core/status-document.js"), "identity: credit?.identity,", "池状态文档把 identity 带到每条路由");
-mustContain(path.join(ROOT, "lib/panel.js"), "...typeof raw.userId === \"string\" && raw.userId !== \"\" ? { userId: raw.userId } : {},", "normalizeChannel 透出 userId（同号判定 + 登录守卫都要）");
-mustContain(path.join(ROOT, "lib/panel.js"), "userId: row === undefined ? undefined : row.userId,", "auth 端点把 userId 返回给前端");
+mustContain(path.join(ROOT, "lib/drivers/channel-status.js"), "...typeof raw.userId === \"string\" && raw.userId !== \"\" ? { userId: raw.userId } : {},", "normalizeChannel 透出 userId（同号判定 + 登录守卫都要）");
+mustContain(path.join(ROOT, "lib/drivers/channel-admin.js"), "userId: row === undefined ? undefined : row.userId,", "auth 端点把 userId 返回给前端");
 mustContain(path.join(ROOT, "lib/client.js"), "expectUserId: wanted", "前端登录带 expectUserId，让后端账号守卫生效");
 mustContain(path.join(ROOT, "lib/client.js"), "const rebind = options !== undefined", "「换号」是显式动作，不是默认行为");
 mustContain(path.join(ROOT, "lib/client.js"), "const sameAccountKeys = (() => {", "池浮层同号检测");
@@ -465,10 +465,10 @@ mustContain(path.join(ROOT, "scripts/check-imports.mjs"), "findLeakedHelpers", "
 // 设置写入白名单必须覆盖 schema 里所有可切换键 —— 漏一个的后果是面板开关点了 400
 // no-whitelisted-field，而客户端把 400 当"失败保留原值"，用户看到开关弹回去、
 // 却没有任何错误提示。这类漏键只能靠静态比对。
-mustContain(path.join(ROOT, "lib/panel.js"), 'safe.poolAutoBoostEffort = patch.poolAutoBoostEffort', "白名单含 poolAutoBoostEffort");
-mustContain(path.join(ROOT, "lib/panel.js"), 'safe.disabledChannels = patch.disabledChannels', "白名单含 disabledChannels");
-mustContain(path.join(ROOT, "lib/panel.js"), 'safe.disabledModels = patch.disabledModels', "白名单含 disabledModels");
-mustContain(path.join(ROOT, "lib/panel.js"), "poolBurnExpiringFirst", "面板暴露当日优先开关");
+mustContain(path.join(ROOT, "lib/panel/services/settings.js"), 'safe.poolAutoBoostEffort = patch.poolAutoBoostEffort', "白名单含 poolAutoBoostEffort");
+mustContain(path.join(ROOT, "lib/panel/services/settings.js"), 'safe.disabledChannels = patch.disabledChannels', "白名单含 disabledChannels");
+mustContain(path.join(ROOT, "lib/panel/services/settings.js"), 'safe.disabledModels = patch.disabledModels', "白名单含 disabledModels");
+mustContain(path.join(ROOT, "lib/core/panel-preferences.js"), "poolBurnExpiringFirst", "面板暴露当日优先开关");
 // 漏导入防线：codearts 适配层必须真的导入 isIamTokenError（曾漏过，运行时才炸）。
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "  isIamTokenError,", "codearts 导入 isIamTokenError 判定式");
 if (!fs.existsSync(path.join(ROOT, "scripts/check-imports.mjs"))) {
@@ -498,9 +498,9 @@ if (!fs.existsSync(changelogPath)) {
 // 上下文窗口只在模型目录、错误分类只在适配层 —— 断言负向失守即为回归。
 mustContain(path.join(ROOT, "lib/channel-registry.js"), "export function channelIdMatches", "id 形状单一事实源");
 // （原 mustNotContain '/^workbuddy[1-9]' 已移到下方 mustCount：表里保留唯一一份才叫表驱动）
-mustNotContain(path.join(ROOT, "lib/panel.js"), '/^workbuddy[1-9]', "面板不再内联 workbuddy 正则");
-mustNotContain(path.join(ROOT, "lib/panel.js"), 'id !== kind', "面板不再内联单例判断");
-mustContain(path.join(ROOT, "lib/panel.js"), "channelIdMatches(kind, id)", "面板走共享 id 校验");
+mustNotContain(path.join(ROOT, "lib/drivers/channel-admin.js"), '/^workbuddy[1-9]', "面板不再内联 workbuddy 正则");
+mustNotContain(path.join(ROOT, "lib/drivers/channel-admin.js"), 'id !== kind', "面板不再内联单例判断");
+mustContain(path.join(ROOT, "lib/drivers/channel-admin.js"), "channelIdMatches(kind, id)", "面板走共享 id 校验");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "contextWindowFor", "codearts 用目录窗口做预检");
 mustNotContain(path.join(ROOT, "lib/providers/codearts/index.js"), "prepareChatBody(body, 0)", "codearts 不再把窗口写成 0");
 mustContain(path.join(ROOT, "lib/core/response-errors.js"), 'declared === "invalid"', "池侧认适配层声明的 invalid");

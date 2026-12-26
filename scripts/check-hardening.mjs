@@ -144,8 +144,8 @@ mustContain("lib/core/credits-service.js", "const creditRefreshInFlight = new Ma
 mustContain("lib/core/route-registry.js", "creditSampleAt.delete(key);", "注销清理采样时间戳");
 mustContain("lib/shared/node.js", "renameSync(tmp, path);", "状态文件原子写");
 mustContain("lib/channel-registry.js", "${process.pid}", "注册表临时文件唯一化");
-mustContain("lib/panel.js", "path: HUB_CHECKIN_ROUTE", "签到前缀路由不带尾部斜杠以匹配 /checkin/<id>");
-mustContain("lib/panel.js", "if (id === \"\") {", "裸签到路径回退一键签到");
+mustContain("lib/panel/router.js", "path: HUB_CHECKIN_ROUTE", "签到前缀路由不带尾部斜杠以匹配 /checkin/<id>");
+mustContain("lib/panel/router.js", "if (id === \"\") {", "裸签到路径回退一键签到");
 mustContain("lib/drivers/errors.js", "function firstJsonObject(text)", "结构化错误体宽松解析");
 // 取消失败要被接住并带上下文报告。实际超时、拒绝和切路由由 batch1/stream.mjs 验证。
 mustContain("lib/core/stream-pipeline.js", "reader = openPoolReader(upstream.body, controller.signal, reportStreamIssue);", "上游读取绑定客户端取消信号");
@@ -161,7 +161,7 @@ mustContain("lib/channel-registry.js", "匿名线路（无需密钥）", "authle
 mustContain("lib/providers/pool/custom-routes.js", "entry.authless === true ? async () => \"\" : readKey", "authless 线路 token() 恒为空串");
 mustContain("lib/providers/pool/custom-routes.js", "if (entry.authless === true) {", "authless 线路跳过「无 key 不注册」闸门");
 mustContain("lib/core/forward-pipeline.js", "if (typeof token === \"string\" && token !== \"\")", "空 token 不发 Authorization 头");
-mustContain("lib/panel.js", "if (target?.authless === true) return true;", "authless 空槽位视为已配置");
+mustContain("lib/drivers/channel-slots.js", "if (target?.authless === true) return true;", "authless 空槽位视为已配置");
 
 // ④ 面板残留凭据拦截 + 原子删除回滚（隔离临时 DSH_HOME）
 {

@@ -1,3 +1,101 @@
+		// TODO(dsh): 将趋势图与平台明细样式按视图归拢，补测 380px 切页、隐藏中止、恢复单次刷新和瞬态重试。
+		function usePoolUsage(live, pollMs, timeoutMs) {
+			const POOL_USAGE_PATH = '/plugins/dsh-connect/usage';
+			const [doc, setDoc] = react.useState(undefined);
+			const [failed, setFailed] = react.useState(false);
+			const [busy, setBusy] = react.useState(false);
+			const [retrying, setRetrying] = react.useState(false);
+			const loadRef = react.useRef(undefined);
+			react.useEffect(() => {
+				if (live !== true) {
+					setBusy(false);
+					setRetrying(false);
+					return undefined;
+				}
+				let alive = true;
+				let inFlight = false;
+				let activeCtrl = null;
+				let retryTimer;
+				let lastVisAt = 0;
+				const delays = [1000, 3000, 6000];
+				const stopRetry = () => { clearTimeout(retryTimer); retryTimer = undefined; };
+				const load = async (attempt = 0) => {
+					if (!alive || inFlight || document.visibilityState === 'hidden') return;
+					stopRetry();
+					inFlight = true;
+					setBusy(true);
+					setFailed(false);
+					setRetrying(attempt > 0);
+					const ctrl = new AbortController();
+					activeCtrl = ctrl;
+					const timeout = setTimeout(() => ctrl.abort(), timeoutMs + attempt * 6000);
+					let transient = true;
+					try {
+						const response = await fetch(POOL_USAGE_PATH, {
+							credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal,
+						});
+						if (!response.ok) {
+							transient = [404, 408, 502, 503, 504].includes(response.status);
+							throw new Error(String(response.status));
+						}
+						const value = await response.json();
+						if (!alive || activeCtrl !== ctrl) return;
+						if (value?.ok === true && value.windows?.day && typeof value.windows.day === 'object') setDoc(value);
+						else setFailed(true);
+					} catch {
+						if (!alive || activeCtrl !== ctrl) return;
+						if (transient && attempt < delays.length) {
+							setRetrying(true);
+							retryTimer = setTimeout(() => { retryTimer = undefined; void load(attempt + 1); }, delays[attempt]);
+						} else setFailed(true);
+					} finally {
+						clearTimeout(timeout);
+						if (activeCtrl === ctrl) {
+							activeCtrl = null;
+							inFlight = false;
+							if (alive && retryTimer === undefined) { setBusy(false); setRetrying(false); }
+						}
+					}
+				};
+				const pause = () => {
+					stopRetry();
+					const ctrl = activeCtrl;
+					activeCtrl = null;
+					inFlight = false;
+					ctrl?.abort();
+				};
+				const safeLoad = () => { if (retryTimer === undefined) void load(); };
+				const onVis = () => {
+					if (document.visibilityState === 'hidden') {
+						if (inFlight || retryTimer !== undefined) {
+							pause();
+							lastVisAt = 0;
+							setBusy(false);
+							setRetrying(false);
+						}
+						return;
+					}
+					const now = Date.now();
+					if (now - lastVisAt < 15000) return;
+					lastVisAt = now;
+					safeLoad();
+				};
+				loadRef.current = load;
+				safeLoad();
+				const timer = setInterval(safeLoad, pollMs);
+				document.addEventListener('visibilitychange', onVis);
+				return () => {
+					alive = false;
+					pause();
+					clearInterval(timer);
+					document.removeEventListener('visibilitychange', onVis);
+					loadRef.current = undefined;
+				};
+			}, [live, pollMs, timeoutMs]);
+			const reload = react.useCallback(() => { void loadRef.current?.(); }, []);
+			return { doc, failed, busy, retrying, reload };
+		}
+
 		// 两个视图共用的首屏占位。刷新已有数据时保留卡片和滚动位置。
 		function poolPendingRows(t) {
 			return react.createElement('div', { className: 'dcp-skeleton', role: 'status' },

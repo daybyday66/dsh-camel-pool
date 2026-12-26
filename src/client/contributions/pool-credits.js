@@ -17,7 +17,6 @@
 		const POOL_BREAKERS_PATH = '/plugins/dsh-pool/breakers';
 		const POOL_CHECKIN_PATH = '/plugins/dsh-connect/checkin';
 		const POOL_SETTINGS_PATH = '/plugins/dsh-connect/settings';
-		const POOL_USAGE_PATH = '/plugins/dsh-connect/usage';
 		const POOL_PANEL_ID = 'dsh-camel-pool-credits-panel';
 		const POLL_MS = 120000;
 		const STYLE_ID = 'dsh-camel-pool-credits-style';
@@ -1319,102 +1318,6 @@
 		} });
 		}
 
-		function useUsage(live) {
-		const [doc, setDoc] = react.useState(undefined);
-		const [failed, setFailed] = react.useState(false);
-		const [busy, setBusy] = react.useState(false);
-		const [retrying, setRetrying] = react.useState(false);
-		const loadRef = react.useRef(undefined);
-		react.useEffect(() => {
-			if (live !== true) {
-				setBusy(false);
-				setRetrying(false);
-				return undefined;
-			}
-			let alive = true;
-			let inFlight = false;
-			let activeCtrl = null;
-			let retryTimer;
-			let lastVisAt = 0;
-			const delays = [1000, 3000, 6000];
-			const stopRetry = () => { clearTimeout(retryTimer); retryTimer = undefined; };
-			const load = async (attempt = 0) => {
-				if (!alive || inFlight || document.visibilityState === 'hidden') return;
-				stopRetry();
-				inFlight = true;
-				setBusy(true);
-				setFailed(false);
-				setRetrying(attempt > 0);
-				const ctrl = new AbortController();
-				activeCtrl = ctrl;
-				const timeout = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS + attempt * 6000);
-				let transient = true;
-				try {
-					const response = await fetch(POOL_USAGE_PATH, {
-						credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal,
-					});
-					if (!response.ok) {
-						transient = [404, 408, 502, 503, 504].includes(response.status);
-						throw new Error(String(response.status));
-					}
-					const value = await response.json();
-					if (!alive || activeCtrl !== ctrl) return;
-					if (value?.ok === true && value.windows?.day && typeof value.windows.day === 'object') setDoc(value);
-					else setFailed(true);
-				} catch {
-					if (!alive || activeCtrl !== ctrl) return;
-					if (transient && attempt < delays.length) {
-						setRetrying(true);
-						retryTimer = setTimeout(() => { retryTimer = undefined; void load(attempt + 1); }, delays[attempt]);
-					} else setFailed(true);
-				} finally {
-					clearTimeout(timeout);
-					if (activeCtrl === ctrl) {
-						activeCtrl = null;
-						inFlight = false;
-						if (alive && retryTimer === undefined) { setBusy(false); setRetrying(false); }
-					}
-				}
-			};
-			const pause = () => {
-				stopRetry();
-				const ctrl = activeCtrl;
-				activeCtrl = null;
-				inFlight = false;
-				ctrl?.abort();
-			};
-			const safeLoad = () => { if (retryTimer === undefined) void load(); };
-			const onVis = () => {
-				if (document.visibilityState === 'hidden') {
-					if (inFlight || retryTimer !== undefined) {
-						pause();
-						lastVisAt = 0;
-						setBusy(false);
-						setRetrying(false);
-					}
-					return;
-				}
-				const now = Date.now();
-				if (now - lastVisAt < 15000) return;
-				lastVisAt = now;
-				safeLoad();
-			};
-			loadRef.current = load;
-			safeLoad();
-			const timer = setInterval(safeLoad, POLL_MS);
-			document.addEventListener('visibilitychange', onVis);
-			return () => {
-				alive = false;
-				pause();
-				clearInterval(timer);
-				document.removeEventListener('visibilitychange', onVis);
-				loadRef.current = undefined;
-			};
-		}, [live]);
-		const reload = react.useCallback(() => { void loadRef.current?.(); }, []);
-		return { doc, failed, busy, retrying, reload };
-		}
-
 		// ——— ux-v37：池浮层里直接「添加路由」——把各家已有的浏览器登录流接到这里 ———
 		const AUTH_PATH = '/plugins/dsh-connect/auth';
 		const LOGIN_POLL_MS = 2000;
@@ -1649,7 +1552,7 @@
 		const st = usePool(true);
 		const [view, setView] = react.useState('overview');
 		const inUsage = view === 'usage';
-		const usagePane = useUsage(inUsage);
+		const usagePane = usePoolUsage(inUsage, POLL_MS, REQUEST_TIMEOUT_MS);
 		const onClose = typeof props.onClose === 'function' ? props.onClose : () => {};
 		const [claim, setClaim] = react.useState('idle');
 		const [duMate, setDuMate] = react.useState(pendingDuMate);
@@ -1913,7 +1816,8 @@
 		const accountRemain = a => Number(a?.remain ?? a?.remaining);
 		const livePack = a => accountRemain(a) > 0 && !(toEpochMs(expiryRaw(a)) <= nowMs);
 		const routeNameByKey = new Map(routes.map(r => [r.key, String(r.displayName || r.key)]));
-		const matchingAccounts = accounts.filter(a => (!packageRoute || a?.route === packageRoute) &&
+		const showingPacks = view === 'detail' && showPackages && accounts.length > 0;
+		const matchingAccounts = !showingPacks ? [] : accounts.filter(a => (!packageRoute || a?.route === packageRoute) &&
 			(!q || [a?.route, routeNameByKey.get(a?.route), accountPkgName(a)].join(' ').toLowerCase().includes(q)));
 		const availablePacks = matchingAccounts.filter(livePack);
 		const positiveCount = availablePacks.length;
@@ -1942,40 +1846,8 @@
 		const boostOn = (st.prefs && st.prefs.poolAutoBoostEffort) === true;
 		const burnOn = (st.prefs && st.prefs.poolBurnExpiringFirst) !== false;
 		const prefsReady = st.prefs !== undefined && !st.prefsBusy;
-		const voucherRoutes = countedRoutes.filter((r) => r.voucher === true && (Array.isArray(r.coupons) || Number.isFinite(Number(r.maxBudget))));
-		const voucherTotalRemain = voucherRoutes.reduce((s, r) => s + (Number.isFinite(Number(r && r.remaining)) ? Number(r.remaining) : 0), 0);
-		const voucherBudget = voucherRoutes.reduce((s, r) => s + (Number.isFinite(Number(r && r.maxBudget)) ? Number(r.maxBudget) : 0), 0);
-		const voucherSpend = voucherRoutes.reduce((s, r) => s + (Number.isFinite(Number(r && r.spend)) ? Number(r.spend) : 0), 0);
-		const allCoupons = [];
-		for (const r of voucherRoutes) {
-			if (Array.isArray(r.coupons)) {
-				for (const c of r.coupons) { if (c) allCoupons.push(c); }
-			}
-		}
-		const couponCount = allCoupons.length;
-		let soonest = '';
-		for (const r of voucherRoutes) { const x = r && r.expiresSoonest; if (typeof x === 'string' && x !== '' && (soonest === '' || x < soonest)) soonest = x; }
-		const offerModels = (doc === undefined || !Array.isArray(doc.models)) ? [] : doc.models.filter((m) => m && (m.free === true || (m.freeUntil !== undefined && Date.parse(String(m.freeUntil)) > Date.now()))).slice(0, 12);
-		const singleCouponNo = couponCount === 1 ? String((allCoupons[0] && (allCoupons[0].no || allCoupons[0].id)) || '') : '';
-		const voucherUsedPct = voucherBudget > 0 ? Math.max(0, Math.min(100, Math.round((voucherSpend / voucherBudget) * 100))) : 0;
-		const voucherSummary = voucherRoutes.length === 0 ? null : h('div', { className: 'dcp-card dcp-voucher' },
-			h('button', { type: 'button', className: 'dcp-card__head', 'aria-expanded': voucherOpen, onClick: () => setVoucherOpen(v => !v) },
-				glyph(icons.voucher, 16),
-				h('span', { className: 'dcp-card__title', title: singleCouponNo }, t('voucherBalance')),
-				voucherBudget > 0 ? h('span', { className: 'dcp-meter', title: t('voucherSpend', { value: voucherUsedPct + '%' }) },
-					h('span', { className: 'dcp-meter__fill', style: { width: (100 - voucherUsedPct) + '%' } })) : null,
-				h('span', { className: 'dcp-card__value' }, fmt(voucherTotalRemain),
-					voucherBudget > 0 ? h('span', { className: 'dcp-row__of' }, ' / ' + fmt(voucherBudget)) : null), chevron(voucherOpen)),
-			voucherOpen ? h('div', { className: 'dcp-voucher__detail' },
-			h('div', { className: 'dcp-card__sub', title: soonest !== '' ? clockIso(soonest) : '' }, [
-				t('coupons', { count: couponCount }), t('voucherSpend', { value: fmt(voucherSpend) }), t('voucherBudget', { value: fmt(voucherBudget) }),
-				soonest !== '' ? t('expiresSoonest', { time: shortClock(soonest) }) : '',
-			].filter(Boolean).join(' · ')),
-			couponCount > 1 ? allCoupons.map((c, j) => h('div', { className: 'dcp-card__row', key: String(j) },
-				h('span', { className: 'dcp-card__rowname' }, String((c && (c.no || c.id || c.description)) || t('voucher'))),
-				h('span', { className: 'dcp-row__num', title: c && c.expiryTime ? clockIso(c.expiryTime) : '' },
-					fmt(c && (c.remaining ?? c.remain)) + (c && c.expiryTime ? ' · ' + shortClock(c.expiryTime) : '')))) : null) : null,
-		);
+		const libModels = view === 'models' && Array.isArray(doc?.models) ? doc.models : [];
+		const offerModels = libModels.filter((m) => m && (m.free === true || (m.freeUntil !== undefined && Date.parse(String(m.freeUntil)) > Date.now()))).slice(0, 12);
 		const offersList = offerModels.length === 0 || libQuery || modelRoute || libFilter !== 'all' ? null : h('div', { className: 'dcp-offers' },
 			h('span', { className: 'dcp-offers__label' }, t('modelOffers')),
 			offerModels.map((m, i) => {
@@ -2462,16 +2334,6 @@
 		const quickLink = (icon, text, go, disabled = false) => h('button', {
 			type: 'button', disabled, className: 'dcp-jump', onClick: go,
 		}, glyph(icons[icon], 14), text, glyph('M6 4l4 4-4 4', 11));
-		const checkinIssuesCount = lastCheckin.filter(r => !['done', 'claimed'].includes(r.state)).length;
-		const receipt = lastCheckin.length === 0 ? null : h('details', { className: 'dcp-receipt' },
-			h('summary', null, glyph(icons.checkin, 15), t('checkinDetails'),
-				h('span', { className: 'dcp-tag ' + (checkinIssuesCount ? 'dcp-tag--warn' : 'dcp-tag--ok') },
-					(lastCheckin.length - checkinIssuesCount) + ' / ' + lastCheckin.length), chevron(false)),
-			lastCheckin.map(row => h('div', { className: 'dcp-receipt__row', key: row.id },
-				h('span', null, row.displayName || row.id),
-				h('span', { className: 'dcp-receipt__note' }, row.note || ''),
-				h('span', { className: 'dcp-tag ' + (['done', 'claimed'].includes(row.state) ? 'dcp-tag--ok' : 'dcp-tag--warn') },
-					t('checkinState_' + String(row.state || 'failed').replace('-', '_'))))));
 		const totalCard = h('section', { className: 'dcp-total', 'aria-label': t('remaining') },
 			h('div', { className: 'dcp-balance' }, h('div', { className: 'dcp-balance__figure' },
 			h('div', { className: 'dcp-total__label' }, t('balance'), isOff ? h('span', { className: 'dcp-tag', style: { marginLeft: '8px' } }, t('inactive')) : null),
@@ -2560,25 +2422,11 @@
 				Boolean(r && (r.balanceOwner || r.error || r.creditsUnknown || r.stale || r.syntheticBalance)) ||
 				brokenKeys.has(String(r?.key)) || deniedModels.has(r?.key) || refusedModels.has(r?.key);
 		});
-		const modelIndex = new Map();
-		for (const m of Array.isArray(doc?.models) ? doc.models : []) {
-			for (const key of Array.isArray(m?.routes) ? m.routes : []) {
-				if (!modelIndex.has(key)) modelIndex.set(key, []);
-				modelIndex.get(key).push(m);
-			}
-		}
-		const routeQ = routeQuery.trim().toLowerCase();
 		const pendingRoute = r => r.error || r.creditsUnknown || r.stale || r.signedOut || r.identity?.deviceCollision ||
 			brokenKeys.has(r.key) || deniedModels.has(r.key) || refusedModels.has(r.key) || (r.key === 'codearts' && caAlert) || (r.key === 'dumate' && duMate);
-		const urgentKeys = new Set(expSorted.filter(item => item.info.urgent).map(item => item.r.key));
-		const searchRoutes = routeQ || routeFilter !== 'all';
-		const visibleRoutes = (showAllRoutes || searchRoutes ? routes : filteredRoutes).filter(r => {
-			if (routeFilter === 'attention' && !pendingRoute(r)) return false;
-			if (routeFilter === 'soon' && !urgentKeys.has(r.key)) return false;
-			return !routeQ || [r.displayName, r.key, r.kind].join(' ').toLowerCase().includes(routeQ) ||
-				modelIndex.get(r.key)?.some(m => [m.name, m.id, m.baseName].join(' ').toLowerCase().includes(routeQ));
+		const { modelIndex, searchRoutes, visibleRoutes, hiddenRouteCount } = poolRouteSearch({
+			routes, filteredRoutes, models: doc?.models, expSorted, pendingRoute, routeQuery, routeFilter, showAllRoutes,
 		});
-		const hiddenRouteCount = routes.length - filteredRoutes.length;
 		const sameAccountKeys = (() => {
 			const seen = new Map();
 			for (const r of routes) {
@@ -2598,7 +2446,7 @@
 			for (const keys of seen.values()) if (keys.length > 1) for (const k of keys) dup[k] = keys;
 			return dup;
 		})();
-		const routeRows = visibleRoutes.slice().sort(byRank).map((r) => {
+		const routeRows = view !== 'overview' ? [] : visibleRoutes.slice().sort(byRank).map((r) => {
 		const rKey = String((r && r.key) || '');
 		const remain = routeRemaining(r);
 		const hasNum = Number.isFinite(remain);
@@ -2848,7 +2696,6 @@
 		);
 
 		// —— 模型库独立页签 ——
-		const libModels = (doc === undefined || !Array.isArray(doc.models)) ? [] : doc.models;
 		const libQ = String(libQuery || '').trim().toLowerCase();
 		const resetModels = () => { setLibQuery(''); setLibFilter('all'); setModelRoute(''); };
 		const libFiltered = libModels.filter((m) => {
@@ -2956,7 +2803,7 @@
 			h('div', { className: 'dcp-sec__head' }, h('h3', { className: 'dcp-sec__title' }, t(titleKey)), i === 0 ? prefFeedback : null),
 			h('div', { className: 'dcp-preferences' }, rows)));
 
-		const accountsSec = accounts.length === 0 ? null : h('section', { className: 'dcp-sec' },
+		const accountsSec = !showingPacks ? null : h('section', { className: 'dcp-sec' },
 			h('div', { className: 'dcp-sec__head' },
 				h('h3', { className: 'dcp-sec__title' }, t('accountsTitle')),
 				h('span', { className: 'dcp-sec__note' }, t('packages', { count: groupedAccounts.length }) + ' · ' + t('expiryZone')),
@@ -2987,21 +2834,22 @@
 		const note = doc === undefined ? null : h('div', { className: 'dcp-note' },
 			t('patch', { patch: String(doc.patch || '-') }) + ' · ' + t('fetchedAt', { time: clock(st.at) }));
 
-		const overview = doc === undefined && !hasError ? poolPendingRows(t)
-			: h(react.Fragment, null, totalCard, addSec, attention, receipt, voucherSummary, expiryBar, routesSec);
-		const showingPacks = showPackages && accounts.length > 0;
-		const detailTabs = accounts.length === 0 ? null : h('div', { className: 'dcp-segs dcp-detail__tabs', role: 'group', 'aria-label': t('tabDetail') },
-			h('button', { type: 'button', className: 'dcp-seg' + (!showingPacks ? ' dcp-seg--on' : ''),
-				'aria-pressed': !showingPacks ? 'true' : 'false', onClick: () => setShowPackages(false) }, glyph(icons.detail, 14), t('prefTab')),
-			h('button', { type: 'button', className: 'dcp-seg dcp-packages-tab' + (showingPacks ? ' dcp-seg--on' : ''),
-				'aria-pressed': showingPacks ? 'true' : 'false', onClick: () => setShowPackages(true) }, glyph(icons.packs, 14), t('packsTab'),
-				h('span', { className: 'dcp-result-count' }, String(accounts.length))));
-		const detail = h(react.Fragment, null, detailTabs, showingPacks ? accountsSec : h('div', { className: 'dcp-prefs-grid' }, prefsSec), note);
+		// 保留原有 hooks 顺序；只调用当前页的渲染入口。
 		const body = inUsage
-		? react.createElement(PoolUsageSection, { t, fmt, pct, doc: usagePane.doc, failed: usagePane.failed, busy: usagePane.busy,
-			retrying: usagePane.retrying, reload: usagePane.reload, currentCredits: total, routes: st.error ? undefined : routes,
-			measuredBalance: r => countedRoute(r) && !r.syntheticBalance ? routeRemaining(r) : NaN })
-		: (view === 'models' ? librarySec : (view === 'detail' ? detail : overview));
+			? react.createElement(PoolUsageSection, { ...usagePane, t, fmt, pct, currentCredits: total,
+				routes: st.error ? undefined : routes,
+				measuredBalance: r => countedRoute(r) && !r.syntheticBalance ? routeRemaining(r) : NaN })
+			: view === 'models' ? librarySec
+			: view === 'detail' ? poolSettingsView({
+				t, glyph, icons, accountCount: accounts.length, showingPacks, setShowPackages, accountsSec, prefsSec, note,
+			})
+			: poolOverviewView({
+				t, pending: doc === undefined && !hasError, totalCard, addSec, attention, expiryBar, routesSec,
+				receipt: poolCheckinReceipt({ lastCheckin, t, glyph, icons, chevron }),
+				voucherSummary: poolVoucherSummary({
+					countedRoutes, voucherOpen, setVoucherOpen, t, fmt, glyph, icons, chevron, clockIso, shortClock,
+				}),
+			});
 		const onPanelKeyDown = (e) => {
 			if (!e || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
 			const tag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';

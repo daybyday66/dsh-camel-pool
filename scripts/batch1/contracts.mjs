@@ -76,7 +76,7 @@ async function settings({ ctx, routes }) {
   assert.deepEqual(hub.HUB_DEFAULTS, defaults);
   assert.deepEqual(hub.resolvePrefs({}), defaults);
 
-  const schema = read("lib/panel.js").split("return z.object({")[1].split(/\r?\n\s*\}\);/)[0];
+  const schema = read("lib/core/panel-preferences.js").split("return z.object({")[1].split(/\r?\n\s*\}\);/)[0];
   const fields = [...schema.matchAll(/^\s*(\w+): z\.(boolean\(\)|array\(z\.string\(\)\))\.default\((true|false|\[\])\).*\.volatile\(\)/gm)];
   assert.deepEqual(fields.map(m => m[1]), Object.keys(defaults));
   for (const [, key, type, value] of fields) {
@@ -262,7 +262,7 @@ function anchors() {
   }, { timeout: 1000 });
   assert.equal(cases.length, 268);
   const digest = createHash("sha256").update(JSON.stringify(cases.sort())).digest("hex");
-  assert.equal(digest, "178766522c42208b505326e4c180ab94248b06046ef70baea4d609ad8aa21422",
+  assert.equal(digest, "d79a1bdd1d04a98c88ad55a6d7a4a8aea718307a5d4de107c9b7be365971dca5",
     "check-all literal contracts changed");
   const sources = new Map();
   for (const [type, file, needle, n] of cases) {

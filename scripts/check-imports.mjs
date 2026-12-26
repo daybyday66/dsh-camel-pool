@@ -454,6 +454,11 @@ const CLIENT_SHARED_PARTS = [
   "src/client/shared/error-boundary.js",
   "src/client/shared/net-error.js",
   "src/client/styles/pool-credits.js",
+  "src/client/pool/overview-view.js",
+  "src/client/pool/route-search.js",
+  "src/client/pool/credits-view.js",
+  "src/client/pool/checkin-view.js",
+  "src/client/pool/settings-view.js",
   "src/client/pool/usage-view.js",
   "src/client/styles/polish.js",
 ];
