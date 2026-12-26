@@ -138,7 +138,7 @@ mustContain("lib/shared/net-rescue.js", "rescueDepth.getStore() === true", "fetc
 mustContain("lib/shared/net-rescue.js", "const DEFAULT_USER_AGENT =", "直连通道默认 UA 在位");
 mustContain("lib/shared/net-rescue.js", "withDefaultUserAgent(input, raw)", "directFetch 分叉前补默认 UA");
 mustContain("lib/shared/usage.js", "function scheduleFlushRetry(fails)", "账本落盘失败重试");
-mustContain("lib/shared/usage.js", "function stampMs(at)", "无时区时间戳按 Asia/Shanghai 解释");
+mustContain("lib/shared/usage-projection.js", "export function parseStampMs(at)", "无时区时间戳按 Asia/Shanghai 解释");
 mustContain("lib/shared/usage.js", "suspect: true", "异常积分跳变保留基线");
 mustContain("lib/core/credits-service.js", "const creditRefreshInFlight = new Map();", "余额刷新 in-flight 合并");
 mustContain("lib/core/route-registry.js", "creditSampleAt.delete(key);", "注销清理采样时间戳");

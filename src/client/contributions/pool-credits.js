@@ -2625,7 +2625,7 @@
 		});
 
 		// —— 设置与套餐页签 ——
-		const prefFeedback = poolPrefFeedback({ st, loadPrefs, retryLastPref, t });
+		const prefFeedback = poolPrefFeedback({ st, loadPrefs, retryLastPref, netText, t });
 		const prefsSec = poolPrefsSections({ prefGroups, prefFeedback, t });
 
 		const accountsSec = poolAccountsSection({

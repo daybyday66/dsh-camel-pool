@@ -509,6 +509,81 @@ export function findClientPartLeaks(root, srcOverride) {
   return problems;
 }
 
+const LAYER_RANKS = { state: 1, drivers: 2, core: 3, panel: 4 };
+function layerOfRel(rel) {
+  if (rel === "lib/panel.js" || rel.startsWith("lib/panel/") || rel === "lib/providers/pool/local-api.js") return "panel";
+  if (rel.startsWith("lib/core/")) return "core";
+  if (rel.startsWith("lib/drivers/")) return "drivers";
+  if (rel.startsWith("lib/state/")) return "state";
+  return null;
+}
+
+function resolveRelativeModule(fromFile, spec) {
+  const base = path.resolve(path.dirname(fromFile), spec);
+  if (fs.existsSync(base) && fs.statSync(base).isFile()) return base;
+  if (fs.existsSync(base + ".js")) return base + ".js";
+  if (fs.existsSync(base + ".mjs")) return base + ".mjs";
+  if (fs.existsSync(path.join(base, "index.js"))) return path.join(base, "index.js");
+  return null;
+}
+
+/**
+ * 检查四层单向依赖（panel/local-api -> core -> drivers -> state），
+ * 同时捕获直接与经由 shared/ 等中间层的传递反向边。
+ */
+export function findLayerViolations(root, srcOverride) {
+  const files = walkJs(path.join(root, "lib"));
+  const adj = new Map();
+  const relByFile = new Map();
+  for (const file of files) {
+    const abs = path.resolve(file);
+    const rel = path.relative(root, abs).replaceAll("\\", "/");
+    relByFile.set(abs, rel);
+    const raw = srcOverride && srcOverride[file] !== undefined
+      ? srcOverride[file]
+      : (srcOverride && srcOverride[abs] !== undefined ? srcOverride[abs] : fs.readFileSync(abs, "utf8"));
+    const src = stripComments(raw);
+    const deps = [];
+    const specRe = /(?:\bfrom\s*|\bimport\s*\(\s*)(["'])(\.{1,2}\/[^"'\n]+)\1/g;
+    let m;
+    while ((m = specRe.exec(src)) !== null) {
+      const target = resolveRelativeModule(abs, m[2]);
+      if (target) deps.push(path.resolve(target));
+    }
+    adj.set(abs, deps);
+  }
+  const problems = [];
+  const seenPairs = new Set();
+  for (const [start, startRel] of relByFile) {
+    const fromLayer = layerOfRel(startRel);
+    if (!fromLayer) continue;
+    const fromRank = LAYER_RANKS[fromLayer];
+    const visited = new Set([start]);
+    const queue = [{ node: start, chain: [startRel] }];
+    while (queue.length > 0) {
+      const { node, chain } = queue.shift();
+      for (const next of adj.get(node) ?? []) {
+        if (visited.has(next)) continue;
+        const nextRel = relByFile.get(next);
+        if (!nextRel) continue;
+        visited.add(next);
+        const toLayer = layerOfRel(nextRel);
+        const nextChain = [...chain, nextRel];
+        if (toLayer && LAYER_RANKS[toLayer] > fromRank) {
+          const pairKey = startRel + "->" + nextRel;
+          if (!seenPairs.has(pairKey)) {
+            seenPairs.add(pairKey);
+            problems.push({ from: startRel, fromLayer, to: nextRel, toLayer, via: nextChain.slice(1, -1) });
+          }
+          continue;
+        }
+        queue.push({ node: next, chain: nextChain });
+      }
+    }
+  }
+  return problems;
+}
+
 const invokedDirectly = process.argv[1] !== undefined
   && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
@@ -564,7 +639,28 @@ if (invokedDirectly) {
       console.error("[selftest] 客户端跨 IIFE 闸在干净树上误报：" + JSON.stringify(clientClean));
       process.exit(1);
     }
-    console.log("[selftest] ok：删掉 import 与客户端跨 IIFE 裸调用均能抓到，干净树零误报");
+    const cleanLayers = findLayerViolations(root);
+    if (cleanLayers.length > 0) {
+      console.error("[selftest] 四层依赖闸在干净树上误报：" + JSON.stringify(cleanLayers));
+      process.exit(1);
+    }
+    const driverErrFile = path.join(root, "lib/drivers/errors.js");
+    const directRev = findLayerViolations(root, {
+      [driverErrFile]: 'import { bumpTopologyVersion } from "../core/route-table.js";\n' + fs.readFileSync(driverErrFile, "utf8"),
+    });
+    if (!directRev.some((p) => p.from === "lib/drivers/errors.js" && p.to === "lib/core/route-table.js")) {
+      console.error("[selftest] 四层依赖闸漏报了直接反向边 drivers -> core");
+      process.exit(1);
+    }
+    const sharedHostFile = path.join(root, "lib/shared/host.js");
+    const transitiveRev = findLayerViolations(root, {
+      [sharedHostFile]: 'import { bumpTopologyVersion } from "../core/route-table.js";\n' + fs.readFileSync(sharedHostFile, "utf8"),
+    });
+    if (!transitiveRev.some((p) => p.from === "lib/drivers/bailian.js" && p.to === "lib/core/route-table.js" && p.via.includes("lib/shared/host.js"))) {
+      console.error("[selftest] 四层依赖闸漏报了经由 shared/host.js 的传递反向边 drivers -> shared -> core");
+      process.exit(1);
+    }
+    console.log("[selftest] ok：删掉 import、客户端跨 IIFE 裸调用与四层直接/传递反向依赖均能抓到，干净树零误报");
     process.exit(0);
   }
 
@@ -612,10 +708,21 @@ if (invokedDirectly) {
     process.exit(1);
   }
 
+  const layerViolations = findLayerViolations(root);
+  if (layerViolations.length > 0) {
+    for (const p of layerViolations) {
+      const via = p.via.length > 0 ? "（经由 " + p.via.join(" -> ") + "）" : "";
+      console.error("LAYER FAIL: " + p.from + " [" + p.fromLayer + "] -> " + p.to + " [" + p.toLayer + "]" + via);
+    }
+    console.error("\ncheck-imports: " + layerViolations.length + " 处四层反向依赖");
+    process.exit(1);
+  }
+
   const total = engineExportNames(root).size;
   console.log("[imports] engine.js 的 " + total + " 个导出名，全部先导入后使用");
   console.log("[imports] 跨模块裸调用 0 处（模块级助手名全部有定义或导入）");
   console.log("[imports] 客户端跨 IIFE 裸调用 0 处（src/client/contributions/*.js 均已隔离）");
   console.log("[imports] 相对路径断链 0 处（每个 ../ 都落在磁盘上）");
   console.log("[imports] 导入名对不上导出 0 处（相对模块的每个 {name} 都有对应 export）");
+  console.log("[imports] 四层单向依赖违例 0 处（panel/local-api -> core -> drivers -> state，含传递边）");
 }

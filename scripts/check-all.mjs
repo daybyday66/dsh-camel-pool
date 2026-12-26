@@ -500,7 +500,7 @@ mustContain(path.join(ROOT, "lib/channel-registry.js"), "export function channel
 // （原 mustNotContain '/^workbuddy[1-9]' 已移到下方 mustCount：表里保留唯一一份才叫表驱动）
 mustNotContain(path.join(ROOT, "lib/drivers/channel-admin.js"), '/^workbuddy[1-9]', "面板不再内联 workbuddy 正则");
 mustNotContain(path.join(ROOT, "lib/drivers/channel-admin.js"), 'id !== kind', "面板不再内联单例判断");
-mustContain(path.join(ROOT, "lib/drivers/channel-admin.js"), "channelIdMatches(kind, id)", "面板走共享 id 校验");
+mustContain(path.join(ROOT, "lib/drivers/channel-codecs.js"), "channelIdMatches(kind, id)", "面板走共享 id 校验");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "contextWindowFor", "codearts 用目录窗口做预检");
 mustNotContain(path.join(ROOT, "lib/providers/codearts/index.js"), "prepareChatBody(body, 0)", "codearts 不再把窗口写成 0");
 mustContain(path.join(ROOT, "lib/core/response-errors.js"), 'declared === "invalid"', "池侧认适配层声明的 invalid");

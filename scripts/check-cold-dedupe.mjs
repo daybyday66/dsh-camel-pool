@@ -53,7 +53,7 @@ async function checkRegistry() {
 async function checkListing() {
   const core = await import("../lib/shared/pool.js");
   const { modelCatalog } = await import("../lib/core/model-catalog.js");
-  const { emitCatalogChange } = await import("../lib/shared/host.js");
+  const { emitCatalogChange } = await import("../lib/core/route-table.js");
   const id = "deepseek-v4.1-flash";
   const originalNow = Date.now;
   let now = Date.now(), calls = 0, hidden = [];

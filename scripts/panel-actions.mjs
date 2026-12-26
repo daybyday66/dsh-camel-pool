@@ -774,6 +774,32 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
       autoBtn().props["aria-pressed"] !== beforePressed &&
       textOf(draw()).includes("设置已保存"));
 
+    // 偏好保存遇网络错误时，内联提示走 netText 本地化，同时 title 保留原始英文错误
+    sandbox.fetch = async (url, init) => {
+      if (url.includes("/settings") && init?.method === "POST") {
+        throw new Error("fetch failed");
+      }
+      if (url.includes("/settings")) return reply(prefServer);
+      return reply(benchDoc);
+    };
+    autoBtn().props.onClick();
+    await tick();
+    const netErrSpan = nodes(errBox()).find((n) => n.type === "span");
+    ok("偏好内联错误走 netText 本地化且保留原始 title",
+      textOf(errBox()).includes("连接失败") &&
+      !textOf(errBox()).includes("fetch failed") &&
+      netErrSpan?.props?.title === "fetch failed");
+    sandbox.fetch = async (url, init) => {
+      if (url.includes("/settings") && init?.method === "POST") {
+        prefServer = { ...prefServer, ...JSON.parse(init.body) };
+        return reply(prefServer);
+      }
+      if (url.includes("/settings")) return reply(prefServer);
+      return reply(benchDoc);
+    };
+    nodes(errBox()).find((n) => n.type === "button").props.onClick();
+    await tick();
+
     // 子页签（偏好 ↔ 积分包）与主标签切换保留 query 与 hideZero
     byClass(draw(), "dcp-packages-tab")[0].props.onClick();
     const packInput = () => nodes(draw()).find((n) => n.type === "input" && n.props?.type === "search");

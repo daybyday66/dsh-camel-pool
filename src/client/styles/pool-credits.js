@@ -299,7 +299,7 @@
 		'.dcp-usage__trend-bar{width:66%;max-width:26px;min-height:3px;border-radius:4px 4px 0 0;background:color-mix(in srgb,var(--cp-seq-3) 65%,var(--cp-bg-1))}',
 		'.dcp-usage__trend:hover .dcp-usage__trend-bar{opacity:.8}',
 		'.dcp-usage__trend-col--active{background:var(--cp-brand-soft)}',
-		'.dcp-usage__trend-col--active .dcp-usage__trend-bar{background:var(--cp-brand);opacity:1}',
+		'.dcp-usage__trend .dcp-usage__trend-col--active .dcp-usage__trend-bar{background:var(--cp-brand);opacity:1}',
 		'.dcp-usage__trend-labels{display:grid;margin-top:5px;font-size:var(--cp-size-caption,11px);color:var(--cp-text-3);font-variant-numeric:tabular-nums}',
 		'.dcp-usage__trend-labels span{white-space:nowrap;justify-self:center}',
 		'.dcp-usage__trend-labels span:first-child{justify-self:start}',

@@ -13,11 +13,12 @@
 				h('span', { className: 'dcp-switch__knob' })));
 		}
 
-		function poolPrefFeedback({ st, loadPrefs, retryLastPref, t }) {
+		function poolPrefFeedback({ st, loadPrefs, retryLastPref, netText, t }) {
 			const h = react.createElement;
 			if (st.prefError && st.lastFailedPref) {
+				const errLabel = typeof netText === 'function' ? netText(st.prefError, t) : st.prefError;
 				return h('div', { className: 'dcp-pref-feedback dcp-pref-feedback--err', role: 'alert' },
-					h('span', { title: st.prefError }, t('prefSaveFailed', { error: st.prefError })),
+					h('span', { title: st.prefError }, t('prefSaveFailed', { error: errLabel })),
 					h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: st.prefsBusy, onClick: () => void retryLastPref() }, t('retry')));
 			}
 			if (st.prefReadError) {

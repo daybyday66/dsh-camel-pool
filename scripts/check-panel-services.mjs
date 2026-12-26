@@ -4,14 +4,16 @@
  * 全程隔离在临时 DSH_HOME 与本机回环假服务，零外网调用、零跳过。
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { installHostDeps } from "./_paths.mjs";
 import { installHostDepsStub } from "./_hostdeps-stub.mjs";
+import { findLayerViolations } from "./check-imports.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const home = mkdtempSync(join(tmpdir(), "camel-panel-services-"));
@@ -30,11 +32,20 @@ const {
 const { encodeChannelCredential, validateChannelCreate } = await import("../lib/drivers/channel-codecs.js");
 const { updateAccount } = await import("../lib/drivers/channel-admin.js");
 const { normalizeClaim } = await import("../lib/drivers/channel-status.js");
+const { checkinOf, claimPayload } = await import("../lib/drivers/checkin-status.js");
+const { bailianRoute, createBailianCreditsReader } = await import("../lib/drivers/bailian.js");
+const { resetCustomCreditsCache } = await import("../lib/drivers/custom-credits.js");
+const { createCustomRoute } = await import("../lib/providers/pool/custom-routes.js");
+const { apply: applyPool, POOL_BREAKERS_PATH } = await import("../lib/providers/pool/index.js");
 const {
-  HUB_DEFAULTS, HUB_SECTION, HUB_SETTINGS_NS, preferenceFieldTypes,
+  HUB_DEFAULTS, HUB_SECTION, HUB_SETTINGS_NS, hubPreferences, preferenceFieldTypes,
 } = await import("../lib/core/panel-preferences.js");
-const { breakerReport, clearBreakers } = await import("../lib/core/circuit-breaker.js");
-const { dayKeyOf, observeClaimOutcome, readRetryDoc, runCheckinRetrySweep } = await import("../lib/core/checkin.js");
+const { registerPanel } = await import("../lib/panel.js");
+const { breakerReport, clearBreakers, noteRouteFailure } = await import("../lib/core/circuit-breaker.js");
+const { credits, invalidatePoolCredits, refreshPoolCredits } = await import("../lib/core/credits-service.js");
+const { registerPoolRoute } = await import("../lib/core/route-registry.js");
+const { dayKeyOf, noteClaimOutcome, observeClaimOutcome, readRetryDoc, runCheckinRetrySweep } = await import("../lib/core/checkin.js");
+const { readProbe } = await import("../lib/core/loopback.js");
 const { probeChannel } = await import("../lib/core/channel-probes.js");
 const { RETRY_FILE } = await import("../lib/state/migrations.js");
 const { logPoolEvent, setPoolEventObserver } = await import("../lib/state/route-log.js");
@@ -136,8 +147,14 @@ try {
     assert.equal(encodeChannelCredential("qoder", "pt-abc\r\n").content, "pt-abc\n");
     assert.equal(encodeChannelCredential("custom", "sk-123\r\n").content, "sk-123\n");
     assert.equal(encodeChannelCredential("lingxi", "wps_sid=V02abc; foo=bar").content, "V02abc\n");
+    assert.equal(encodeChannelCredential("lingxi", 'wps_sid="V02quoted"; path=/').content, "V02quoted\n");
+    assert.equal(encodeChannelCredential("lingxi", "wps_sid='V02single'").content, "V02single\n");
+    assert.equal(encodeChannelCredential("lingxi", 'Cookie: a=1; wps_sid="V02hdr"; b=2').content, "V02hdr\n");
     assert.equal(encodeChannelCredential("lingxi", "V02xyz").content, "V02xyz\n");
     assert.equal(encodeChannelCredential("lingxi", "wps_sid=;").error, "bad-wps-sid");
+    assert.equal(encodeChannelCredential("lingxi", 'wps_sid=""').error, "bad-wps-sid");
+    assert.equal(encodeChannelCredential("lingxi", "foo=bar; baz=1").error, "bad-wps-sid");
+    assert.equal(encodeChannelCredential("lingxi", "my_wps_sid=V02fake").error, "bad-wps-sid");
     assert.equal(encodeChannelCredential("codearts", "anything").error, "unsupported-credential");
     ok("channel-codecs: validation and encoding for all drivers");
 
@@ -230,6 +247,92 @@ try {
     assert.equal(badCreate.status, 400);
     assert.equal(badCreate.body.error, "bad-base-url");
     ok("channel-admin: router integration returns 400 on invalid create");
+
+    // P1-5: restoreRegistry cleans up .restore-*.tmp when renameSync throws
+    {
+      const failRegCred = join(authDir, "workbuddy8.json");
+      writeFileSync(failRegCred, '{"auth":{"accessToken":"keep-8"}}\n');
+      writeRegistry([{ id: "workbuddy8", kind: "workbuddy", displayName: "WB8", region: "cn" }]);
+      settingsErr = new Error("mock-settings-fail-tmp");
+      const origRename = fs.renameSync;
+      fs.renameSync = (from, to) => {
+        if (String(from).includes(".restore-")) throw new Error("mock-restore-rename-fail");
+        return origRename(from, to);
+      };
+      syncBuiltinESMExports();
+      try {
+        const res = await updateAccount({ deps, namespace: HUB_SETTINGS_NS, body: { op: "delete", channel: "workbuddy8" } });
+        assert.equal(res.status, 500);
+      } finally {
+        fs.renameSync = origRename;
+        syncBuiltinESMExports();
+        settingsErr = null;
+      }
+      assert.ok(!readdirSync(home).some((n) => n.includes(".restore-")), "no .restore-*.tmp leaked");
+      assert.equal(readFileSync(failRegCred, "utf8"), '{"auth":{"accessToken":"keep-8"}}\n');
+      assert.ok(readRegistry().channels.some((c) => c.id === "workbuddy8"));
+      rmSync(failRegCred);
+      ok("channel-admin: restoreRegistry cleans up .restore-*.tmp on renameSync failure");
+    }
+
+    // P1-5: concurrent disable/disable/saveSettings and failing delete/create share one serial queue
+    {
+      writeRegistry([
+        { id: "workbuddy1", kind: "workbuddy", displayName: "WB1", region: "cn" },
+        { id: "workbuddy2", kind: "workbuddy", displayName: "WB2", region: "cn" },
+        { id: "workbuddy3", kind: "workbuddy", displayName: "WB3", region: "cn" },
+      ]);
+      prefsState = { ...HUB_DEFAULTS, disabledChannels: [], disabledModels: [], hiddenChannels: [] };
+      let active = 0;
+      let maxActive = 0;
+      let failDeleteUpdate = false;
+      const serialApi = {
+        update: async (_ns, patch) => {
+          active += 1;
+          maxActive = Math.max(maxActive, active);
+          await new Promise((r) => setTimeout(r, 15));
+          try {
+            if (failDeleteUpdate) {
+              failDeleteUpdate = false;
+              throw new Error("serial-delete-fail");
+            }
+            prefsState = { ...prefsState, ...patch };
+          } finally {
+            active -= 1;
+          }
+        },
+      };
+      const serialDeps = {
+        prefs: () => prefsState,
+        channels: () => [],
+        settingsApi: () => serialApi,
+        onModelsChanged: () => {},
+      };
+      await Promise.all([
+        updateAccount({ deps: serialDeps, namespace: HUB_SETTINGS_NS, body: { op: "disable", channel: "workbuddy1" } }),
+        updateAccount({ deps: serialDeps, namespace: HUB_SETTINGS_NS, body: { op: "disable", channel: "workbuddy2" } }),
+        saveSettings(serialDeps, serialApi, { poolCostFirst: true }),
+      ]);
+      assert.equal(maxActive, 1, "settings writes must execute strictly serially");
+      assert.deepEqual([...prefsState.disabledChannels].sort(), ["workbuddy1", "workbuddy2"]);
+      assert.equal(prefsState.poolCostFirst, true);
+
+      failDeleteUpdate = true;
+      const [delRes, createRes] = await Promise.all([
+        updateAccount({ deps: serialDeps, namespace: HUB_SETTINGS_NS, body: { op: "delete", channel: "workbuddy3" } }),
+        updateAccount({
+          deps: serialDeps,
+          namespace: HUB_SETTINGS_NS,
+          body: { op: "create", kind: "custom", id: "new-one", baseUrl: "https://example.invalid/v1", models: "m1" },
+        }),
+      ]);
+      assert.equal(delRes.status, 500);
+      assert.equal(createRes.status, 200);
+      const finalIds = readRegistry().channels.map((c) => c.id);
+      assert.ok(finalIds.includes("workbuddy3"), "failed delete restored workbuddy3");
+      assert.ok(finalIds.includes("new-one"), "concurrent create preserved new-one");
+      ok("channel-admin + settings: shared serial queue prevents lost updates & rollback clobber");
+    }
   }
 
   // ── 2. checkin service: scheduling, confirm, interactive, 410105, retry cap ─
@@ -273,12 +376,19 @@ try {
       // Raw DuMate 410105 → manual-required → manual, zero breaker trip
       clearBreakers();
       const dmCh = { id: "dumate", kind: "dumate", displayName: "DuMate", statusPath: "/plugins/dsh-connect/dumate/status", checkinPath: "/plugins/dsh-connect/dumate/checkin" };
-      const raw410105 = normalizeClaim(dmCh, { result: { code: 410105, message: "需桌面端" } });
+      const rawDmPayload = { result: { code: 410105, message: "需桌面端" } };
+      assert.equal(claimPayload(rawDmPayload, "dumate").state, "manual-required");
+      assert.equal(checkinOf("dumate", { status: "signed-in" }, { claim: rawDmPayload }).state, "manual");
+      const raw410105 = normalizeClaim(dmCh, rawDmPayload);
       assert.equal(raw410105.state, "manual");
+      const retryFileRaw = join(home, RETRY_FILE);
+      writeFileSync(retryFileRaw, JSON.stringify({ version: 1, updatedAt: "", days: {}, pending: {} }));
+      observeClaimOutcome(dmCh, rawDmPayload);
+      assert.equal(readRetryDoc().days[dayKeyOf()]?.dumate?.state, "attempted");
       const post410105 = await checkin({ prefs: () => ({ disabledChannels: [] }), channels: () => [dmCh] }, { base, interactive: false, channel: dmCh });
       assert.equal(post410105.state, "manual");
       assert.deepEqual(breakerReport(), []);
-      ok("checkin: DuMate 410105 maps to manual-required -> manual without tripping breakers");
+      ok("checkin: DuMate 410105 maps consistently in claimPayload/checkinOf/normalizeClaim/observeClaimOutcome");
 
       // Disabled channel skipped in single and batch checkin
       const hitsBeforeDisabled = hits.length;
@@ -370,6 +480,55 @@ try {
       }));
       assert.equal(readRetryDoc().days[today].trae.state, "exhausted");
       assert.equal(readRetryDoc().pending.trae, undefined);
+      // Corrupted today entries with missing/non-numeric attempts are deleted WITHOUT exhausting today
+      writeFileSync(retryFile, JSON.stringify({
+        version: 1, updatedAt: "", days: {},
+        pending: {
+          "corrupt-undef": { id: "corrupt-undef", kind: "trae", day: today, nextAt: 0, lastAt: new Date().toISOString() },
+          "corrupt-str": { id: "corrupt-str", kind: "trae", day: today, attempts: "bad", nextAt: 0, lastAt: new Date().toISOString() },
+        },
+      }));
+      const cleanCorrupt = readRetryDoc();
+      assert.equal(cleanCorrupt.pending["corrupt-undef"], undefined);
+      assert.equal(cleanCorrupt.pending["corrupt-str"], undefined);
+      assert.equal(cleanCorrupt.days[today]?.["corrupt-undef"], undefined);
+      assert.equal(cleanCorrupt.days[today]?.["corrupt-str"], undefined);
+      // In-loop guard skips channels transitioned mid-sweep to exhausted (retry) or attempted (non-retry)
+      writeFileSync(retryFile, JSON.stringify({ version: 1, updatedAt: "", days: {}, pending: {} }));
+      const dmSweepCh = { id: "dm-sweep", kind: "dumate", displayName: "DM", statusPath: "/plugins/dsh-connect/dumate/status", checkinPath: "/plugins/dsh-connect/dumate/checkin" };
+      const qdSweepCh = { id: "qd-sweep", kind: "trae", displayName: "QD", statusPath: "/plugins/dsh-trae-connect/status", checkinPath: "/plugins/dsh-trae-connect/checkin" };
+      const origProbeHits = [];
+      let mutateBeforeLoop = true;
+      const sweepServer = http.createServer((req, res) => {
+        origProbeHits.push(req.url);
+        res.writeHead(200, { "content-type": "application/json" });
+        if (mutateBeforeLoop) {
+          mutateBeforeLoop = false;
+          // Transition dmSweepCh -> attempted and qdSweepCh -> exhausted before loop reaches them
+          observeClaimOutcome(dmSweepCh, { result: { code: 410105 } });
+          for (let i = 0; i < 24; i += 1) observeClaimOutcome(qdSweepCh, { state: "retryable" });
+        }
+        res.end(JSON.stringify({ state: "already-claimed" }));
+      });
+      await new Promise((r) => sweepServer.listen(0, "127.0.0.1", r));
+      try {
+        const triggerCh = { id: "wb-first", kind: "workbuddy", displayName: "WB0", statusPath: "/plugins/dsh-workbuddy-connect/1/status", checkinPath: "/plugins/dsh-workbuddy-connect/1/checkin" };
+        const { fanoutOptions } = await import("../lib/core/loopback.js");
+        fanoutOptions({ headers: { host: `127.0.0.1:${sweepServer.address().port}` }, socket: { localAddress: "127.0.0.1", localPort: sweepServer.address().port } });
+        await runCheckinRetrySweep({
+          prefs: () => ({ autoCheckin: true, disabledChannels: [] }),
+          channels: () => [triggerCh, dmSweepCh, qdSweepCh],
+        });
+        assert.deepEqual(origProbeHits, [triggerCh.checkinPath]);
+      } finally {
+        sweepServer.close();
+        sweepServer.closeAllConnections();
+      }
+      // Re-seed retryFile with trae exhausted for probeChannel check below
+      writeFileSync(retryFile, JSON.stringify({
+        version: 1, updatedAt: "", days: { [today]: { trae: { state: "exhausted", at: new Date().toISOString(), attempts: 24 } } },
+        pending: {},
+      }));
       // probeChannel with autoCheckin skips exhausted channel
       const probeRes = await probeChannel(traeCh, { base, autoCheckin: true });
       assert.notEqual(probeRes.checkin?.state, "claimed");
@@ -510,21 +669,53 @@ try {
 
   // ── 4. usage service projection & route-log <-> shared/usage decoupling ───
   {
+    assert.deepEqual(findLayerViolations(ROOT), []);
+    const sharedHostSrc = readFileSync(join(ROOT, "lib/shared/host.js"), "utf8");
+    assert.doesNotMatch(sharedHostSrc, /\.\.\/core\//);
     const routeLogSrc = readFileSync(join(ROOT, "lib/state/route-log.js"), "utf8");
     assert.doesNotMatch(routeLogSrc, /from\s+["']\.\.\/shared\/usage\.js["']/);
+    // Seed a known timestamp cursor so importRouteLog skips events <= cursor,
+    // proving the live observer itself receives events after restoration.
+    recordUsageEvent({ ev: "attempt", route: "cursor-seed", at: "2026-12-26T00:00:00.000Z" });
     const seen = [];
     const restore = setPoolEventObserver((ev) => seen.push(ev));
     try {
       logPoolEvent({ ev: "served", route: "decouple-test", model: "m1" });
       assert.equal(seen.length, 1);
       assert.equal(seen[0].route, "decouple-test");
-      setPoolEventObserver(null);
-      logPoolEvent({ ev: "served", route: "no-observer-test", model: "m1" });
-      assert.equal(seen.length, 1);
+      const restoreNull = setPoolEventObserver(null);
+      try {
+        logPoolEvent({ ev: "served", route: "no-observer-test", model: "m1" });
+        assert.equal(seen.length, 1);
+      } finally {
+        restoreNull();
+      }
+      // Passing undefined must also restore prev properly
+      const restoreUndef = setPoolEventObserver(undefined);
+      try {
+        logPoolEvent({ ev: "served", route: "undef-observer-test", model: "m1" });
+        assert.equal(seen.length, 1);
+      } finally {
+        restoreUndef();
+      }
+      // Previous disposer must not clobber a newer observer
+      const seen2 = [];
+      const restoreA = setPoolEventObserver((ev) => seen.push(ev));
+      const restoreB = setPoolEventObserver((ev) => seen2.push(ev));
+      restoreA();
+      logPoolEvent({ ev: "served", route: "newer-wins", model: "m1" });
+      assert.equal(seen2.length, 1);
+      restoreB();
+      restoreA();
     } finally {
       restore();
     }
-    ok("route-log: decoupled from shared/usage via observer injection");
+    const beforeCursor = usageDocument().ledger.cursor.routeLogLastAt;
+    assert.ok(beforeCursor !== "");
+    logPoolEvent({ ev: "served", route: "observer-restored-live", model: "m-live", at: beforeCursor });
+    const afterRestoreDoc = usageDocument();
+    assert.equal(afterRestoreDoc.windows.all.platforms.find((p) => p.key === "observer-restored-live")?.served, 1);
+    ok("route-log: decoupled from shared/usage, layer check clean, observer restored cleanly");
 
     // Empty ledger projection
     const nowIso = "2026-12-31T16:30:00.000Z"; // 2027-01-01 00:30 UTC+8 (Friday, cross-year!)
@@ -579,7 +770,190 @@ try {
       resolveMeta: resolvePlatformMeta,
     });
     assert.deepEqual(projectedDoc, liveDoc);
-    ok("usage: projectUsageDocument matches usageDocument() byte-for-byte");
+    // P2-2: snapshot.meta provides fallback displayName when day row omits it
+    const metaDoc = projectUsageDocument({
+      generatedAt: nowIso,
+      days: { "2027-01-01": { platforms: { customx: { requests: 1, served: 1, failed: 0, credits: 0, tokens: {} } } } },
+      meta: { customx: { displayName: "自定义显示名", kind: "custom", providerId: "customx", channelId: "customx" } },
+      ledger: { path: "/tmp/meta.json" },
+    });
+    assert.equal(metaDoc.windows.day.platforms[0].displayName, "自定义显示名");
+    assert.equal(metaDoc.health[0].displayName, "自定义显示名");
+    ok("usage: projectUsageDocument matches usageDocument() & resolves snapshot.meta");
+  }
+
+  // ── 5. P1-1: cache invalidation across force refresh / breakers / checkin / prefs ─
+  {
+    let customHits = 0;
+    let voucherHits = 0;
+    let probeHits = 0;
+    const mockSrv = http.createServer((req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      if (req.url === "/points/balance") {
+        customHits += 1;
+        return res.end(JSON.stringify({ flag: true, code: 0, data: { totalBalance: 100 - customHits, totalAmount: 100 } }));
+      }
+      if (req.url === "/plugins/aliyun-voucher/balance") {
+        voucherHits += 1;
+        return res.end(JSON.stringify({ remaining: 200 - voucherHits, maxBudget: 200, coupons: [] }));
+      }
+      probeHits += 1;
+      return res.end(JSON.stringify({ status: "signed-in", account: "p1-probe" }));
+    });
+    await new Promise((r) => mockSrv.listen(0, "127.0.0.1", r));
+    const mockPort = mockSrv.address().port;
+    const mockBase = `http://127.0.0.1:${mockPort}`;
+    const prevAstronBase = process.env.DSH_ASTRON_API_BASE;
+    const prevVoucherPort = process.env.DSH_VOUCHER_PORT;
+    process.env.DSH_ASTRON_API_BASE = mockBase + "/";
+    process.env.DSH_VOUCHER_PORT = String(mockPort);
+    const astronSession = join(home, "astron-session.json");
+    writeFileSync(astronSession, JSON.stringify({ ssoSessionId: "s-1", token: "t-1", accountId: "a-1" }));
+    const disposers = [];
+    try {
+      // a) refreshPoolCredits({ force: true }) calls invalidateCredits before credits(); non-forced skips both
+      const events = [];
+      let callCount = 0;
+      disposers.push(registerPoolRoute({
+        key: "p1-inv-a",
+        kind: "custom",
+        chatUrl: () => mockBase + "/chat",
+        token: () => "tok",
+        models: () => [],
+        invalidateCredits: () => events.push("invalidate"),
+        credits: async () => { events.push("credits"); callCount += 1; return { status: "ok", credits: { remaining: 100 - callCount } }; },
+      }));
+      await refreshPoolCredits({ only: ["p1-inv-a"] });
+      assert.deepEqual(events, ["credits"]);
+      await refreshPoolCredits({ only: ["p1-inv-a"] });
+      assert.deepEqual(events, ["credits"]);
+      await refreshPoolCredits({ force: true, only: ["p1-inv-a"] });
+      assert.deepEqual(events, ["credits", "invalidate", "credits"]);
+
+      // b) custom(astron) route exposes invalidateCredits and clears probeCache
+      resetCustomCreditsCache();
+      const customRoute = createCustomRoute({
+        id: "astron-test", displayName: "Astron", baseUrl: mockBase, apiPath: "/v1/chat/completions",
+        models: ["m1"], authless: true, creditsProbe: "astron", creditsFile: astronSession,
+      });
+      assert.equal(typeof customRoute.invalidateCredits, "function");
+      await customRoute.credits();
+      await customRoute.credits();
+      assert.equal(customHits, 1);
+      customRoute.invalidateCredits();
+      await customRoute.credits();
+      assert.equal(customHits, 2);
+
+      // c) bailian route + createBailianCreditsReader expose invalidateCredits
+      const voucherReader = createBailianCreditsReader({}, () => mockBase);
+      const bRoute = bailianRoute(async () => "k", voucherReader);
+      assert.equal(typeof bRoute.invalidateCredits, "function");
+      await bRoute.credits();
+      await bRoute.credits();
+      assert.equal(voucherHits, 1);
+      bRoute.invalidateCredits();
+      await bRoute.credits();
+      assert.equal(voucherHits, 2);
+
+      // d) noteClaimOutcome clears pool credits & driver cache ONLY on state==="claimed", matching channelId
+      let wbInv = 0;
+      disposers.push(registerPoolRoute({
+        key: "workbuddy:wb-cache",
+        kind: "workbuddy",
+        channelId: "wb-cache",
+        providerId: "wb-cache",
+        chatUrl: () => mockBase + "/chat",
+        token: () => "tok",
+        models: () => [],
+        invalidateCredits: () => { wbInv += 1; },
+        credits: async () => ({ status: "ok", credits: { remaining: 50 } }),
+      }));
+      await refreshPoolCredits({ only: ["workbuddy:wb-cache"] });
+      assert.ok(credits.has("workbuddy:wb-cache"));
+      noteClaimOutcome({ id: "wb-cache", kind: "workbuddy" }, { state: "already-claimed" });
+      assert.ok(credits.has("workbuddy:wb-cache"));
+      assert.equal(wbInv, 0);
+      noteClaimOutcome({ id: "wb-cache", kind: "workbuddy" }, { state: "claimed" });
+      assert.equal(credits.has("workbuddy:wb-cache"), false);
+      assert.equal(wbInv, 1);
+
+      // e) invalidatePoolCredits("") clears all; POST /plugins/dsh-pool/breakers clears breaker + pool/driver credits
+      credits.set("p1-inv-a", { at: Date.now(), remaining: 1, accounts: [] });
+      invalidatePoolCredits("");
+      assert.equal(credits.has("p1-inv-a"), false);
+      await refreshPoolCredits({ only: ["workbuddy:wb-cache"] });
+      noteRouteFailure("workbuddy:wb-cache", "quota");
+      const poolEffects = [];
+      let breakerHandler;
+      applyPool({
+        effect: (fn) => { const d = fn(); if (typeof d === "function") poolEffects.push(d); },
+        inject: (names, cb) => {
+          if (names.includes("webServer")) {
+            cb({
+              webServer: {
+                register: ({ path: p, handler }) => {
+                  if (p === POOL_BREAKERS_PATH) breakerHandler = handler;
+                  return () => {};
+                },
+              },
+            });
+          }
+        },
+        llm: { registerAdapter: () => () => {} },
+      }, { readPreferences: () => ({ ...HUB_DEFAULTS, poolEnabled: false }) });
+      try {
+        assert.equal(typeof breakerHandler, "function");
+        const invBefore = wbInv;
+        const bReq = {
+          method: "POST",
+          url: `${POOL_BREAKERS_PATH}?route=workbuddy:wb-cache`,
+          headers: { host: `127.0.0.1:${mockPort}` },
+          socket: { remoteAddress: "127.0.0.1", localAddress: "127.0.0.1", localPort: mockPort },
+        };
+        let bStatus = 0;
+        await breakerHandler(bReq, {
+          writeHead(code) { bStatus = code; },
+          end() {},
+        });
+        assert.equal(bStatus, 200);
+        assert.equal(credits.has("workbuddy:wb-cache"), false);
+        assert.equal(wbInv, invBefore + 1);
+      } finally {
+        for (const d of poolEffects.reverse()) { try { d(); } catch {} }
+      }
+
+      // f) hubPreferences.write invalidates readProbe cache
+      const panelEffects = [];
+      let fakeSettings = { ...HUB_DEFAULTS };
+      registerPanel({
+        effect: (fn) => { const d = fn(); if (typeof d === "function") panelEffects.push(d); },
+        inject: (names, cb) => {
+          if (names.includes("settings")) {
+            cb({ settings: { update: async (_ns, p) => { fakeSettings = { ...fakeSettings, ...p }; } } });
+          }
+        },
+      }, fakeSettings);
+      try {
+        await readProbe("/probe-p1", { base: mockBase, cache: true });
+        await readProbe("/probe-p1", { base: mockBase, cache: true });
+        assert.equal(probeHits, 1);
+        await hubPreferences.write({ useMaximumContextWindow: false });
+        await readProbe("/probe-p1", { base: mockBase, cache: true });
+        assert.equal(probeHits, 2);
+      } finally {
+        for (const d of panelEffects.reverse()) { try { d(); } catch {} }
+      }
+      ok("P1-1: cache invalidation wired across force refresh, custom/bailian, checkin, breakers & prefs");
+    } finally {
+      for (const d of disposers) d();
+      if (prevAstronBase === undefined) delete process.env.DSH_ASTRON_API_BASE;
+      else process.env.DSH_ASTRON_API_BASE = prevAstronBase;
+      if (prevVoucherPort === undefined) delete process.env.DSH_VOUCHER_PORT;
+      else process.env.DSH_VOUCHER_PORT = prevVoucherPort;
+      resetCustomCreditsCache();
+      mockSrv.close();
+      mockSrv.closeAllConnections();
+    }
   }
 
   console.log(`[panel-services] ALL_${passed}_SUITES_PASSED`);

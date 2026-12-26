@@ -421,6 +421,7 @@ for (const [needle, label] of [
   ["libSearchPlaceholder", "model library search & filter"],
   ["boostOn ? react.createElement('span', { className: 'dcp-lib__effort'", "effortAuto badge gated by boostOn"],
   ["const ctrl = new AbortController();", "AbortController timeout coverage"],
+  [".dcp-usage__trend .dcp-usage__trend-col--active .dcp-usage__trend-bar{background:var(--cp-brand);opacity:1}", "trend active bar hover specificity (0,3,0)"],
 ]) {
   ok(`client anchor: ${label}`, clientJs.includes(needle));
 }
