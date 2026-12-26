@@ -68,5 +68,94 @@ test("one driver registration → chat, balance, calendar and both status endpoi
   unregister();
   assert.equal((await get("/plugins/dsh-pool/status")).pool.routes.length, 0);
   assert.equal((await get("/plugins/dsh-connect/calendar")).days.length, 0);
-  // TODO(dsh): 补启动中注销、同 kind 热替换和 key 冲突，验证旧实例不会删除新路由。
+});
+
+test("driver lifecycle: startup cancellation, same-kind hot swap and duplicate keys", { timeout: 15000 }, async t => {
+  await testHost(t);
+  const { registerDriver } = await import("../lib/drivers/registry.js");
+  const { mountAutoRoutes } = await import("../lib/providers/pool/auto-routes.js");
+  const { poolRoutes, entryOf } = await import("../lib/core/route-table.js");
+  const { registerPoolRoute } = await import("../lib/core/route-registry.js");
+  const disposed = [];
+  const errors = [];
+  const tasks = [];
+  const routeFor = (kind, key, name) => ({
+    kind, key, displayName: name,
+    chatUrl: () => "http://127.0.0.1:1/chat",
+    token: () => "fixture-token",
+    models: () => [],
+    dispose: () => disposed.push(key + ":" + name),
+  });
+  const starts = new Map();
+  const mount = async driver => {
+    const remove = registerDriver(driver);
+    t.after(remove);
+    const job = starts.get(driver.kind);
+    assert.ok(job, "registration must trigger the loader");
+    await job;
+    return remove;
+  };
+
+  // 启动中注销：start 尚未返回时撤销注册，返回的路由只能被释放，不能落进池子。
+  const gate = Promise.withResolvers();
+  const slow = {
+    kind: "virtual-slow", autoMount: true, displayName: "Slow",
+    create: () => routeFor("virtual-slow", "virtual-slow", "Slow"),
+    start: async () => { await gate.promise; return slow.create(); },
+  };
+  const unregisterSlow = registerDriver(slow);
+  const stop = mountAutoRoutes({
+    ctx: { logger: { warn() {} } },
+    readPreferences: () => ({}),
+    load: (kind, run) => {
+      const job = run().catch(error => errors.push([kind, error]));
+      starts.set(kind, job);
+      return job;
+    },
+    tasks,
+  });
+  t.after(() => stop());
+  assert.equal(unregisterSlow(), true);
+  gate.resolve();
+  await Promise.all(tasks);
+  assert.equal(entryOf("virtual-slow"), undefined);
+  assert.deepEqual(disposed, ["virtual-slow:Slow"]);
+
+  // 同 kind 热替换：旧路由被释放，新路由接管；旧世代注销函数不能删除新驱动。
+  const firstDriver = { kind: "virtual-hot", autoMount: true, displayName: "First", create: () => routeFor("virtual-hot", "virtual-hot", "First") };
+  const removeFirst = await mount(firstDriver);
+  assert.equal(entryOf("virtual-hot")?.route.displayName, "First");
+  const removeSecond = await mount({ kind: "virtual-hot", autoMount: true, displayName: "Second", create: () => routeFor("virtual-hot", "virtual-hot", "Second") });
+  assert.equal(entryOf("virtual-hot")?.route.displayName, "Second");
+  assert.equal(poolRoutes().filter(route => route.key === "virtual-hot").length, 1);
+  assert.ok(disposed.includes("virtual-hot:First"));
+  assert.equal(removeFirst(), false);
+  assert.equal(entryOf("virtual-hot").route.displayName, "Second");
+
+  // key 冲突：第二条同名路由被释放并报错，第一条保持可路由。
+  const removeKeyA = await mount({ kind: "virtual-key-a", autoMount: true, create: () => routeFor("virtual-key-a", "shared-key", "A") });
+  assert.equal(entryOf("shared-key")?.route.displayName, "A");
+  const removeKeyB = await mount({ kind: "virtual-key-b", autoMount: true, create: () => routeFor("virtual-key-b", "shared-key", "B") });
+  assert.deepEqual(errors.map(([kind]) => kind), ["virtual-key-b"]);
+  assert.match(errors[0][1].message, /duplicate route key: shared-key/);
+  assert.equal(poolRoutes().filter(route => route.key === "shared-key").length, 1);
+  assert.equal(entryOf("shared-key").route.displayName, "A");
+  assert.equal(removeKeyB(), true);
+  assert.equal(entryOf("shared-key").route.displayName, "A");
+  assert.equal(removeKeyA(), true);
+  assert.equal(removeSecond(), true);
+  assert.equal(entryOf("shared-key"), undefined);
+  assert.equal(entryOf("virtual-hot"), undefined);
+  assert.deepEqual(disposed, [
+    "virtual-slow:Slow", "virtual-hot:First", "shared-key:B", "shared-key:A", "virtual-hot:Second",
+  ]);
+
+  // 旧实例的注销函数不会删除同 key 的新实例。
+  const removeOld = registerPoolRoute(routeFor("virtual-old", "generation", "old"));
+  const removeNew = registerPoolRoute(routeFor("virtual-old", "generation", "new"));
+  assert.equal(entryOf("generation").route.displayName, "new");
+  assert.equal(removeOld(), false);
+  assert.equal(entryOf("generation").route.displayName, "new");
+  assert.equal(removeNew(), true);
+  assert.equal(entryOf("generation"), undefined);
 });

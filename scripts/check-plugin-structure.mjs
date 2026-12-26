@@ -402,7 +402,7 @@ try {
   ]), JSON.stringify(said, null, 1));
   const { checkPanelActions } = await import("./panel-actions.mjs");
   await checkPanelActions({
-    sandbox, reactMock, nodes, textOf, byClass, ok,
+    sandbox, reactMock, nodes, textOf, byClass, ok, renderComponent,
     renderSidebar: renderComponent(slot.comp({ wide: true, t: (key) => key }).children[0]),
     render: renderComponent(nodes(sidebar()).find((n) => n.props?.role === "dialog").children[0]),
   });

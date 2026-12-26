@@ -22,6 +22,8 @@
 | P3-11 | 池内核 `structuredFailureKind` 用 `str()` 但本文件没定义 | fixed | 补本地 `str`；`check-imports` 增跨模块裸调用闸（`findLeakedHelpers`）。见 ux-v16 |
 | P3-12 | 历史 verify 脚本 `ROOT = argv[2] \|\| cwd`，换个目录执行即崩 | fixed | `scripts/_paths.mjs` 从 `import.meta.url` 推导；宿主依赖兜底 + 活体门控。见 ux-v16 |
 
+M4 的 `scripts/check-m4.mjs` 在临时目录生成自签名证书，以验证 HTTPS 代理证书错误不会触发直连。运行自检需可调用 OpenSSL，Windows 优先使用 Git for Windows 自带的 `usr/bin/openssl.exe`，其余环境从 PATH 查找。证书和测试私钥随临时目录清理。驱动注册、代理和日历测试均使用隔离宿主与回环服务。
+
 `fixed` 项的复跑命令是 `npm run check`，它现在是三级，对应三类「静态看不出、只有某一层能看见」的错误：
 
 - `scripts/check-all.mjs` —— 25 个文件 `node --check` + 36 条契约断言，

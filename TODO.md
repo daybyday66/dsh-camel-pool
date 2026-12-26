@@ -4,7 +4,7 @@
 
 ## 下次从这里开始
 
-M4 三条主链路已在 `refactor/v2` 本地验收。dsh 先看 `src/client/pool/proxy-view.js` 和 `calendar-view.js` 的 `TODO(dsh)`，验收代理输入提示、保存失败重试、临期筛选、深浅色及 380px 布局。再按 `scripts/check-m4.mjs` 和 `scripts/check-driver-e2e.mjs` 中的标记补边界测试。变动后重建客户端并用宿主依赖复跑全检。下列宿主观察项保留。
+M4 五条接力项已完成，`refactor/v2` 保持本地。下次桌面验收时打开「驼峰积分池」的到期与设置页，按 `src/client/pool/calendar-view.js`、`proxy-view.js` 核对真实宿主主题、焦点、代理错误与重试。此次 380px 验证使用 Edge 和 React 18 加模拟宿主，未重载桌面版。下列宿主观察项保留。
 
 1. 在桌面版 DeepSeek Harness 重新加载 `dsh-camel-pool` 后，打开侧栏「驼峰积分池」核对：概览余额卡/交互分布条/快捷跳转/折叠代金券/签到明细回执、路由搜索与筛选、路由↔模型互跳、用量页 14 天多指标趋势与平台展开明细、设置页「偏好设置 / 积分包」子页签、`/` 与 `Escape` 快捷键以及「展开工作台」宽视图。
 2. 此前待观察项保持不变：小浣熊下次实际领取、冷启动后 `bailian` 自动补挂（预期 10 条路由）、概览与用量页瞬态重试及 `workbuddy2` 扫码重登。
@@ -80,7 +80,7 @@ M4 三条主链路已在 `refactor/v2` 本地验收。dsh 先看 `src/client/poo
 
 ## 最近完成
 
-- [x] 2026-12-27　**M4 单路代理、积分到期日历、驱动注册（refactor/v2）**　自定义路由代理设置按槽位即时生效，日历按上海日期分组并剔除合成余额。只读驱动示例见 `scripts/fixtures/virtual-driver.js`。19 个分片构建通过，宿主依赖下 `check` 32/32（69.35 秒，0 跳过），含传递边的 `check:imports` 零违例，`check:cold` 与 `verify` 通过。回环测试覆盖三种代理协议，新视图已模拟验证。仅本地提交，未合并、同步或发布。
+- [x] 2026-12-27　**M4 单路代理、积分到期日历、驱动注册（refactor/v2）**　自定义路由代理设置按槽位即时生效，日历按上海日期分组并剔除合成余额。只读驱动示例见 `scripts/fixtures/virtual-driver.js`。19 个分片构建通过，宿主依赖下 `check` 32/32（69.35 秒，0 跳过），含传递边的 `check:imports` 零违例，`check:cold` 与 `verify` 通过。回环测试覆盖三种代理协议，新视图已模拟验证。接力收尾完成代理校验、保存重试、日历筛选和套餐折叠。Edge 380px 中英文与深浅色 4 组通过，`scripts/check-m4.mjs`、`check-driver-e2e.mjs` 共 4 组通过。收尾构建、`check`（32/32，86.17 秒，0 跳过）、四层门禁、冷启动与 `verify` 全绿。证书由 OpenSSL 临时生成。仅本地提交，未合并、同步或发布。
 
 - [x] 2026-12-26　**M3 面板与冷启动（refactor/v2）**　`lib/panel.js` 收至 3,341 字节，概览服务和其余服务的兼容入口已接通。前端 17 分片，模拟宿主 380px 深浅色 10 个场景无横向溢出。宿主依赖下 `npm run build:client`、`npm run check`（29/29，79.42 秒，零跳过）、`npm run check:imports`、`npm run check:cold`（13 个原场景及 4 个去重场景）通过。离线默认配置并发回放 120 秒，每 30 秒模拟 3 组面板读取及 1 次池状态查询，单秒 CPU 用时峰值从 172 降至 94 ms。桌面宿主仍需实测。
 

@@ -1,5 +1,5 @@
 // 驱动真实面板按钮和挂载回调。剪贴板、时钟、接口均在客户端 VM 内模拟。
-export async function checkPanelActions({ sandbox, reactMock, render, renderSidebar, nodes, textOf, byClass, ok }) {
+export async function checkPanelActions({ sandbox, reactMock, render, renderComponent, renderSidebar, nodes, textOf, byClass, ok }) {
   const doc = {
     provider: "dsh-pool", patch: "ux-v88", credits: { total: 125, accounts: [] },
     pool: { routes: [{ key: "alpha", remaining: 125 }, { key: "beta", remaining: 125, includedInTotal: false }] },
@@ -903,7 +903,7 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
     sandbox.document.addEventListener = prevAdd;
     sandbox.document.removeEventListener = prevRem;
 
-    // 380px narrow viewport renders all 4 tabs and clamps panel width <= 364px
+    // 380px narrow viewport renders all 5 tabs and clamps panel width <= 364px
     sandbox.window.innerWidth = 380;
     sandbox.window.innerHeight = 760;
     const mockBtnEl = { getBoundingClientRect: () => ({ left: 8, right: 200, top: 680, bottom: 716 }), contains: () => false };
@@ -928,7 +928,7 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
     byClass(sbDraw(), "dcp-side")[0]?.props?.onClick?.();
     narrowTree = sbDraw();
     if (sbRefs[1]) sbRefs[1].current = prevBtnVal;
-    for (const tabKey of ["overview", "models", "usage", "detail"]) {
+    for (const tabKey of ["overview", "models", "usage", "calendar", "detail"]) {
       tab(tabKey);
       ok(`380px 窄屏渲染 ${tabKey} 页签`, Boolean(draw()));
     }
@@ -936,6 +936,68 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
     const narrowWidth = parseInt(String(narrowDialog?.props?.style?.width || "0"), 10);
     ok("380px 视口弹层宽度收敛至 <= 364px", narrowWidth > 0 && narrowWidth <= 364, narrowWidth);
     narrowStops.filter((fn) => typeof fn === "function").forEach((fn) => fn());
+  }
+
+  // Exercise the two M4 children in the actual classic bundle, including asynchronous updates.
+  {
+    const saved = { fetch: sandbox.fetch, ref: reactMock.useRef };
+    const child = name => renderComponent(nodes(draw()).find(n => n.type?.name === name));
+    const calls = [];
+    sandbox.fetch = async (url, init) => {
+      if (url.endsWith("/calendar")) return reply({
+        totals: { within24h: 3, within7d: 8, within30d: 8 },
+        days: [{ date: "2027-01-01", amount: 8, items: [
+          { tier: "24h", displayName: "Day", amount: 3 }, { tier: "7d", displayName: "Week", amount: 5 },
+        ] }, { date: "2027-02-02", amount: 0, items: [{ tier: "later", displayName: "Unknown", amount: null }] }],
+      });
+      if (url.endsWith("/settings?section=routeProxies")) {
+        return reply({ routeProxies: [{ id: "alpha", displayName: "Alpha", proxyMode: "custom", proxyUrl: "" }] });
+      }
+      if (url.endsWith("/settings") && init.method === "POST") {
+        calls.push(init.body);
+        if (calls.length === 1) return { ok: false, json: async () => ({ error: "temporary failure" }) };
+        return reply({ routeProxies: [JSON.parse(init.body).routeProxy] });
+      }
+      throw Error("unexpected view request " + url);
+    };
+    tab("calendar");
+    const calendar = child("PoolCalendarView");
+    const stopCalendar = mount(calendar);
+    await tick();
+    ok("日历未知金额与零余额区分", textOf(byClass(calendar(), "dcp-cal__amount")[1]) === "—");
+    byClass(calendar(), "dcp-seg")[2].props.onClick();
+    ok("选中 1–7 天只保留该档套餐与小计", textOf(byClass(calendar(), "dcp-cal__name")) === "Week" &&
+      textOf(byClass(calendar(), "dcp-cal__amount")) === "5");
+    byClass(calendar(), "dcp-cal__head")[0].props.onClick();
+    ok("日历折叠后隐藏套餐并更新展开状态", !byClass(calendar(), "dcp-cal__item").length &&
+      byClass(calendar(), "dcp-cal__head")[0].props["aria-expanded"] === false);
+    stopCalendar();
+
+    tab("detail");
+    byClass(draw(), "dcp-detail__tabs")[0]?.children[0].props.onClick();
+    const proxy = child("PoolRouteProxySettings");
+    const requestRef = { current: null };
+    reactMock.useRef = () => requestRef;
+    const stopProxy = mount(proxy);
+    await tick();
+    const field = () => nodes(proxy()).find(n => n.type === "input");
+    const save = () => byClass(proxy(), "dcp-btn")[0];
+    const paste = value => field().props.onPaste({ clipboardData: { getData: () => value }, preventDefault() {} });
+    paste(' "http://[:::]:80" ');
+    ok("粘贴清理不会遮住无效 IPv6 提示", save().props.disabled && textOf(proxy()).includes("IPv6"));
+    field().props.onChange({ target: { value: "socks5://localhost" } });
+    ok("未指定 SOCKS5 端口时阻止提交", save().props.disabled && calls.length === 0);
+    paste(' "socks5://[::1]:1080" ');
+    save().props.onClick();
+    await tick();
+    ok("代理保存失败保留已清理的输入", field().props.value === "socks5://[::1]:1080");
+    nodes(byClass(proxy(), "dcp-pref-feedback--err")).find(n => n.type === "button").props.onClick();
+    await tick();
+    ok("代理重试只提交原路由且成功后清除错误", calls.length === 2 && calls[0] === calls[1] &&
+      JSON.parse(calls[0]).routeProxy.id === "alpha" && !byClass(proxy(), "dcp-pref-feedback--err").length);
+    stopProxy();
+    reactMock.useRef = saved.ref;
+    sandbox.fetch = saved.fetch;
   }
 
   closeBench();

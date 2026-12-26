@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,12 +11,31 @@ export async function listen(server) {
   return "http://127.0.0.1:" + server.address().port;
 }
 
+// Create an untrusted localhost certificate only inside the disposable test home.
+// Git for Windows bundles OpenSSL, but normally only git.exe is on PATH.
+export function untrustedLoopbackTLS(home) {
+  const bundled = process.platform === "win32" && process.env.ProgramFiles
+    ? join(process.env.ProgramFiles, "Git", "usr", "bin", "openssl.exe") : undefined;
+  const openssl = bundled && existsSync(bundled) ? bundled : "openssl";
+  const key = join(home, "localhost.key");
+  const cert = join(home, "localhost.crt");
+  execFileSync(openssl, ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+    "-subj", "/CN=localhost", "-keyout", key, "-out", cert], {
+    cwd: home, timeout: 8000, windowsHide: true, stdio: "pipe",
+  });
+  return { key: readFileSync(key), cert: readFileSync(cert) };
+}
+
+// These checks run in dedicated Node processes. Install module hooks only once per process.
+if (process.env.DSH_HOST_DEPS_DIR) installHostDeps();
+else installHostDepsStub();
+
 // Isolate every source of desktop credentials before importing the provider graph.
 export async function testHost(t) {
-  if (process.env.DSH_HOST_DEPS_DIR) installHostDeps();
-  else installHostDepsStub();
   const home = mkdtempSync(join(tmpdir(), "camel-m4-"));
   for (const key of ["DSH_HOME", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]) process.env[key] = home;
+  process.env.DSH_POOL_EXPIRY_REGISTRY = join(home, "pool-expiry-real.json");
+  delete process.env.DSH_POOL_EXPIRY_REGISTRY_DISABLE;
   delete process.env.DSH_POOL_SHIM_TOKEN;
   delete process.env.QINIU_API_KEY;
   delete process.env.ALIYUN_BAILIAN_API_KEY;
@@ -53,5 +73,5 @@ export async function testHost(t) {
   const settings = { update() {} };
   const prefs = () => ({ ...HUB_DEFAULTS, autoCheckin: false });
   registerHubRoutes(ctx, { prefs, settingsApi: () => settings });
-  return { base, ctx, home, prefs };
+  return { base, ctx, home, prefs, settings };
 }

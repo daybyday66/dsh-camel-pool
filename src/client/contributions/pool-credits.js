@@ -1,6 +1,6 @@
 		// ══ 驼峰积分池 · 剩余额度专用面板（独立于渠道中心之外的第 5 份贡献）══
 		// 数据源：GET /plugins/dsh-pool/status[?refresh=1]、/plugins/dsh-connect/settings、/plugins/dsh-connect/usage
-		// 交互要点：侧栏与弹窗共用一份状态（不再双请求）；4 页签清晰分区（概览 / 模型 / 用量 / 设置）；
+		// 交互要点：侧栏与弹窗共用一份状态（不再双请求）；5 页签（概览 / 模型 / 用量 / 到期 / 设置）；
 		// 实时熔断倒计时；标签式添加路由抽屉（防竞态轮询）；自动签到可视化开关；
 		// 焦点管理与无障碍语义；页面隐藏暂停轮询、可见时补刷；错误/过期/关闭态明确提示；一键复制摘要。
 		const poolCreditsClient = (() => {
@@ -239,6 +239,20 @@
 		calendarLater: '30 天后',
 		proxyTitle: '自定义路由代理',
 		proxyInherit: '继承全局', proxyDirect: '直连', proxyCustom: '独立代理', proxySave: '保存',
+		proxySaving: '保存中…', proxyRetry: '重试',
+		proxyHint: '支持 http、https、socks5；SOCKS5 必须写明端口，IPv6 用 [::1] 形式',
+		proxyPasteCleaned: '已清理粘贴内容的首尾空白与引号',
+		proxyErrEmpty: '请填写代理地址',
+		proxyErrSpace: '地址不能包含空格',
+		proxyErrScheme: '仅支持 http、https、socks5 协议',
+		proxyErrAuth: '代理地址不能带账号密码',
+		proxyErrPath: '只填主机和端口，不要带路径或参数',
+		proxyErrIpv6: 'IPv6 地址需写成 [::1] 形式',
+		proxyErrHost: '请填写有效的主机名', proxyErrLong: '地址不能超过 2048 个字符',
+		proxyErrPort: '端口需为 1-65535 的数字',
+		proxyErrSocksPort: 'SOCKS5 代理必须写明端口',
+		calendarAll: '全部', calendar24h: '24 小时内', calendar7d: '1–7 天', calendar30d: '7–30 天',
+		calendarFilter: '按临期档筛选', calendarItems: '{count} 项',
 		tabDetail: '设置',
 		usageDay: '今日',
 		usageWeek: '本周',
@@ -598,6 +612,20 @@
 		calendarLater: 'After 30 days',
 		proxyTitle: 'Custom route proxies',
 		proxyInherit: 'Inherit', proxyDirect: 'Direct', proxyCustom: 'Custom proxy', proxySave: 'Save',
+		proxySaving: 'Saving…', proxyRetry: 'Retry',
+		proxyHint: 'http, https or socks5; SOCKS5 needs an explicit port, IPv6 in [::1] form',
+		proxyPasteCleaned: 'Trimmed spaces and quotes from the pasted address',
+		proxyErrEmpty: 'Enter a proxy address',
+		proxyErrSpace: 'The address cannot contain spaces',
+		proxyErrScheme: 'Only http, https and socks5 are supported',
+		proxyErrAuth: 'The proxy address cannot include credentials',
+		proxyErrPath: 'Use host and port only, without a path or query',
+		proxyErrIpv6: 'Write IPv6 addresses as [::1]',
+		proxyErrHost: 'Enter a valid host name', proxyErrLong: 'Use at most 2048 characters',
+		proxyErrPort: 'The port must be a number from 1 to 65535',
+		proxyErrSocksPort: 'A SOCKS5 proxy needs an explicit port',
+		calendarAll: 'All', calendar24h: '≤24h', calendar7d: '1–7d', calendar30d: '7–30d',
+		calendarFilter: 'Filter by expiry window', calendarItems: '{count} items',
 		tabDetail: 'Settings',
 		usageDay: 'Today',
 		usageWeek: 'This week',
@@ -2658,7 +2686,7 @@
 				routes: st.error ? undefined : routes,
 				measuredBalance: r => countedRoute(r) && !r.syntheticBalance ? routeRemaining(r) : NaN })
 			: view === 'models' ? librarySec
-			: view === 'calendar' ? h(PoolCalendarView, { t, fmt, at: st.at })
+			: view === 'calendar' ? h(PoolCalendarView, { t, fmt, at: st.at, chevron })
 			: view === 'detail' ? poolSettingsView({
 				t, glyph, icons, settingsPath: POOL_SETTINGS_PATH, accountCount: accounts.length, showingPacks, setShowPackages, accountsSec, prefsSec, note,
 			})
