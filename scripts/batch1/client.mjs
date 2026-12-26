@@ -229,7 +229,7 @@ function clientPaths() {
     ...workbuddy, "dsh-workbuddy-connect/", "dsh-trae-connect", "dsh-trae-connect/status", "dsh-trae-connect/checkin",
     "dsh-qoder-connect/status", "dsh-qoder-connect/checkin",
     "dsh-qoder-connect/${n}/status", "dsh-qoder-connect/${n}/checkin",
-    "dsh-connect/status", "dsh-connect/checkin", "dsh-connect/settings", "dsh-connect/models",
+    "dsh-connect/status", "dsh-connect/checkin", "dsh-connect/dumate/checkin", "dsh-connect/settings", "dsh-connect/models",
     "dsh-connect/usage", "dsh-connect/auth", "dsh-connect/xiaohuanxiong/verify", "dsh-connect/doubao/login", "dsh-connect/doubao/status",
     "dsh-pool/status", "dsh-pool/breakers", "dsh-pool/codearts-oauth", "dsh-pool/codearts-queue",
   ].sort());

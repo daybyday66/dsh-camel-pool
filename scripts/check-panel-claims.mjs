@@ -140,7 +140,8 @@ try {
   const today = beijingYmd();
   let dmIssued = false;
   let dmTotal = 4500;
-  let dmMode = "normal"; // normal | unconfirmed | unauthorized
+  let dmMode = "normal";
+  let dmGrants = [];
   let dmPostCount = 0;
   let dmSawVersion = "";
 
@@ -156,6 +157,7 @@ try {
     return () => handlers.delete(path);
   } } };
   const stopXhx = xhxMod.applyXiaohuanxiongRoutes(webCtx, {});
+  const stopDuMate = dumateMod.applyDumateRoutes(webCtx, {});
   let balanceReads = 0, billReads = 0;
   let tickets = 0, quotas = 0, prepared = 0, submitted = 0;
   let upstreamStatus = 200, claimMode = "ok";
@@ -168,7 +170,7 @@ try {
     }
     if (req.url.startsWith("/api/dumate/points/quota_overview?")) {
       quotas++;
-      return send({ code: 0, result: { totalPoints: 800, usedPoints: 20 } });
+      return send({ code: 0, result: { totalPoints: 800, usedPoints: 20, incremental: dmGrants } });
     }
     if (req.url === "/api/dumate/app/token/get") {
       tickets++;
@@ -199,6 +201,7 @@ try {
     const url = req.url || "/";
     // DuMate routes
     if (url === "/api/dumate/points/loginBonusInfo") {
+      if (dmMode === "info-down") return send({}, 503);
       if (dmMode === "unauthorized") {
         res.writeHead(302, { location: "https://login.bce.baidu.com" });
         res.end();
@@ -215,6 +218,11 @@ try {
     if (url === "/api/dumate/points/loginBonus" && req.method === "POST") {
       dmPostCount += 1;
       dmSawVersion = String(req.headers["dumate-version"] || "");
+      if (dmMode === "desktop") return send({ result: {
+        code: 410105, success: false, message: "您当前版本无法参加此活动，请更新成最新版本", result: false,
+      } });
+      if (dmMode === "other-error") return send({ code: 410106, success: false, message: "活动暂不可用" });
+      if (dmMode === "busy") return send({ code: 410107, success: false, message: "请勿重复请求" });
       res.writeHead(200, { "content-type": "application/json" });
       if (dmMode === "unconfirmed") {
         res.end(JSON.stringify({ code: 0, success: true, result: false }));
@@ -335,6 +343,41 @@ try {
   dmMode = "unconfirmed";
   const dmUnconf = await dumateMod.dumateClaimCheckin();
   assert.equal(dmUnconf.state, "failed"); // 绝不能误报 done
+  dmMode = "other-error";
+  assert.equal((await dumateMod.dumateClaimCheckin()).state, "failed");
+  dmMode = "busy";
+  assert.equal((await dumateMod.dumateClaimCheckin()).state, "failed", "重复请求提示不能证明已签到");
+  const dmChannel = { id: "dumate", kind: "dumate", displayName: "DuMate",
+    statusPath: dumateMod.DUMATE_STATUS_PATH, checkinPath: dumateMod.DUMATE_CHECKIN_PATH };
+  const dmOptions = { base: process.env.DSH_DUMATE_API_BASE_URL };
+  const confirmDm = () => panelMod.claimOne(dmChannel, { ...dmOptions, confirmOnly: true });
+  dmMode = "desktop";
+  const dmRows = await panelMod.claimAll([dmChannel], { ...dmOptions, interactive: true });
+  assert.equal(dmRows[0].state, "manual");
+  assert.match(dmRows[0].note, /百度搭子.*立即签到/);
+  assert.equal(summarizeClaims(dmRows).failed, 0);
+  const postsAtGate = dmPostCount;
+  assert.equal((await panelMod.claimOne(dmChannel, dmOptions)).state, "manual");
+  assert.equal((await confirmDm()).state, "manual");
+  dmIssued = true;
+  assert.equal((await confirmDm()).state, "done");
+  assert.equal(dmPostCount, postsAtGate, "切回或重复点击不得重放被拒的签到");
+  dmIssued = false;
+  dmMode = "info-down";
+  const nowSec = Math.floor(Date.now() / 1000);
+  const grant = (source, startDate) => ({ status: "active", source, startDate });
+  dmGrants = [grant("daily_login_grant", nowSec), grant("login_bonus", nowSec - 86400), grant("login_bonus", nowSec + 86400)];
+  assert.equal((await confirmDm()).state, "failed", "每日登录、昨日和未来签到都不能代替今日签到");
+  dmGrants.push(grant("login_bonus", nowSec));
+  assert.equal((await confirmDm()).state, "done");
+  dmGrants = [];
+  assert.equal(dmPostCount, postsAtGate);
+  account("fixture-3");
+  dmMode = "normal";
+  assert.equal((await dumateMod.dumateClaimCheckin()).state, "claimed", "换号不继承客户端确认提示");
+  assert.equal(dmPostCount, postsAtGate + 1);
+  stopDuMate();
+  console.log("[claims] DuMate 410105, read-only confirmation, account switch and distinct daily grants: PASS");
   dmMode = "unauthorized";
   const dmUnauth = await dumateMod.dumateClaimCheckin();
   assert.equal(dmUnauth.state, "signed-out");

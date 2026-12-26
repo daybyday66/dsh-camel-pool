@@ -463,6 +463,41 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
     toastTitle.includes("WorkBuddy 账号 1: 已签") && toastTitle.includes("WPS 灵犀: 新领")
     && toastTitle.includes("商汤小浣熊: 需手动") && toastTitle.includes("百度搭子: 未响应"),
     toastTitle);
+  let launches = 0, confirms = 0, dmChecked = false;
+  sandbox.fetch = async (url, init) => {
+    if (url.endsWith("/dumate/checkin")) {
+      if (init.headers["x-camel-interactive"] === "open-dumate") launches++;
+      return reply({ opened: true });
+    }
+    if (url.endsWith("/checkin/dumate?confirm=1")) {
+      confirms++;
+      return reply({ state: dmChecked ? "done" : "manual" });
+    }
+    if (!url.endsWith("/checkin")) return reply(doc);
+    return reply({ summary: { claimed: 0, done: 7, manual: 1, failed: 1 },
+      results: [{ id: "dumate", displayName: "DuMate", state: "manual", canOpenDesktop: true },
+        { id: "alpha", displayName: "测试线路", state: "failed" }] });
+  };
+  checkinBtn.props.onClick();
+  await tick();
+  ok("失败路由和需客户端确认的路由均点名，不自动启动应用",
+    toast().includes("失败 1（测试线路）") && toast().includes("需手动 1（DuMate）") && launches === 0, toast());
+  button("打开百度搭子").props.onClick();
+  await tick();
+  button("核对签到").props.onClick();
+  await tick();
+  ok("尚未确认时保留入口且只按点击次数启动", launches === 1 && confirms === 1 && !!button("核对签到"));
+  const focus = new Set();
+  sandbox.window.addEventListener = (type, fn) => { if (type === "focus") focus.add(fn); };
+  sandbox.window.removeEventListener = (type, fn) => { if (type === "focus") focus.delete(fn); };
+  closeToast();
+  const closeReturned = mount(draw);
+  await tick();
+  dmChecked = true;
+  for (const fn of focus) fn();
+  await tick();
+  ok("面板重开及重新聚焦只复查，服务端确认后移除入口", launches === 1 && confirms === 3 &&
+    !button("核对签到") && toast().includes("DuMate 今日已签到"), toast());
   let interactive = false;
   sandbox.fetch = async (url, init) => {
     if (!url.includes("/checkin")) return reply(doc);
@@ -479,6 +514,143 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderSide
   verify?.props.onVerified({ state: "claimed", note: "小浣熊已到账 +300 积分" });
   await tick();
   ok("验证完成后刷新小浣熊，汇总只增加一笔新领", toast().includes("已到账 +300") && toast().includes("新领 3") && !toast().includes("需手动"), toast());
-  closeToast();
+  closeReturned();
+  ok("关闭浮层后停止复查", focus.size === 0);
+
+  // 工作台交互回归：分布条、路由搜索/筛选、路由↔模型互跳、偏好/积分包切换、/ 与 Esc 快捷键、展开宽视图、签到回执与代金券折叠。
+  const prevWin = { innerWidth: sandbox.window.innerWidth, innerHeight: sandbox.window.innerHeight };
+  sandbox.window.innerWidth = 1280;
+  sandbox.window.innerHeight = 860;
+  const benchDoc = {
+    provider: "dsh-pool", patch: "ux-v90",
+    credits: { total: 1500, accounts: [
+      { route: "alpha", packageName: "Alpha 签到包", remain: 100, size: 100, endTimeMs: now + 3600_000 },
+      { route: "beta", packageName: "Beta 月包", remain: 1400, size: 2000, endTimeMs: now + 20 * 86400_000 },
+    ] },
+    pool: {
+      supportsRouteRefresh: true,
+      routes: [
+        { key: "alpha", displayName: "Alpha 线路", remaining: 100, total: 100, consumeRank: 1, expiry: new Date(now + 3600_000).toISOString(), expirySource: "upstream", includedInTotal: true, modelCount: 1 },
+        { key: "beta", displayName: "Beta 线路", remaining: 1400, total: 2000, consumeRank: 2, expiry: new Date(now + 20 * 86400_000).toISOString(), expirySource: "upstream", includedInTotal: true, modelCount: 2 },
+        { key: "gamma", displayName: "Gamma 代金券", voucher: true, remaining: 50, maxBudget: 200, spend: 150, coupons: [{ id: "V-1", remain: 50, expiryTime: new Date(now + 10 * 86400_000).toISOString() }], includedInTotal: true, modelCount: 1 },
+      ],
+    },
+    models: [
+      { id: "m-alpha", name: "Alpha Model", routes: ["alpha", "beta"], attemptOrder: ["alpha", "beta"] },
+      { id: "m-beta", name: "Beta Model", routes: ["beta", "gamma"], attemptOrder: ["beta", "gamma"] },
+    ],
+  };
+  sandbox.fetch = async url => {
+    if (url.includes("/settings")) return reply({ autoCheckin: true });
+    if (url.includes("/checkin")) {
+      return reply({
+        summary: { claimed: 1, done: 1, manual: 0, unavailable: 0, failed: 0 },
+        results: [
+          { id: "alpha", displayName: "Alpha 线路", state: "claimed", note: "+50" },
+          { id: "beta", displayName: "Beta 线路", state: "done" },
+        ],
+      });
+    }
+    return reply(benchDoc);
+  };
+  const closeBench = mount(draw);
+  await reloadStatus();
+  tab("overview");
+  // 1. 代金券卡默认折叠，点击展开可见券信息与剩余金额
+  const voucherBtn = () => byClass(byClass(draw(), "dcp-voucher"), "dcp-card__head")[0];
+  ok("代金券卡默认折叠", !!voucherBtn() && voucherBtn().props["aria-expanded"] === false && !byClass(draw(), "dcp-voucher__detail").length);
+  voucherBtn().props.onClick();
+  ok("点击代金券卡展开明细并回退 remain 字段", voucherBtn().props["aria-expanded"] === true &&
+    textOf(byClass(draw(), "dcp-voucher__detail")).includes("1 张券"));
+  // 2. 签到回执在提交后持续保留
+  (button("一键签到") || button("已提交领取") || button("签到失败")).props.onClick();
+  await tick();
+  ok("签到回执展示 2 / 2 且保留逐条结果", textOf(byClass(draw(), "dcp-receipt")).includes("签到明细") &&
+    textOf(byClass(draw(), "dcp-receipt")).includes("2 / 2") && textOf(byClass(draw(), "dcp-receipt")).includes("Alpha 线路"));
+  // 3. 余额分布条聚焦读数 + 点击跳转路由
+  const seg0 = () => byClass(draw(), "dcp-dist__seg")[0];
+  seg0().props.onFocus();
+  ok("余额分布条聚焦时显示占比读数", textOf(byClass(draw(), "dcp-dist__note")).includes("Alpha 线路") &&
+    textOf(byClass(draw(), "dcp-dist__note")).includes("占比"));
+  seg0().props.onClick();
+  ok("点击分布条展开对应路由", byClass(draw(), "dcp-route-card__top")[0].props["aria-expanded"] === "true");
+  // 4. 路由搜索 + 即将到期/需关注筛选 + 空状态重置
+  const routeInput = () => nodes(byClass(draw(), "dcp-routes")).find(n => n.type === "input");
+  routeInput().props.onChange({ target: { value: "no-such-route-xyz" } });
+  ok("路由搜索无匹配时展示重置入口", textOf(draw()).includes("没有符合条件的路由") && !!button("重置筛选"));
+  button("重置筛选").props.onClick();
+  ok("重置筛选恢复路由列表", byClass(draw(), "dcp-route-card").length === 3);
+  nodes(byClass(draw(), "dcp-routes")).find(n => n.type === "button" && textOf(n) === "即将到期").props.onClick();
+  ok("即将到期筛选仅保留临期路由", byClass(draw(), "dcp-route-card").length === 1 &&
+    textOf(byClass(draw(), "dcp-route-card")).includes("Alpha 线路"));
+  button("全部").props.onClick();
+  // 5. 路由 -> 查看模型 互跳 -> 模型路由芯片跳回路由（Alpha 已由分布条展开）
+  if (byClass(draw(), "dcp-route-card__top")[0].props["aria-expanded"] !== "true") {
+    byClass(draw(), "dcp-route-card__top")[0].props.onClick();
+  }
+  button("查看模型").props.onClick();
+  ok("从路由跳入模型页并按该路由筛选", byClass(draw(), "dcp-lib__item").length === 1 &&
+    textOf(byClass(draw(), "dcp-lib__item")).includes("Alpha Model"));
+  byClass(draw(), "dcp-lib__row")[0].props.onClick();
+  const routeChip = byClass(draw(), "dcp-lib__chip--go").find(n => textOf(n).includes("Beta 线路"));
+  ok("模型展开后可点选候选路由芯片", !!routeChip);
+  routeChip.props.onClick();
+  ok("点击模型路由芯片跳回概览并展开目标路由", byClass(draw(), "dcp-route-card__top")[1].props["aria-expanded"] === "true");
+  // 6. 概览快捷跳转按钮
+  const jumpModels = byClass(draw(), "dcp-jump").find(n => textOf(n).includes("个模型"));
+  const jumpPacks = byClass(draw(), "dcp-jump").find(n => textOf(n).includes("个套餐"));
+  ok("概览提供路由/模型/套餐快捷跳转", byClass(draw(), "dcp-jump").length === 3 && !!jumpModels && !!jumpPacks);
+  jumpPacks.props.onClick();
+  ok("点击套餐快捷入口直达积分包标签", byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "true" &&
+    byClass(draw(), "dcp-row").length === 2);
+  // 7. 顶层「设置」页签复位到偏好设置，子页签可切回积分包
+  tab("detail");
+  ok("点击顶层设置页签默认落到偏好设置", byClass(draw(), "dcp-switch--aux").length > 0 &&
+    byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "false");
+  byClass(draw(), "dcp-packages-tab")[0].props.onClick();
+  ok("点击积分包子页签切换回积分包明细", byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "true");
+  // 8. / 快捷键聚焦搜索框；Escape 清空非空搜索词而不关闭面板
+  tab("overview");
+  const focused = [];
+  routeInput().props.ref.current = { focus() { focused.push("route"); } };
+  let slashPrevented = false;
+  draw().props.onKeyDown({ key: "/", preventDefault() { slashPrevented = true; } });
+  ok("按 / 快捷键聚焦当前页搜索框", slashPrevented && focused.includes("route"));
+  routeInput().props.onChange({ target: { value: "Alpha" } });
+  let escPrevented = false, escStopped = false;
+  draw().props.onKeyDown({ key: "Escape", target: { tagName: "INPUT" },
+    preventDefault() { escPrevented = true; }, stopPropagation() { escStopped = true; } });
+  ok("搜索框内按 Escape 先清空关键词且不冒泡关窗", escPrevented && escStopped && routeInput().props.value === "");
+  // 9. 通过 PoolSidebarEntry 验证展开工作台按钮切换 expandedView 与 dcp-pop--wide
+  const prevRef = reactMock.useRef;
+  const sbRefs = [];
+  const sbDraw = () => {
+    let i = 0;
+    reactMock.useRef = v => (sbRefs[i++] ??= { current: v });
+    const tree = renderSidebar();
+    reactMock.useRef = prevRef;
+    return tree;
+  };
+  let sbDialog = nodes(sbDraw()).find(n => n.props?.role === "dialog");
+  if (!sbDialog) {
+    byClass(sbDraw(), "dcp-side")[0].props.onClick();
+    sbDialog = nodes(sbDraw()).find(n => n.props?.role === "dialog");
+  }
+  const sbPanelEl = sbDialog?.children?.[0];
+  ok("工作台展开按钮初始为收起状态", !!sbPanelEl && sbPanelEl.props.expandedView === false &&
+    !String(sbDialog.props.className).includes("dcp-pop--wide"));
+  const sbRefBtn = sbRefs.find(r => r.current !== undefined);
+  // 模拟宽视口尺寸：直接调用 onExpand 切换状态并检查 props.expandedView 与 dialog 类名
+  sbPanelEl.props.onExpand();
+  const sbDialogAfter = nodes(sbDraw()).find(n => n.props?.role === "dialog");
+  ok("展开工作台后切换 expandedView", sbDialogAfter?.children?.[0]?.props.expandedView === true);
+  // 若有宿主按钮边界，触发 place 回调后再校验宽视口 dcp-pop--wide
+  if (sbRefBtn) sbRefBtn.current = { getBoundingClientRect: () => ({ left: 16, right: 220, top: 700, bottom: 736 }), contains: () => false };
+  const sbPanelAfter = sbDialogAfter?.children?.[0];
+  sbPanelAfter.props.onExpand();
+  ok("再次点击展开按钮可恢复收起态", nodes(sbDraw()).find(n => n.props?.role === "dialog")?.children?.[0]?.props.expandedView === false);
+  closeBench();
+  sandbox.window.innerWidth = prevWin.innerWidth;
+  sandbox.window.innerHeight = prevWin.innerHeight;
   sandbox.Date = originalDate;
 }
