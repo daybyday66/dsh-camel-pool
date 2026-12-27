@@ -26,9 +26,10 @@ function memory(value) {
   check(number(value.rssMiB) && value.rssMiB > 0 && number(value.heapMiB));
 }
 
-function validateStats(s, enabled, row) {
+function validateStats(s, enabled, row, formal) {
   fields(s, "enabled firstObservableMs sampleStartMs beforeImportCpuMs endMs cpuMs tailCpuMs peakCpuMs windows gaps loopP99Ms loopSamples initial final quiet peakRssMiB io");
   check(s.enabled === enabled && Array.isArray(s.gaps) && !s.gaps.length && Array.isArray(s.windows));
+  if (formal) check(enabled === true);
   check(number(s.cpuMs) && number(s.tailCpuMs) && s.firstObservableMs > 0 && s.sampleStartMs < 1000);
   check(ordered(s.firstObservableMs, s.sampleStartMs, row.timeline.importStart) && ordered(s.beforeImportCpuMs, s.cpuMs));
   for (const snapshot of [s.initial, s.final, s.quiet]) {
@@ -41,7 +42,12 @@ function validateStats(s, enabled, row) {
     return;
   }
   check(count(s.loopSamples) && s.loopSamples > 0 && number(s.loopP99Ms) && s.loopP99Ms > 0);
-  check(s.windows.length > 0 && s.windows.length === Math.floor(s.endMs / 1000));
+  if (formal) {
+    check(s.windows.length === 120 && s.endMs >= 120000);
+    check(s.windows[119].scheduledAt === 120000 && s.windows[119].at >= 120000 && s.windows[119].at <= 120500);
+  } else {
+    check(s.windows.length > 0 && s.windows.length === Math.floor(s.endMs / 1000));
+  }
   let start = 0, cpu = 0;
   let previous = { modelCalls: 0, probeCalls: 0, requests: 0, io: {} };
   for (const [index, w] of s.windows.entries()) {
@@ -62,11 +68,12 @@ function validateStats(s, enabled, row) {
     cpu += w.cpuMs;
   }
   check(s.peakCpuMs === Math.max(...s.windows.map(w => w.cpuMs)) && Math.abs(cpu + s.tailCpuMs - s.cpuMs) < 0.001);
+  if (formal) check(s.peakCpuMs <= cpu + 0.001);
   io(s.io);
   check(s.io.registryReads > 0 && s.io.pending === 0);
 }
 
-function validateTimeline(row, duration, idle, streaming) {
+function validateTimeline(row, duration, idle, streaming, formal) {
   const t = row.timeline;
   const end = row.stats.endMs;
   fields(t, "importStart importEnd registerStart registerEnd applyStart applyEnd mounted releaseStart releaseEnd quiet",
@@ -76,7 +83,7 @@ function validateTimeline(row, duration, idle, streaming) {
   check(ordered(row.stats.firstObservableMs, t.importStart, t.importEnd, t.registerStart, t.registerEnd,
     t.applyStart, row.adapterMs, t.applyEnd, t.mounted, end));
   check(row.importMs === t.importEnd - t.importStart && row.applyMs === t.applyEnd - t.applyStart);
-  check(row.mountedMs === t.mounted && (duration === undefined || end >= t.applyEnd + duration * 1000));
+  check(row.mountedMs === t.mounted && (duration === undefined || end >= (formal ? duration * 1000 : t.applyEnd + duration * 1000)));
   if (row.scenario === "F") check(!("warm" in t) && row.warmAtMs === null && row.warmAtReason === "defaults");
   else check(ordered(t.mounted, t.warm, end) && row.warmAtMs === t.warm && row.warmAtReason === "observed");
   if (idle) {
@@ -100,6 +107,7 @@ function validateTimeline(row, duration, idle, streaming) {
   if (streaming) jobs.splice(1, 0, "chat");
   check(equal(row.schedule.map(task => task.kind), jobs));
   let previous = t.applyEnd;
+  const formalBatches = [5000, 35000, 65000, 95000];
   const first = row.fault === "lateCredentials" ? 0.5 : 0.2;
   const interval = (0.88 - first) / 3;
   let batch = 0;
@@ -108,7 +116,10 @@ function validateTimeline(row, duration, idle, streaming) {
     check(ordered(t.applyEnd, task.scheduledAt, task.actualAt, task.end, end) && task.actualAt >= previous);
     check(task.actualAt - task.scheduledAt <= 100);
     const index = task.kind === "chat" ? 0.5 : batch++;
-    if (duration !== undefined) {
+    if (formal) {
+      const planned = task.kind === "chat" ? 15000 : formalBatches[index];
+      check(Math.abs(task.scheduledAt - planned) < 0.001);
+    } else if (duration !== undefined) {
       const planned = t.applyEnd + (first + index * interval) * duration * 1000;
       check(Math.abs(task.scheduledAt - planned) < 0.001);
     }
@@ -119,12 +130,13 @@ function validateTimeline(row, duration, idle, streaming) {
 }
 
 // 父端独立验算。未测、空表、观测失败与观察器关闭四种情况不可混用。
-export function validateMeasurement(row, run, duration) {
+export function validateMeasurement(row, run, duration, mode = "smoke") {
+  const formal = mode === "full";
   fields(row, "id tree scenario load sha digest exit cleaned denied connections warnings errors counters performance fault timeline observed stats schedule importMs applyMs adapterMs mountedMs warmAtMs warmAtReason firstModelMs firstModelReason firstStatusMs firstStatusReason statusAtMs firstChunkMs firstChunkReason cpuMs peakRssMiB");
   const idle = run.load === "idle", calendar = run.load === "calendar";
   const virtual = ["T", "X"].includes(run.scenario), refused = run.fault === "refused";
   const streaming = virtual && !idle && !refused;
-  check(row.performance === false && row.fault === (run.fault ?? null));
+  check(row.performance === formal && row.fault === (run.fault ?? null));
   check(row.denied === 0 && row.errors === 0 && count(row.warnings) && count(row.connections));
   check(virtual ? row.connections > 0 : row.connections === 0);
   const c = row.counters;
@@ -144,8 +156,8 @@ export function validateMeasurement(row, run, duration) {
   else check(equal(o.keys, expected));
   check(equal(o.settled, expected) && (virtual ? o.probeCalls >= 3 : o.probeCalls === 0));
   check(streaming ? o.modelChecks > 0 && o.modelCalls >= 3 : o.modelChecks === 0);
-  validateStats(row.stats, run.collection !== "off", row);
+  validateStats(row.stats, run.collection !== "off", row, formal);
   check(row.cpuMs === row.stats.cpuMs && row.peakRssMiB === row.stats.peakRssMiB);
-  validateTimeline(row, duration, idle, streaming);
+  validateTimeline(row, duration, idle, streaming, formal);
   return row;
 }

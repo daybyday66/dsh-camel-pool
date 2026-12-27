@@ -4,8 +4,11 @@ import { readFileSync, realpathSync } from "node:fs";
 import { ensure, HERE } from "./identity.mjs";
 import { createSandbox } from "./sandbox.mjs";
 import { validateMeasurement, stages as measurementStages } from "./validation.mjs";
+import { defaultTimeoutMs } from "./full.mjs";
 import { seed } from "./fixtures.mjs";
 import { createGate } from "./metrics.mjs";
+
+export { defaultTimeoutMs };
 
 const times = ["importMs", "applyMs", "adapterMs", "firstStatusMs", "statusAtMs", "cpuMs", "peakRssMiB", "firstModelMs"];
 const counts = ["loadSamples", "loadExpected", "loadGaps", "loadFailures", "denied", "connections", "warnings", "errors"];
@@ -18,11 +21,11 @@ const count = (n) => Number.isSafeInteger(n) && n >= 0;
 const failed = (error, denied = 0) => ({ ok: false, error, denied });
 
 // 不将期望标签覆盖在返回值上，也不把未经检查的额外字段写入报告。
-export function validateResult(row, run, identity, duration) {
+export function validateResult(row, run, identity, duration, mode = run.round ? "full" : "smoke") {
   const check = (ok) => ensure(ok, "ERR_RESULT");
   for (const key of ["id", "tree", "scenario", "load"]) check(row[key] === run[key]);
   check(row.sha === identity.sha && row.digest === identity.digest && row.exit === "ok" && row.cleaned === true);
-  if (row.timeline) return validateMeasurement(row, run, duration);
+  if (row.timeline) return validateMeasurement(row, run, duration, mode);
   check(Object.keys(row).length === columns.length);
   createGate({ sha: identity.sha, columns }).accept(row);
   check(times.every((key) => row[key] === null || row[key] >= 0));
@@ -59,7 +62,7 @@ function decode(stdout, code, run, identity, duration, mode) {
     }
     if (code !== 0) return failed("exit");
     if ((mode !== "isolate") !== Boolean(row.timeline)) return failed("protocol");
-    return { ok: true, result: validateResult(row, run, identity, duration) };
+    return { ok: true, result: validateResult(row, run, identity, duration, mode) };
   } catch {
     return failed("protocol");
   }
@@ -68,6 +71,7 @@ function decode(stdout, code, run, identity, duration, mode) {
 function spawnWorker(box, run, tree, identity, duration, timeoutMs, mode) {
   const args = ["--permission", ...[HERE, tree, box.root].map((dir) => "--allow-fs-read=" + dir),
     "--allow-fs-write=" + box.root, join(HERE, "worker.mjs"), tree, run.tree, run.scenario, run.load, String(duration), mode, run.fault ?? "", run.collection ?? ""];
+  let transportEntry = "";
   if (run.fault === "proxySwitch") {
     // 只有这一个独立故障进程需要宿主传输包。不能把整个宿主目录交给 worker。
     const base = process.env.DSH_HOST_DEPS_DIR;
@@ -76,8 +80,10 @@ function spawnWorker(box, run, tree, identity, duration, timeoutMs, mode) {
     const entry = join(dir, "index.js");
     ensure(realpathSync(entry) === entry && JSON.parse(readFileSync(join(dir, "package.json"))).version === "8.12.4", "ERR_HOST_SOURCE");
     args.splice(1, 0, "--allow-fs-read=" + dir);
-    args.push(entry);
+    transportEntry = entry;
   }
+  args.push(transportEntry, run.round ? String(run.round) : "");
+  const maxStdout = mode === "full" ? 262144 : 16384;
   return new Promise((resolve) => {
     const spawned = performance.now();
     const child = spawn(process.execPath, args, {
@@ -92,7 +98,7 @@ function spawnWorker(box, run, tree, identity, duration, timeoutMs, mode) {
     };
     const timer = setTimeout(() => stop("timeout"), timeoutMs);
     child.stdout.setEncoding("utf8").on("data", (chunk) => {
-      if (stdout.length + chunk.length > 16384) stop("protocol");
+      if (stdout.length + chunk.length > maxStdout) stop("protocol");
       else stdout += chunk;
     });
     // 错误栈可能包含目录、URL 或凭据。仅保存故障类别。
@@ -108,7 +114,7 @@ function spawnWorker(box, run, tree, identity, duration, timeoutMs, mode) {
   });
 }
 
-export async function runOne(run, tree, identity, { duration, mode = "isolate", timeoutMs = duration * 1000 + 20000 }) {
+export async function runOne(run, tree, identity, { duration, mode = "isolate", timeoutMs = defaultTimeoutMs(duration, mode) }) {
   const box = createSandbox(run);
   let outcome;
   try {

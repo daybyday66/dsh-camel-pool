@@ -63,13 +63,15 @@ function round(value, digits = 3) {
 
 // 窗口锚定进程原点，首个 CPU 数值包括 JS 可见之前的进程开销。
 // 跨窗只记一次实际观测，保留迟到量并使整轮失效，绝不平均分配 CPU。
-export function createWindows() {
+export function createWindows({ maxWindows = Infinity } = {}) {
   const windows = [], gaps = [];
   let next = 1000, previous = 0, start = 0;
   return {
     windows, gaps,
     deadline: () => next,
+    done: () => windows.length >= maxWindows || gaps.length > 0,
     observe(at, { user, system }, details = {}) {
+      if (windows.length >= maxWindows) return;
       const total = user + system;
       if (at < next || total < previous) throw new Error("non-monotonic observation");
       const scheduledAt = next;
@@ -83,6 +85,7 @@ export function createWindows() {
       start = at;
     },
     total: () => previous / 1000,
+    windowCpuMs: () => round(windows.reduce((sum, w) => sum + w.cpuMs, 0)),
     peak: () => gaps.length || !windows.length ? null : Math.max(...windows.map(w => w.cpuMs)),
   };
 }
@@ -92,16 +95,18 @@ const memory = () => {
   return { rssMiB: round(rss / 1048576), heapMiB: round(heapUsed / 1048576) };
 };
 
-export function startObservation(enabled, firstObservableMs = performance.now()) {
+export function startObservation(enabled, firstObservableMs = performance.now(), { maxWindows = Infinity } = {}) {
   const sampleStartMs = performance.now();
   const initial = memory();
-  const meter = createWindows();
+  const meter = createWindows({ maxWindows });
   const loop = monitorEventLoopDelay({ resolution: 10 });
   let timer, stopped = false;
   let counters = () => ({});
   function schedule() {
+    if (stopped || meter.done()) return;
     const wait = Math.max(0, Math.ceil(meter.deadline() - performance.now()));
     timer = setTimeout(() => {
+      if (stopped || meter.done()) return;
       const now = performance.now();
       if (now >= meter.deadline()) meter.observe(now, process.cpuUsage(), { ...memory(), ...counters() });
       schedule();
@@ -125,7 +130,7 @@ export function startObservation(enabled, firstObservableMs = performance.now())
       const endMs = performance.now();
       const cpu = process.cpuUsage();
       dispose();
-      if (enabled && endMs >= meter.deadline()) meter.observe(endMs, cpu, { ...memory(), ...counters() });
+      if (enabled && !meter.done() && endMs >= meter.deadline()) meter.observe(endMs, cpu, { ...memory(), ...counters() });
       const final = memory();
       const cpuMs = (cpu.user + cpu.system) / 1000;
       return {

@@ -62,7 +62,8 @@ async function chat(host, origin, timeline) {
   timeline.streamEnd = frame.endAtMs;
 }
 
-export async function measure({ host, tree, scenario, kind, fault, transport, durationMs, sampler, timeline, events }) {
+export async function measure({ host, tree, scenario, kind, mode = "smoke", fault, transport, durationMs, sampler, timeline, events }) {
+  const formal = mode === "full";
   const file = path => pathToFileURL(join(tree, path));
   const registry = join(process.env.DSH_HOME, "connect-channels.json");
   ensure(existsSync(registry) === (scenario !== "F"), "registry");
@@ -116,6 +117,10 @@ export async function measure({ host, tree, scenario, kind, fault, transport, du
             if (now() - stableSince >= 20) timeline.warm = now();
           }
         }
+        if (watch && scenario !== "F" && timeline.warm !== undefined && (!streaming || timeline.model !== undefined)) {
+          clearInterval(watch);
+          watch = null;
+        }
       } catch (error) { failure = error; }
     }
     events.catalog = () => {
@@ -128,7 +133,7 @@ export async function measure({ host, tree, scenario, kind, fault, transport, du
     ensure(host.adapterAt() >= timeline.applyStart && host.adapterAt() <= timeline.applyEnd, "adapter");
     watch = setInterval(inspect, 10);
     const result = await replay({
-      idle, calendar: kind === "calendar", start: timeline.applyEnd, durationMs, fault,
+      idle, calendar: kind === "calendar", start: timeline.applyEnd, durationMs, fault, formal,
       async batch() {
         if (failure) throw failure;
         for (let i = 0; i < 3; i++) {
@@ -173,7 +178,7 @@ export async function measure({ host, tree, scenario, kind, fault, transport, du
     observed.collisions = host.guard.collisions;
     const reason = idle ? "idle" : refused ? "refused" : "empty";
     return {
-      performance: false, fault: fault || null, timeline, observed, stats, schedule: result,
+      performance: formal, fault: fault || null, timeline, observed, stats, schedule: result,
       importMs: timeline.importEnd - timeline.importStart, applyMs: timeline.applyEnd - timeline.applyStart,
       adapterMs: host.adapterAt(), mountedMs: timeline.mounted, warmAtMs: timeline.warm ?? null,
       warmAtReason: timeline.warm ? "observed" : "defaults",

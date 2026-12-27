@@ -29,7 +29,22 @@ if ($LASTEXITCODE) { throw '诊断失败，保留本轮失败分类' }
 - 一轮一个子进程。专用 cwd、空注册表或合成数据、独立 home/temp、随机内存 shim 票据、动态端口，显式验证自动签到已关闭。Node 权限限制可读范围和写入根，禁子进程。网络守卫在离线桩及插件之前安装，持续到进程退出。只对这两份已核实的 JS 源码使用，不作为运行任意不受信任程序的安全容器。
 - 诊断使用导出树自带宿主桩。每轮先核对设置和状态，随后 idle 无额外请求，replay 读池状态，calendar 读到期日历。1 秒诊断负载从 100 ms 到 900 ms，共 9 次。所有耗时只作排障，包含预检的 idle 不进入性能统计。
 - 退出 2 表示参数、来源、目录或汇总校验失败。退出 1 表示轮次不完整或失败。父进程等待子进程退出与临时目录清理后再决定结果，失败单列。只保留脱敏的 `runs.json`、`summary.json`、`summary.md` 和本地复核记录。重跑另建目录。
-- `isolate` 保留 R1 的 E 双树六轮快速隔离诊断。以下短测单独运行，正式模式关闭，不启动 M7.2。
+- `isolate` 保留 R1 的 E 双树六轮快速隔离诊断。以下短测单独运行，不混入正式性能数据。
+
+## R3 正式 60 轮编排与性能摘要
+
+`--mode full` 实现 P05 正式离线配对编排（当前**尚未执行** 2 小时实测，等待 M7.2 单独授权）：
+
+- **矩阵与轮换**：`E`、`T` × `idle`、`replay`、`calendar` × 5 轮 × A/B，共 60 个独立子进程；奇数轮（1/3/5）先 A 后 B，偶数轮（2/4）先 B 后 A，唯一 ID 为 `[scenario, tree, load, "r" + round].join("-")`。
+- **时长与调度**：强制 `duration=120`（拒绝 `--duration 2` / `60` 等短时长），worker 超时预算 `150000 ms`（`120s + 30s` 余量），stdout 上限 `256 KiB`（短测仍为 `16 KiB`）。主动负载按进程原点 `5/35/65/95s` 发四批，`T` 组在 `15s` 发一次指定模型流式聊天；晚于 `100 ms` 直接记 `gap` 并中止，绝不补发。
+- **窗口与采集**：采样器封顶 120 个一秒窗（晚于 `500 ms` 记 `gap` 并判无效），末尾超出 CPU 单独计入 `tailCpuMs`；`T`/`E` 完成预热与模型确认后停止 10 ms 观察定时器。
+- **`rig` 与落盘**：`rig` 为规范化工具摘要、调度、夹具、采集配置、依赖模式、Node/平台/架构与匿名机器分组（`DSH_ACCEPTANCE_MACHINE_GROUP` 可覆盖）的 SHA-256（不含源码 SHA、路径、时间戳或轮次）。每轮写入 `raw/<runId>/{metadata.json,outcome.json}`，成功轮另写 `events.jsonl`、`windows.jsonl`（120 行）和 `resources.jsonl`。仅当 60 轮全部成功且零漂移时写出兼容 `kit.mjs compare` 的 `performance.json`（含精确 22 列，`cpuMs` 为 120 窗累计，`durationMs` 为第 120 窗结束时刻）。
+
+```powershell
+# 仅在单独授权 M7.2（约 2 小时）后执行
+node tools/acceptance/run.mjs --mode full --a "$run\A" --b "$run\B" --out "$run\perf" --sha $pins.B
+node "$Kit\kit.mjs" compare "$run\perf\performance.json"
+```
 
 ## R2 短测、故障和采集开关
 

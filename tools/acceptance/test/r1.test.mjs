@@ -45,13 +45,14 @@ function mockTree(box, { before = "", apply = "" } = {}) {
   return tree;
 }
 
-test("R1: arbitrary 40-hex, repeated flags, implicit mode and full are rejected", (t) => {
+test("R1: arbitrary 40-hex, repeated flags, implicit mode and short full duration are rejected", (t) => {
   const box = sandbox(t);
   const args = ["--a", box.dirs.cwd, "--b", box.dirs.temp, "--out", box.dirs.out, "--sha", pin];
   assert.throws(() => runner.parseCli(["--mode", "smoke", ...args.slice(0, -1), "1".repeat(40)]), { code: "ERR_SHA_MISMATCH" });
   assert.throws(() => runner.parseCli(["--mode", "smoke", ...args, "--sha", pin]), { code: "ERR_DUPLICATE_FLAG" });
   assert.throws(() => runner.parseCli(args), { code: "ERR_UNKNOWN_MODE" });
-  assert.throws(() => runner.parseCli(["--mode", "full", ...args]), { code: "ERR_UNKNOWN_MODE" });
+  assert.throws(() => runner.parseCli(["--mode", "bogus", ...args]), { code: "ERR_UNKNOWN_MODE" });
+  assert.throws(() => runner.parseCli(["--mode", "full", "--duration", "2", ...args]), { code: "ERR_DURATION" });
 });
 
 test("R1: wrong tree fails before importing even with the right B label", (t) => {

@@ -29,15 +29,22 @@ function checkScope(tree) {
 
 let stage = "sandbox", failure, gap, host, row, sampler, cleaned = false;
 try {
-  const [tree, name, scenario, kind, seconds, mode, fault, collection, transport] = process.argv.slice(2);
+  const [tree, name, scenario, kind, seconds, mode, fault, collection, transport, roundArg] = process.argv.slice(2);
   const durationMs = Number(seconds) * 1000;
-  const measuring = ["smoke", "diagnose", "calibrate"].includes(mode);
-  if (measuring) sampler = startObservation(collection !== "off", firstObservableMs);
+  const formal = mode === "full";
+  const measuring = ["smoke", "diagnose", "calibrate", "full"].includes(mode);
+  if (measuring) sampler = startObservation(collection !== "off", firstObservableMs, { maxWindows: formal ? 120 : Infinity });
   checkScope(tree);
   stage = "identity";
-  const id = [scenario, name, kind, fault, collection].filter(Boolean).join("-");
+  const roundSuffix = roundArg ? "r" + roundArg : "";
+  const id = [scenario, name, kind, fault, collection, roundSuffix].filter(Boolean).join("-");
+  const durationOk = formal
+    ? ["E", "T"].includes(scenario) && !fault && !collection && /^[1-5]$/.test(roundArg ?? "") && durationMs === 120000
+    : mode === "isolate"
+      ? scenario === "E" && !roundArg && durationMs > 0 && durationMs <= 10000
+      : !roundArg && durationMs >= 1500 && durationMs <= 10000;
   ensure(["A", "B"].includes(name) && ["E", "T", "F", "X"].includes(scenario) && ["idle", "replay", "calendar"].includes(kind) &&
-    id === process.env.DSH_ACCEPTANCE_RUN && durationMs > 0 && durationMs <= 10000, "identity");
+    id === process.env.DSH_ACCEPTANCE_RUN && durationOk, "identity");
   const digest = treeDigest(tree);
   ensure(digest === process.env.DSH_ACCEPTANCE_DIGEST, "digest");
 
@@ -61,7 +68,7 @@ try {
   const context = { tree, name, scenario, kind, durationMs, id, digest, host };
   if (measuring) {
     stage = "measure";
-    const data = await measure({ ...context, sampler, timeline, events, fault, transport });
+    const data = await measure({ ...context, mode, sampler, timeline, events, fault, transport });
     if (data.stats.gaps.length) {
       const { scheduledAt, actualAt } = data.stats.gaps[0];
       failure = "gap";
@@ -91,7 +98,10 @@ process.once("beforeExit", () => {
   if (row?.timeline) {
     row.timeline.quiet = performance.now();
     const { rss, heapUsed } = process.memoryUsage();
-    row.stats.quiet = { rssMiB: rss / 1048576, heapMiB: heapUsed / 1048576 };
+    row.stats.quiet = {
+      rssMiB: Math.round((rss / 1048576) * 1000) / 1000,
+      heapMiB: Math.round((heapUsed / 1048576) * 1000) / 1000,
+    };
   }
   const denied = host?.guard.denied ?? 0;
   if (denied) failure = "isolation";

@@ -63,28 +63,50 @@ export function createLoad({ kind = "idle", durationMs = 2000, host, gapToleranc
   };
 }
 
-// 只用于短测。四个固定批次各含三次并发扇出和一次池快照，聊天独立记账。
-export async function replay({ idle, calendar, start, durationMs, fault, batch, chat }) {
+// 短测使用相对时长比例；正式 120s 模式按进程原点 5/35/65/95s 排四批，15s 发一次聊天。
+export async function replay({
+  idle,
+  calendar,
+  start,
+  durationMs,
+  fault,
+  batch,
+  chat,
+  formal = false,
+  clock = () => performance.now(),
+  wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+}) {
   const schedule = [];
-  const pause = async deadline => {
-    while (performance.now() < deadline) await new Promise(r => setTimeout(r, Math.ceil(deadline - performance.now())));
+  const pause = async (deadline) => {
+    while (clock() < deadline) await wait(Math.ceil(deadline - clock()));
   };
+  let jobs = [];
   if (!idle) {
-    const first = fault === "lateCredentials" ? 0.5 : 0.2;
-    const interval = (0.88 - first) / 3;
-    const jobs = Array.from({ length: 4 }, (_, i) => ({ at: first + i * interval, run: batch, kind: calendar ? "calendar" : "replay" }));
-    if (chat) jobs.splice(1, 0, { at: first + interval / 2, run: chat, kind: "chat" });
+    if (formal) {
+      if (durationMs !== 120000) throw new Error("formal duration must be 120000");
+      jobs = [5000, 35000, 65000, 95000].map((scheduledAt) => ({
+        scheduledAt, run: batch, kind: calendar ? "calendar" : "replay",
+      }));
+      if (chat) jobs.splice(1, 0, { scheduledAt: 15000, run: chat, kind: "chat" });
+    } else {
+      const first = fault === "lateCredentials" ? 0.5 : 0.2;
+      const interval = (0.88 - first) / 3;
+      jobs = Array.from({ length: 4 }, (_, i) => ({
+        scheduledAt: start + (first + i * interval) * durationMs, run: batch, kind: calendar ? "calendar" : "replay",
+      }));
+      if (chat) jobs.splice(1, 0, { scheduledAt: start + (first + interval / 2) * durationMs, run: chat, kind: "chat" });
+    }
     for (const job of jobs) {
-      const scheduledAt = start + job.at * durationMs;
+      const { scheduledAt } = job;
       await pause(scheduledAt);
-      const actualAt = performance.now();
+      const actualAt = clock();
       if (actualAt - scheduledAt > 100) throw Object.assign(new Error("late load"), {
         code: "gap", gap: { kind: "load", scheduledAt, actualAt },
       });
       await job.run();
-      schedule.push({ kind: job.kind, scheduledAt, actualAt, end: performance.now() });
+      schedule.push({ kind: job.kind, scheduledAt, actualAt, end: clock() });
     }
   }
-  await pause(start + durationMs);
+  await pause(formal ? durationMs : start + durationMs);
   return schedule;
 }
