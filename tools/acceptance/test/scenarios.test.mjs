@@ -1,0 +1,101 @@
+/**
+ * P02 夹具与 P04 入口校验（先红后绿）。
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { createSandbox } from "../lib/sandbox.mjs";
+import { seed } from "../lib/fixtures.mjs";
+import { parseCli } from "../run.mjs";
+
+const PIN = "ac79bf8d02ec309926e61bf5e48ba9ae43507f14";
+const TREE_A = "C:/nonexistent/tree-a";
+const TREE_B = "C:/nonexistent/tree-b";
+
+function sandbox(id) {
+  return createSandbox({ id });
+}
+
+test("P02-E 显式空表：写出 channels=[] 且不伪造渠道", () => {
+  const box = sandbox("fixture-e");
+  try {
+    const fixture = seed("E", { sandbox: box });
+    const registry = JSON.parse(readFileSync(join(box.env.DSH_HOME, "connect-channels.json"), "utf8"));
+    assert.deepEqual(registry, { version: 1, channels: [] });
+    assert.equal(fixture.expect.channels, 0);
+    assert.equal(fixture.expect.firstModel, "absent");
+  } finally {
+    box.dispose();
+  }
+});
+
+test("P02-F 纯新装：注册表不存在且目录保持干净", () => {
+  const box = sandbox("fixture-f");
+  try {
+    const fixture = seed("F", { sandbox: box });
+    assert.equal(fixture.expect.registryPresent, false);
+    assert.equal(fixture.expect.channels, 0);
+    assert.equal(fixture.written.length, 0);
+  } finally {
+    box.dispose();
+  }
+});
+
+test("P02-T 三个只读虚拟驱动：余额合计 80，到期窗口各自独立", () => {
+  const box = sandbox("fixture-t");
+  try {
+    const fixture = seed("T", { sandbox: box });
+    const registry = JSON.parse(readFileSync(join(box.env.DSH_HOME, "connect-channels.json"), "utf8"));
+    assert.equal(registry.channels.length, 3);
+    assert.deepEqual(registry.channels.map((channel) => channel.id), ["virt-a", "virt-b", "virt-c"]);
+    for (const channel of registry.channels) {
+      assert.equal(channel.kind, "custom");
+      assert.equal(channel.readOnly, true, "虚拟驱动必须是只读的");
+      assert.ok(channel.baseUrl.startsWith("http://127.0.0.1:"), "只允许回环地址");
+    }
+    assert.equal(fixture.expect.totalBalance, 80);
+    assert.deepEqual(fixture.expect.remaining, { "virt-a": 49, "virt-b": 20, "virt-c": 11 });
+    assert.deepEqual(fixture.expect.expiryHours, { "virt-a": 1, "virt-b": 72, "virt-c": 360 });
+  } finally {
+    box.dispose();
+  }
+});
+
+test("P02-X 故障注入逐项隔离，且不污染性能样本", () => {
+  const box = sandbox("fixture-x");
+  try {
+    const fixture = seed("X", { sandbox: box });
+    assert.deepEqual(fixture.expect.faults, ["lateCredentials", "refused", "portOccupied", "proxySwitch"]);
+    assert.equal(fixture.expect.performanceSamples, 0, "X 组的任何结果都不得计入六格性能样本");
+  } finally {
+    box.dispose();
+  }
+});
+
+test("P04 入口在启动前拒绝非法组合", () => {
+  assert.throws(
+    () => parseCli(["--mode", "smoke", "--a", TREE_A, "--b", TREE_A, "--out", "out", "--sha", PIN], { exists: () => true, emptyDir: () => true }),
+    { code: "ERR_SAME_TREE" },
+  );
+  assert.throws(
+    () => parseCli(["--mode", "smoke", "--a", TREE_A, "--b", TREE_B, "--out", "out", "--sha", "deadbeef"], { exists: () => true, emptyDir: () => true }),
+    { code: "ERR_SHA_MISMATCH" },
+  );
+  assert.throws(
+    () => parseCli(["--mode", "smoke", "--a", TREE_A, "--b", TREE_B, "--out", "out", "--sha", PIN], { exists: () => true, emptyDir: () => false }),
+    { code: "ERR_OUT_NOT_EMPTY" },
+  );
+  assert.throws(
+    () => parseCli(["--mode", "live", "--a", TREE_A, "--b", TREE_B, "--out", "out", "--sha", PIN], { exists: () => true, emptyDir: () => true }),
+    { code: "ERR_UNKNOWN_MODE" },
+  );
+  assert.throws(
+    () => parseCli(["--mode", "smoke", "--a", TREE_A, "--b", TREE_B, "--out", "out", "--sha", PIN, "--token", "sk-live"], { exists: () => true, emptyDir: () => true }),
+    { code: "ERR_UNKNOWN_FLAG" },
+  );
+  const ok = parseCli(["--mode", "smoke", "--a", TREE_A, "--b", TREE_B, "--out", "out", "--sha", PIN], { exists: () => true, emptyDir: () => true });
+  assert.equal(ok.sha, PIN);
+  assert.equal(ok.mode, "smoke");
+  assert.equal(ok.runs.length, 12, "smoke 矩阵固定 E/T × idle/replay/calendar × A/B");
+});
