@@ -308,15 +308,52 @@ test("R3 full-mode validation accepts valid 120-window row and rejects bad windo
   assert.throws(() => validateResult(buildFormalRow(run, identity, { peakOverride: 9999 }), run, identity, 120, "full"));
 });
 
+const REPO_HOST_PACKAGES = [
+  "@deepseek-ai/dsh-llm-pi-ai",
+  "undici",
+  "@earendil-works/pi-ai",
+  "@deepseek-ai/schemastery",
+  "@deepseek-ai/dsh-home-paths",
+  "@deepseek-ai/dsh-atomic-write",
+  "@deepseek-ai/dsh-llm",
+];
+
+function createFakeHostDeps(box, { realAdapterShape = false } = {}) {
+  const dir = box.path("host-deps");
+  for (const name of REPO_HOST_PACKAGES) {
+    const pkgDir = join(dir, ...name.split("/"));
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(join(pkgDir, "package.json"), JSON.stringify({
+      name,
+      version: name === "undici" ? "8.12.4" : "1.0.0",
+      type: "module",
+      exports: { ".": "./index.js" },
+    }));
+    let body = "export default {};\n";
+    if (name === "@deepseek-ai/dsh-llm-pi-ai" && realAdapterShape) {
+      body = "export class PiAiAdapter { constructor(config) { this.config = config; } }\n";
+    } else if (name === "@deepseek-ai/dsh-llm-pi-ai") {
+      body = "export class PiAiAdapter { constructor(options) { this.options = options; } }\n";
+    }
+    writeFileSync(join(pkgDir, "index.js"), body);
+  }
+  return dir;
+}
+
 test("R3 60-round mock-worker orchestration writes raw per-round artifacts and valid performance.json", async (t) => {
+  const box = sandbox(t);
   const treeA = exportTree(t, "A");
   const treeB = exportTree(t, "B");
-  const out = sandbox(t).path("full-out");
+  const out = box.path("full-out");
+  const hostDepsDir = createFakeHostDeps(box);
   const summary = await main(
     ["--mode", "full", "--a", treeA, "--b", treeB, "--out", out, "--sha", PINS.B],
     {
+      hostDepsDir,
       runOne: async (run, _tree, identity, opts) => ({
         ok: true,
+        exitCode: 0,
+        signal: null,
         elapsedMs: 120500,
         result: validateResult(buildFormalRow(run, identity), run, identity, opts.duration, opts.mode),
       }),
@@ -364,25 +401,28 @@ test("R3 60-round mock-worker orchestration writes raw per-round artifacts and v
 });
 
 test("R3 failed round in 60-round orchestration is retained in failures and raw outcome without writing performance.json", async (t) => {
+  const box = sandbox(t);
   const treeA = exportTree(t, "A");
   const treeB = exportTree(t, "B");
-  const out = sandbox(t).path("full-fail");
+  const out = box.path("full-fail");
+  const hostDepsDir = createFakeHostDeps(box);
   let index = 0;
   let failedId = "";
   const summary = await main(
     ["--mode", "full", "--a", treeA, "--b", treeB, "--out", out, "--sha", PINS.B],
     {
+      hostDepsDir,
       runOne: async (run, _tree, identity, opts) => {
         index++;
         if (index === 17) {
           failedId = run.id;
           return {
-            ok: false, error: "gap", denied: 0, elapsedMs: 43000,
+            ok: false, error: "gap", denied: 0, exitCode: 1, signal: null, unhandledRejections: 0, elapsedMs: 43000,
             gap: { kind: "cpu", scheduledAt: 42000, actualAt: 42700, lateMs: 700 },
           };
         }
         return {
-          ok: true, elapsedMs: 120500,
+          ok: true, exitCode: 0, signal: null, elapsedMs: 120500,
           result: validateResult(buildFormalRow(run, identity), run, identity, opts.duration, opts.mode),
         };
       },
@@ -400,6 +440,8 @@ test("R3 failed round in 60-round orchestration is retained in failures and raw 
 });
 
 test("R3 full-mode worker decodes >16KB 120-window stdout payload and still rejects >256KB", async (t) => {
+  const box = sandbox(t);
+  const hostDepsDir = createFakeHostDeps(box);
   const makeMock = (padLen) => {
     const tree = sandbox(t).path("mock-" + padLen);
     for (const dir of ["lib/core", "scripts"]) mkdirSync(join(tree, dir), { recursive: true });
@@ -417,12 +459,12 @@ test("R3 full-mode worker decodes >16KB 120-window stdout payload and still reje
   const run = { id: "E-B-idle-r1", tree: "B", scenario: "E", load: "idle", round: 1 };
 
   const tree40 = makeMock(40000);
-  const ok40 = await runOne(run, tree40, { sha: PINS.B, digest: treeDigest(tree40) }, { mode: "full", duration: 120, timeoutMs: 5000 });
+  const ok40 = await runOne(run, tree40, { sha: PINS.B, digest: treeDigest(tree40) }, { mode: "full", duration: 120, timeoutMs: 5000, hostDepsDir });
   assert.equal(ok40.ok, false);
   assert.equal(ok40.error, "apply");
 
   const tree270 = makeMock(270000);
-  const bad270 = await runOne(run, tree270, { sha: PINS.B, digest: treeDigest(tree270) }, { mode: "full", duration: 120, timeoutMs: 5000 });
+  const bad270 = await runOne(run, tree270, { sha: PINS.B, digest: treeDigest(tree270) }, { mode: "full", duration: 120, timeoutMs: 5000, hostDepsDir });
   assert.equal(bad270.ok, false);
   assert.equal(bad270.error, "protocol");
 });
@@ -441,4 +483,208 @@ test("R3 real short smoke E-idle and T-calendar pass cleanly with early watch-st
     assert.equal(outcome.result.observed.total, total);
     assert.deepEqual(outcome.result.observed.expiry, expiry);
   }
+});
+
+test("R3.1 inspectHostDeps validates 7 required host packages, rejects missing/escaping dirs, and full mode binds hostDeps into rig", async (t) => {
+  const { inspectHostDeps } = await import("../lib/host-deps.mjs");
+  const { computeRig } = await import("../lib/full.mjs");
+  const box = sandbox(t);
+  const depsDir = createFakeHostDeps(box);
+  const info = inspectHostDeps(depsDir);
+  assert.equal(info.summary.source, "DSH_HOST_DEPS_DIR");
+  assert.equal(Object.keys(info.summary.packages).length, 7);
+  for (const name of REPO_HOST_PACKAGES) {
+    assert.match(info.summary.packages[name].sha256, /^[0-9a-f]{64}$/);
+    assert.ok(info.summary.packages[name].version.length > 0);
+  }
+  assert.doesNotMatch(JSON.stringify(info.summary), SENSITIVE_RE);
+
+  assert.throws(() => inspectHostDeps(""), { code: "ERR_HOST_SOURCE" });
+  const incomplete = box.path("incomplete-deps");
+  mkdirSync(join(incomplete, "undici"), { recursive: true });
+  writeFileSync(join(incomplete, "undici", "package.json"), JSON.stringify({ name: "undici", version: "8.12.4", main: "index.js" }));
+  writeFileSync(join(incomplete, "undici", "index.js"), "export default {};\n");
+  assert.throws(() => inspectHostDeps(incomplete), { code: "ERR_HOST_SOURCE" });
+
+  const rigBase = {
+    harness: "a".repeat(64),
+    mode: "full",
+    durationSeconds: 120,
+    schedule: { batchesSec: [5, 35, 65, 95], chatSec: 15, loadToleranceMs: 100, windowMs: 1000, windowToleranceMs: 500 },
+    fixtures: { modelPrefix: "virtual-lab/" },
+    observation: { windowMs: 1000, loopResolutionMs: 10 },
+    node: "v22.20.0",
+    platform: "win32",
+    arch: "x64",
+    machineGroup: "win32-x64-cpu8",
+  };
+  const rig1 = computeRig({ ...rigBase, dependencies: info.summary });
+  writeFileSync(join(depsDir, "undici", "index.js"), "export default { changed: true };\n");
+  const info2 = inspectHostDeps(depsDir);
+  const rig2 = computeRig({ ...rigBase, dependencies: info2.summary });
+  assert.notEqual(rig1, rig2);
+});
+
+test("R3.1 full mode rejects missing DSH_HOST_DEPS_DIR before spawning workers", async (t) => {
+  const box = sandbox(t);
+  const treeA = exportTree(t, "A");
+  const treeB = exportTree(t, "B");
+  const out = box.path("full-no-deps");
+  let spawned = 0;
+  await assert.rejects(
+    main(
+      ["--mode", "full", "--a", treeA, "--b", treeB, "--out", out, "--sha", PINS.B],
+      {
+        hostDepsDir: "",
+        runOne: async () => { spawned++; throw new Error("should not spawn"); },
+      },
+    ),
+    { code: "ERR_HOST_SOURCE" },
+  );
+  assert.equal(spawned, 0);
+});
+
+test("R3.1 startObservation uses safe default counters before track() and invokes onGap immediately", async () => {
+  const { startObservation } = await import("../lib/sampler.mjs");
+  const obs = startObservation(true, performance.now(), { maxWindows: 120 });
+  try {
+    const partial = obs.partial();
+    assert.equal(partial.enabled, true);
+    assert.ok(Array.isArray(partial.windows));
+    assert.ok(Array.isArray(partial.gaps));
+    assert.ok(partial.initial?.rssMiB > 0);
+  } finally {
+    obs.dispose();
+  }
+
+  const fc = makeFakeClock();
+  fc.set(600);
+  const ac = new AbortController();
+  const gapErr = Object.assign(new Error("cpu gap"), {
+    code: "gap",
+    gap: { kind: "cpu", scheduledAt: 1000, actualAt: 1650 },
+  });
+  let batches = 0;
+  await assert.rejects(
+    replay({
+      idle: false,
+      calendar: false,
+      start: 600,
+      durationMs: 120000,
+      formal: true,
+      signal: ac.signal,
+      clock: fc.clock,
+      wait: async (ms) => {
+        fc.set(fc.clock() + Math.max(0, ms));
+        if (fc.clock() >= 5000) ac.abort(gapErr);
+      },
+      batch: async () => { batches++; },
+    }),
+    (err) => err === gapErr,
+  );
+  assert.equal(batches, 0);
+});
+
+test("R3.1 writeRawRound preserves exitCode, signal, warmAtMs, windowCpuMs, sampling overhead, consistent resources.jsonl, and failed-round partial telemetry", async (t) => {
+  const { writeRawRound, toPerformanceRow } = await import("../lib/full.mjs");
+  const box = sandbox(t);
+  const out = box.path("raw-check");
+  const run = { id: "T-B-calendar-r1", tree: "B", scenario: "T", load: "calendar", round: 1 };
+  const identity = { sha: PINS.B, digest: "d".repeat(64) };
+  const row = buildFormalRow(run, identity);
+  const rig = "1".repeat(64);
+  const dependencies = { source: "DSH_HOST_DEPS_DIR", packages: { undici: { version: "8.12.4", sha256: "2".repeat(64) } } };
+  const meta = {
+    sha: identity.sha, digest: identity.digest, rig, harness: "3".repeat(64),
+    node: "v22.20.0", platform: "win32", arch: "x64", dependencies, observation: { windowMs: 1000 },
+  };
+  writeRawRound(out, run, { ok: true, exitCode: 0, signal: null, elapsedMs: 120500, result: row }, meta);
+  const okDir = join(out, "raw", run.id);
+  const okMeta = JSON.parse(readFileSync(join(okDir, "metadata.json"), "utf8"));
+  assert.equal(okMeta.dependencies.source, "DSH_HOST_DEPS_DIR");
+  const okOutcome = JSON.parse(readFileSync(join(okDir, "outcome.json"), "utf8"));
+  const perfRow = toPerformanceRow(row, run, rig);
+  assert.equal(okOutcome.exitCode, 0);
+  assert.equal(okOutcome.signal, null);
+  assert.equal(okOutcome.unhandledRejections, 0);
+  assert.equal(okOutcome.warmAtMs, row.warmAtMs);
+  assert.equal(okOutcome.firstObservableMs, row.stats.firstObservableMs);
+  assert.equal(okOutcome.sampleStartMs, row.stats.sampleStartMs);
+  assert.equal(okOutcome.beforeImportCpuMs, row.stats.beforeImportCpuMs);
+  assert.equal(okOutcome.windowCpuMs, perfRow.cpuMs);
+  assert.equal(okOutcome.tailCpuMs, row.stats.tailCpuMs);
+  assert.equal(okOutcome.totalCpuMs, row.cpuMs);
+  const okRes = readFileSync(join(okDir, "resources.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(okRes.length, 3);
+  assert.equal(okRes[0].cumulativeTcpConnects, 0);
+  assert.equal(okRes[1].cumulativeTcpConnects, row.connections);
+  assert.equal(okRes[2].cumulativeTcpConnects, row.connections);
+  assert.equal(okRes[1].pendingProbes, 0);
+  assert.equal(okRes[2].pendingProbes, 0);
+
+  const failRun = { id: "T-A-calendar-r1", tree: "A", scenario: "T", load: "calendar", round: 1 };
+  const failOutcomeInput = {
+    ok: false, error: "gap", denied: 0, exitCode: 1, signal: null, unhandledRejections: 0, elapsedMs: 12000,
+    gap: { kind: "cpu", scheduledAt: 2000, actualAt: 2700, lateMs: 700 },
+    partial: {
+      timeline: { importStart: 120, importEnd: 280, warm: 550 },
+      windows: row.stats.windows.slice(0, 2),
+      gaps: [{ scheduledAt: 2000, actualAt: 2700, lateMs: 700 }],
+      initial: { rssMiB: 50, heapMiB: 10 },
+      final: { rssMiB: 72, heapMiB: 16 },
+      quiet: { rssMiB: 70, heapMiB: 15 },
+      firstObservableMs: 100,
+      sampleStartMs: 102,
+      beforeImportCpuMs: 150,
+      warmAtMs: 550,
+    },
+  };
+  writeRawRound(out, failRun, failOutcomeInput, meta);
+  const failDir = join(out, "raw", failRun.id);
+  const failOutcome = JSON.parse(readFileSync(join(failDir, "outcome.json"), "utf8"));
+  assert.equal(failOutcome.exitCode, 1);
+  assert.equal(failOutcome.signal, null);
+  assert.equal(failOutcome.unhandledRejections, 0);
+  assert.equal(failOutcome.warmAtMs, 550);
+  assert.equal(failOutcome.firstObservableMs, 100);
+  assert.equal(failOutcome.sampleStartMs, 102);
+  assert.equal(failOutcome.beforeImportCpuMs, 150);
+  for (const f of ["metadata.json", "outcome.json", "events.jsonl", "windows.jsonl", "resources.jsonl"]) {
+    const p = join(failDir, f);
+    assert.ok(existsSync(p), "missing fail artifact " + f);
+    assert.doesNotMatch(readFileSync(p, "utf8"), SENSITIVE_RE);
+  }
+  assert.equal(readFileSync(join(failDir, "windows.jsonl"), "utf8").trim().split("\n").length, 2);
+});
+
+test("R3.1 measure supports real PiAiAdapter shape (adapter.config + adapter.resolveFallbackModel) and full-mode worker resolves host deps without --allow-worker", async (t) => {
+  const box = sandbox(t);
+  const depsDir = createFakeHostDeps(box, { realAdapterShape: true });
+  const tree = box.path("mock-real-shape");
+  for (const dir of ["lib/core", "scripts"]) mkdirSync(join(tree, dir), { recursive: true });
+  writeFileSync(join(tree, "package.json"), '{"type":"module"}');
+  writeFileSync(join(tree, "scripts/_hostdeps-stub.mjs"), "throw new Error('stub must not run in full mode');");
+  writeFileSync(join(tree, "lib/core/route-table.js"), "export function poolRoutes() { return []; }");
+  writeFileSync(join(tree, "lib/core/credits-service.js"), "export function poolRouteCredits() { return null; }");
+  writeFileSync(join(tree, "lib/channel-registry.js"), "export function readRegistry() { return { explicit: true }; }");
+  writeFileSync(
+    join(tree, "lib/index.js"),
+    [
+      'import { PiAiAdapter } from "@deepseek-ai/dsh-llm-pi-ai";',
+      'export function apply() {',
+      '  const a = new PiAiAdapter({ resolveApiKey: async () => "k" });',
+      '  const writable = process.permission?.has("fs.write", ' + JSON.stringify(depsDir) + ');',
+      '  if (!a.config || a.options || writable) { console.log("ACCEPT_RESULT:" + JSON.stringify({ exit: "failed", reason: "host", denied: 0 })); process.exit(3); }',
+      '  console.log("ACCEPT_RESULT:" + JSON.stringify({ exit: "failed", reason: "apply", denied: 0 }));',
+      '  process.exit(7);',
+      '}',
+    ].join("\n"),
+  );
+  const run = { id: "E-B-idle-r1", tree: "B", scenario: "E", load: "idle", round: 1 };
+  const outcome = await runOne(run, tree, { sha: PINS.B, digest: treeDigest(tree) }, {
+    mode: "full", duration: 120, timeoutMs: 5000, hostDepsDir: depsDir,
+  });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.error, "apply");
+  assert.equal(outcome.exitCode, 7);
 });

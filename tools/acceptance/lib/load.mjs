@@ -73,12 +73,26 @@ export async function replay({
   batch,
   chat,
   formal = false,
+  signal,
   clock = () => performance.now(),
-  wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+  wait,
 }) {
+  const waitFn = wait ?? ((ms) => new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return; }
+    const onAbort = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  }));
   const schedule = [];
   const pause = async (deadline) => {
-    while (clock() < deadline) await wait(Math.ceil(deadline - clock()));
+    while (clock() < deadline) {
+      if (signal?.aborted) throw signal.reason;
+      await waitFn(Math.ceil(deadline - clock()));
+    }
+    if (signal?.aborted) throw signal.reason;
   };
   let jobs = [];
   if (!idle) {
@@ -103,6 +117,7 @@ export async function replay({
       if (actualAt - scheduledAt > 100) throw Object.assign(new Error("late load"), {
         code: "gap", gap: { kind: "load", scheduledAt, actualAt },
       });
+      if (signal?.aborted) throw signal.reason;
       await job.run();
       schedule.push({ kind: job.kind, scheduledAt, actualAt, end: clock() });
     }

@@ -95,20 +95,28 @@ const memory = () => {
   return { rssMiB: round(rss / 1048576), heapMiB: round(heapUsed / 1048576) };
 };
 
-export function startObservation(enabled, firstObservableMs = performance.now(), { maxWindows = Infinity } = {}) {
+const emptyIo = () => ({ registryReads: 0, authScans: 0, reads: 0, bytes: 0, stats: 0, writes: 0, failures: 0, pending: 0 });
+
+export function startObservation(enabled, firstObservableMs = performance.now(), { maxWindows = Infinity, onGap } = {}) {
   const sampleStartMs = performance.now();
   const initial = memory();
   const meter = createWindows({ maxWindows });
   const loop = monitorEventLoopDelay({ resolution: 10 });
   let timer, stopped = false;
-  let counters = () => ({});
+  let counters = () => ({ io: emptyIo(), modelCalls: 0, probeCalls: 0, pending: 0, requests: 0 });
   function schedule() {
     if (stopped || meter.done()) return;
     const wait = Math.max(0, Math.ceil(meter.deadline() - performance.now()));
     timer = setTimeout(() => {
       if (stopped || meter.done()) return;
       const now = performance.now();
-      if (now >= meter.deadline()) meter.observe(now, process.cpuUsage(), { ...memory(), ...counters() });
+      if (now >= meter.deadline()) {
+        meter.observe(now, process.cpuUsage(), { ...memory(), ...counters() });
+        if (meter.gaps.length > 0) {
+          onGap?.(meter.gaps[0]);
+          return;
+        }
+      }
       schedule();
     }, wait);
   }
@@ -126,6 +134,17 @@ export function startObservation(enabled, firstObservableMs = performance.now(),
     enabled,
     track(fn) { counters = fn; },
     dispose,
+    partial() {
+      return {
+        enabled,
+        firstObservableMs,
+        sampleStartMs,
+        windows: [...meter.windows],
+        gaps: [...meter.gaps],
+        initial,
+        final: memory(),
+      };
+    },
     finish() {
       const endMs = performance.now();
       const cpu = process.cpuUsage();

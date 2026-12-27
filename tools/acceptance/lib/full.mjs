@@ -154,25 +154,51 @@ export function writeRawRound(outDir, run, outcome, meta) {
     node: meta.node,
     platform: meta.platform,
     arch: meta.arch,
+    dependencies: meta.dependencies ?? null,
     observation: meta.observation,
     performance: true,
   };
   write("metadata.json", JSON.stringify(metadata, null, 2) + "\n");
 
   if (!outcome.ok) {
+    const partial = outcome.partial;
+    if (partial) {
+      const events = Object.entries(partial.timeline ?? {})
+        .filter(([, atMs]) => Number.isFinite(atMs))
+        .sort((a, b) => a[1] - b[1])
+        .map(([event, atMs]) => ({ runId: run.id, event, atMs }));
+      const windows = Array.isArray(partial.windows) ? partial.windows : [];
+      const resources = [];
+      if (partial.initial) resources.push({ runId: run.id, phase: "initial", ...partial.initial, cumulativeTcpConnects: null, pendingProbes: null });
+      if (partial.final) resources.push({ runId: run.id, phase: "final", ...partial.final, cumulativeTcpConnects: null, pendingProbes: null });
+      if (partial.quiet) resources.push({ runId: run.id, phase: "quiet", ...partial.quiet, cumulativeTcpConnects: null, pendingProbes: null });
+      write("events.jsonl", toJsonl(events));
+      write("windows.jsonl", toJsonl(windows.map((w, i) => ({ runId: run.id, index: i + 1, ...w }))));
+      write("resources.jsonl", toJsonl(resources));
+    }
     write("outcome.json", JSON.stringify({
       runId: run.id,
       ok: false,
+      exitCode: outcome.exitCode ?? null,
+      signal: outcome.signal ?? null,
+      unhandledRejections: outcome.unhandledRejections ?? 0,
       reason: outcome.error,
       denied: outcome.denied ?? 0,
       gap: outcome.gap ?? null,
+      gaps: partial?.gaps ?? [],
+      warmAtMs: partial?.warmAtMs ?? null,
+      firstObservableMs: partial?.firstObservableMs ?? null,
+      sampleStartMs: partial?.sampleStartMs ?? null,
+      beforeImportCpuMs: partial?.beforeImportCpuMs ?? null,
       elapsedMs: outcome.elapsedMs ?? null,
+      stdoutBytes: outcome.stdoutBytes ?? null,
       performance: false,
     }, null, 2) + "\n");
     return dir;
   }
 
   const row = outcome.result;
+  const windowCpuMs = round3(row.stats.windows.reduce((sum, w) => sum + w.cpuMs, 0));
   const events = Object.entries(row.timeline)
     .sort((a, b) => a[1] - b[1])
     .map(([event, atMs]) => ({ runId: run.id, event, atMs }));
@@ -180,9 +206,9 @@ export function writeRawRound(outDir, run, outcome, meta) {
     events.push({ runId: run.id, event: "batch:" + task.kind, scheduledAt: task.scheduledAt, actualAt: task.actualAt, endAt: task.end });
   }
   const resources = [
-    { runId: run.id, phase: "initial", ...row.stats.initial, connections: null, pending: null },
-    { runId: run.id, phase: "final", ...row.stats.final, connections: row.connections, pending: row.observed.pending },
-    { runId: run.id, phase: "quiet", ...row.stats.quiet, connections: 0, pending: 0 },
+    { runId: run.id, phase: "initial", ...row.stats.initial, cumulativeTcpConnects: 0, pendingProbes: 0 },
+    { runId: run.id, phase: "final", ...row.stats.final, cumulativeTcpConnects: row.connections, pendingProbes: row.observed.pending },
+    { runId: run.id, phase: "quiet", ...row.stats.quiet, cumulativeTcpConnects: row.connections, pendingProbes: 0 },
   ];
   write("events.jsonl", toJsonl(events));
   write("windows.jsonl", toJsonl(row.stats.windows.map((w, i) => ({ runId: run.id, index: i + 1, ...w }))));
@@ -191,20 +217,33 @@ export function writeRawRound(outDir, run, outcome, meta) {
     runId: run.id,
     ok: true,
     exit: row.exit,
+    exitCode: outcome.exitCode ?? 0,
+    signal: outcome.signal ?? null,
+    unhandledRejections: 0,
     cleaned: row.cleaned,
     denied: row.denied,
     warnings: row.warnings,
     errors: row.errors,
-    connections: row.connections,
+    cumulativeTcpConnects: row.connections,
     counters: row.counters,
     observed: row.observed,
     elapsedMs: outcome.elapsedMs ?? null,
-    cpuMs: row.cpuMs,
+    stdoutBytes: outcome.stdoutBytes ?? null,
+    firstObservableMs: row.stats.firstObservableMs,
+    sampleStartMs: row.stats.sampleStartMs,
+    beforeImportCpuMs: row.stats.beforeImportCpuMs,
+    windowCpuMs,
     tailCpuMs: row.stats.tailCpuMs,
+    totalCpuMs: row.cpuMs,
+    cpuMs: row.cpuMs,
     peakCpuMs: row.stats.peakCpuMs,
     loopP99Ms: row.stats.loopP99Ms,
     loopSamples: row.stats.loopSamples,
     peakRssMiB: row.peakRssMiB,
+    warmAtMs: row.warmAtMs,
+    firstModelMs: row.firstModelMs,
+    firstStatusMs: row.firstStatusMs,
+    firstChunkMs: row.firstChunkMs,
     io: row.stats.io,
     gaps: row.stats.gaps,
     firstModelReason: row.firstModelReason,

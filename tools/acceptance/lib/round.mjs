@@ -5,6 +5,7 @@ import { ensure, HERE } from "./identity.mjs";
 import { createSandbox } from "./sandbox.mjs";
 import { validateMeasurement, stages as measurementStages } from "./validation.mjs";
 import { defaultTimeoutMs } from "./full.mjs";
+import { inspectHostDeps } from "./host-deps.mjs";
 import { seed } from "./fixtures.mjs";
 import { createGate } from "./metrics.mjs";
 
@@ -16,9 +17,10 @@ const counterNames = ["requests", "status", "statusOk", "calendar", "failures"];
 const columns = ["id", "tree", "scenario", "load", "sha", "digest", "exit", "cleaned", "firstModelReason",
   "counters", ...times, ...counts];
 const stages = new Set(["sandbox", "identity", "guard", "stub", "import", "apply", "adapter", "settings",
-  "status", "fixture", "load", "cleanup", "isolation", "host", ...measurementStages]);
+  "status", "fixture", "load", "cleanup", "isolation", "host", "unhandled", ...measurementStages]);
 const count = (n) => Number.isSafeInteger(n) && n >= 0;
-const failed = (error, denied = 0) => ({ ok: false, error, denied });
+const failed = (error, denied = 0) => ({ ok: false, error, denied, exitCode: null, signal: null, unhandledRejections: 0 });
+const PARTIAL_KEYS = ["timeline", "windows", "gaps", "initial", "final", "quiet", "firstObservableMs", "sampleStartMs", "beforeImportCpuMs", "warmAtMs"];
 
 // 不将期望标签覆盖在返回值上，也不把未经检查的额外字段写入报告。
 export function validateResult(row, run, identity, duration, mode = run.round ? "full" : "smoke") {
@@ -52,11 +54,19 @@ function decode(stdout, code, run, identity, duration, mode) {
     const row = JSON.parse(lines[0].slice(prefix.length));
     if (row.exit === "failed" && stages.has(row.reason) && count(row.denied)) {
       const outcome = failed(row.reason, row.denied);
+      outcome.unhandledRejections = count(row.unhandledRejections) ? row.unhandledRejections : 0;
       if (row.reason === "gap" && row.gap) {
         const { kind, scheduledAt, actualAt } = row.gap;
         if (["load", "cpu"].includes(kind) && Number.isFinite(scheduledAt) && Number.isFinite(actualAt) && actualAt > scheduledAt) {
           outcome.gap = { kind, scheduledAt, actualAt, lateMs: actualAt - scheduledAt };
         }
+      }
+      if (mode === "full" && row.partial && typeof row.partial === "object" && !Array.isArray(row.partial)) {
+        const partial = {};
+        for (const key of PARTIAL_KEYS) {
+          if (Object.hasOwn(row.partial, key)) partial[key] = row.partial[key];
+        }
+        outcome.partial = partial;
       }
       return outcome;
     }
@@ -68,11 +78,15 @@ function decode(stdout, code, run, identity, duration, mode) {
   }
 }
 
-function spawnWorker(box, run, tree, identity, duration, timeoutMs, mode) {
+function spawnWorker(box, run, tree, identity, duration, timeoutMs, mode, hostDepsDir) {
   const args = ["--permission", ...[HERE, tree, box.root].map((dir) => "--allow-fs-read=" + dir),
     "--allow-fs-write=" + box.root, join(HERE, "worker.mjs"), tree, run.tree, run.scenario, run.load, String(duration), mode, run.fault ?? "", run.collection ?? ""];
   let transportEntry = "";
-  if (run.fault === "proxySwitch") {
+  if (mode === "full") {
+    const deps = inspectHostDeps(hostDepsDir);
+    args.splice(1, 0, "--allow-fs-read=" + deps.dir);
+    transportEntry = deps.dir;
+  } else if (run.fault === "proxySwitch") {
     // 只有这一个独立故障进程需要宿主传输包。不能把整个宿主目录交给 worker。
     const base = process.env.DSH_HOST_DEPS_DIR;
     ensure(isAbsolute(base ?? ""), "ERR_HOST_SOURCE");
@@ -108,18 +122,21 @@ function spawnWorker(box, run, tree, identity, duration, timeoutMs, mode) {
       clearTimeout(timer);
       if (signal) failure ??= "signal";
       const outcome = failure ? failed(failure) : decode(stdout, code, run, identity, duration, mode);
+      outcome.exitCode = code ?? null;
+      outcome.signal = signal ?? null;
       outcome.elapsedMs = performance.now() - spawned;
+      if (mode === "full") outcome.stdoutBytes = Buffer.byteLength(stdout, "utf8");
       resolve(outcome);
     });
   });
 }
 
-export async function runOne(run, tree, identity, { duration, mode = "isolate", timeoutMs = defaultTimeoutMs(duration, mode) }) {
+export async function runOne(run, tree, identity, { duration, mode = "isolate", timeoutMs = defaultTimeoutMs(duration, mode), hostDepsDir }) {
   const box = createSandbox(run);
   let outcome;
   try {
     seed(run.scenario, { sandbox: box, fault: run.fault });
-    outcome = await spawnWorker(box, run, tree, identity, duration, timeoutMs, mode);
+    outcome = await spawnWorker(box, run, tree, identity, duration, timeoutMs, mode, hostDepsDir);
   } catch (error) {
     outcome = failed(error.code === "ERR_HOST_SOURCE" ? "host-source" : "sandbox");
   } finally {

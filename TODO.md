@@ -4,7 +4,7 @@
 
 ## 下次从这里开始
 
-M7.1-R3 已完成正式 60 轮 × 120 秒编排器、原始分轮归档与 `kit.mjs compare` 摘要输出，复跑见 `tools/acceptance/README.md`。M7.1 审查发现的阻断项已全部闭环，验收工具 62/62。尚未启动 M7.2 两小时实测（`P05`），等待单独指令（亦可选做 M7.3 长稳/生命周期、M8.1 升降级回退或 M8.2 本地打包）。下次桌面验收时打开「驼峰积分池」的到期与设置页，按 `src/client/pool/calendar-view.js`、`proxy-view.js` 核对真实宿主主题、焦点、代理错误与重试。此次 380px 验证使用 Edge 和 React 18 加模拟宿主，未重载桌面版。下列宿主观察项保留。
+M7.1-R3.1 已完成小收口：正式 `--mode full` 绑定只读真实 `DSH_HOST_DEPS_DIR`（7 包版本+摘要入 `rig`，同步线程内解析钩子无需 `--allow-worker`），采样器移至 `treeDigest` 后并使用安全默认计数器与 CPU `gap` 即时中止，原始归档补齐 `exitCode` / `signal` / `unhandledRejections` / `warmAtMs` / `windowCpuMs` / 采样开销 / 失败轮明细与一致的 `resources.jsonl` 口径，验收工具 67/67。复跑见 `tools/acceptance/README.md`。尚未启动 M7.2 两小时实测（`P05`），等待单独指令（亦可选做 M7.3 长稳/生命周期、M8.1 升降级回退或 M8.2 本地打包）。下次桌面验收时打开「驼峰积分池」的到期与设置页，按 `src/client/pool/calendar-view.js`、`proxy-view.js` 核对真实宿主主题、焦点、代理错误与重试。此次 380px 验证使用 Edge 和 React 18 加模拟宿主，未重载桌面版。下列宿主观察项保留。
 
 1. 在桌面版 DeepSeek Harness 重新加载 `dsh-camel-pool` 后，打开侧栏「驼峰积分池」核对：概览余额卡/交互分布条/快捷跳转/折叠代金券/签到明细回执、路由搜索与筛选、路由↔模型互跳、用量页 14 天多指标趋势与平台展开明细、设置页「偏好设置 / 积分包」子页签、`/` 与 `Escape` 快捷键以及「展开工作台」宽视图。
 2. 此前待观察项保持不变：小浣熊下次实际领取、冷启动后 `bailian` 自动补挂（预期 10 条路由）、概览与用量页瞬态重试及 `workbuddy2` 扫码重登。
@@ -80,7 +80,7 @@ M7.1-R3 已完成正式 60 轮 × 120 秒编排器、原始分轮归档与 `kit.
 
 ## 最近完成
 
-- [x] 2026-12-28　**M7.1-R1/R2/R3 离线测量框架与正式编排收口（refactor/v2）**　`0e629d1` 完成隔离、A/B 身份、宿主依赖解析与 Undici 8 代理测试夹具；`800b0de` 完成真实虚拟驱动、E/T/F/X 夹具、时间线、逐秒 CPU/IO/延迟与 `smoke` 12/12、`diagnose` 10/10、`calibrate` 4/4；R3 补齐 60 轮 × 120 秒 `--mode full` 编排（奇偶轮 A/B 轮换、`5/35/65/95s` + `15s` 聊天调度、150s 超时预算、256 KiB 输出上限、120 窗封顶与预热后停轮询）、`rig` 摘要、`raw/<runId>/` 分轮归档与兼容 `kit.mjs compare` 的 `performance.json`（失败不写摘要）。R3 先红 9/10 后全套验收工具 62/62。仅本地提交，未改生产代码、未合并/同步、未跑 M7.2 两小时实测或启动桌面宿主。
+- [x] 2026-12-28　**M7.1-R1/R2/R3/R3.1 离线测量框架与正式编排收口（refactor/v2）**　`0e629d1` 完成隔离、A/B 身份、宿主依赖解析与 Undici 8 代理测试夹具；`800b0de` 完成真实虚拟驱动、E/T/F/X 夹具、时间线与 `smoke` 12/12、`diagnose` 10/10、`calibrate` 4/4；`48eadd7` 补齐 60 轮 × 120 秒 `--mode full` 编排、`rig`、`raw/<runId>/` 与 `performance.json`；R3.1 绑定真实 7 个宿主包（同步 `registerHooks` 解析并纳入 `rig`）、兼容真实 `PiAiAdapter.config`、消除首秒采样竞态、支持 CPU `gap` 即时中止、补齐 `exitCode` / `unhandledRejections` / `warmAtMs` / `windowCpuMs` / 失败轮部分明细与一致 `resources.jsonl`。R3.1 先红 5/15 后全套验收工具 67/67。仅本地提交，未改生产代码、未合并/同步、未跑 M7.2 两小时实测或启动桌面宿主。
 
 - [x] 2026-12-27　**M6 驱动装配、架构门禁与面板拆分（refactor/v2）**　基于 `002db17` 先复现重复装配、只读状态泄漏私有字段、反向依赖漏检、重复轮询、晚到响应与草稿丢失。回环夹具在发请求前避开 Fetch 禁用端口。五个可选驱动共用装配清单，面板状态私有，侧栏和工作台共享轮询。虚拟渠道冷启及热注册、转发回放和 3,200 组免费资格组合通过，保留 `forwardChat`。宿主依赖下 `build:client` 31 分片，`check` 42/42（101.60 秒，0 跳过），M6 专项 17/17，`check:imports` 直接及传递违例 0，`check:cold` 13+4，`verify` 通过。Edge 模拟宿主 380px 及宽工作台两种语言与深浅色共 8 组通过。未重载桌面、未合并、未同步。
 

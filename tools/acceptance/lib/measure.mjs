@@ -47,7 +47,9 @@ function checkCalendar(calendar, keys, observed) {
 }
 
 async function chat(host, origin, timeline) {
-  const apiKey = await host.adapter().options.resolveApiKey();
+  const adapter = host.adapter();
+  const cfg = adapter.config ?? adapter.options;
+  const apiKey = await cfg.resolveApiKey();
   const init = {
     method: "POST", headers: { authorization: "Bearer " + apiKey, "content-type": "application/json" },
     body: JSON.stringify({ model: target, messages: [{ role: "user", content: "ping" }], stream: true }),
@@ -62,7 +64,9 @@ async function chat(host, origin, timeline) {
   timeline.streamEnd = frame.endAtMs;
 }
 
-export async function measure({ host, tree, scenario, kind, mode = "smoke", fault, transport, durationMs, sampler, timeline, events }) {
+const emptyIo = () => ({ registryReads: 0, authScans: 0, reads: 0, bytes: 0, stats: 0, writes: 0, failures: 0, pending: 0 });
+
+export async function measure({ host, tree, scenario, kind, mode = "smoke", fault, transport, durationMs, sampler, timeline, events, gapSignal }) {
   const formal = mode === "full";
   const file = path => pathToFileURL(join(tree, path));
   const registry = join(process.env.DSH_HOME, "connect-channels.json");
@@ -71,14 +75,21 @@ export async function measure({ host, tree, scenario, kind, mode = "smoke", faul
   const idle = kind === "idle";
   const refused = fault === "refused";
   const streaming = !idle && keys.length && !refused;
-  const fixture = await prepareFixture(host, scenario, fault, timeline);
-  const { observed } = fixture;
   const io = sampler.enabled ? observeIO(process.env.DSH_HOME) : null;
-  sampler.track(() => ({ io: io.snapshot(), modelCalls: observed.modelCalls, probeCalls: observed.probeCalls,
-    pending: observed.pending, requests: host.counters.requests }));
+  let fixture;
+  sampler.track(() => ({
+    io: io ? io.snapshot() : emptyIo(),
+    modelCalls: fixture?.observed.modelCalls ?? 0,
+    probeCalls: fixture?.observed.probeCalls ?? 0,
+    pending: fixture?.observed.pending ?? 0,
+    requests: host.counters.requests,
+  }));
   let watch;
   try {
+    fixture = await prepareFixture(host, scenario, fault, timeline);
+    const { observed } = fixture;
     const setup = process.cpuUsage();
+    events.beforeImportCpuMs = (setup.user + setup.system) / 1000;
     timeline.importStart = now();
     const plugin = await import(file("lib/index.js"));
     timeline.importEnd = now();
@@ -102,9 +113,11 @@ export async function measure({ host, tree, scenario, kind, mode = "smoke", faul
         if (scenario !== "F") ensure(observed.keys.every(key => keys.includes(key)), "unexpectedRoute");
         if (streaming && timeline.model === undefined && host.adapter()) {
           observed.modelChecks++;
-          const options = host.adapter().options;
-          const listed = options.profiles().get("dsh-pool").piProvider.getModels();
-          if (listed.some(m => m.id === target) && options.resolveFallbackModel(target)?.id === target &&
+          const adapter = host.adapter();
+          const cfg = adapter.config ?? adapter.options;
+          const listed = cfg.profiles().get("dsh-pool").piProvider.getModels();
+          const resolveFallback = adapter.resolveFallbackModel ?? cfg.resolveFallbackModel;
+          if (listed.some(m => m.id === target) && resolveFallback(target)?.id === target &&
               routes.some(r => r.key === "virt-a" && r.panel?.readOnly)) timeline.model = now();
         }
         if (timeline.warm === undefined && timeline.mounted !== undefined && scenario !== "F") {
@@ -133,7 +146,7 @@ export async function measure({ host, tree, scenario, kind, mode = "smoke", faul
     ensure(host.adapterAt() >= timeline.applyStart && host.adapterAt() <= timeline.applyEnd, "adapter");
     watch = setInterval(inspect, 10);
     const result = await replay({
-      idle, calendar: kind === "calendar", start: timeline.applyEnd, durationMs, fault, formal,
+      idle, calendar: kind === "calendar", start: timeline.applyEnd, durationMs, fault, formal, signal: gapSignal,
       async batch() {
         if (failure) throw failure;
         for (let i = 0; i < 3; i++) {

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { canonical, ensure, PINS, preflight } from "./lib/identity.mjs";
+import { inspectHostDeps } from "./lib/host-deps.mjs";
 import { faults, wallets } from "./lib/fixtures.mjs";
 import { runOne } from "./lib/round.mjs";
 import { createFailure } from "./lib/metrics.mjs";
@@ -78,7 +79,7 @@ function markdown(summary) {
   const note = summary.performance
     ? "正式 60 轮 × 120 秒离线配对记录（宿主接口使用桩，不推断桌面性能）。"
     : "离线短测，宿主接口使用桩。只核对测量链路，不作为正式性能数据。";
-  const lines = ["# M7.1-R3 · " + summary.mode, "", note, ""];
+  const lines = ["# M7.1 · " + summary.mode, "", note, ""];
   for (const [name, tree] of Object.entries(summary.trees)) {
     lines.push("- " + name + " " + tree.sha + " · " + tree.files + " files · " + tree.digest);
   }
@@ -98,11 +99,14 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const executeRun = deps.runOne ?? runOne;
   const identity = doPreflight(options);
   const formal = options.mode === "full";
+  const hostDeps = formal ? (deps.inspectHostDeps ?? inspectHostDeps)(deps.hostDepsDir) : null;
   const observation = options.mode === "isolate" ? null : {
     clock: "worker performance.timeOrigin", windowMs: 1000, loopResolutionMs: 10, modelPollMs: 10,
     stableMs: 20, catalogBuilds: null, cacheHits: null, missingReason: "no public counters",
   };
-  const dependencies = options.mode === "diagnose" ? "offline-stub + undici@8.12.4 (proxySwitch)" : "offline-stub";
+  const dependencies = formal
+    ? hostDeps.summary
+    : options.mode === "diagnose" ? "offline-stub + undici@8.12.4 (proxySwitch)" : "offline-stub";
   const rig = formal ? computeRig({
     harness: identity.harness,
     mode: "full",
@@ -127,20 +131,25 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     ensure(!seen.has(run.id), "ERR_DUPLICATE_RUN");
     seen.add(run.id);
     const tree = run.tree === "A" ? options.a : options.b;
-    const outcome = await executeRun(run, tree, identity.trees[run.tree], options);
+    const outcome = await executeRun(run, tree, identity.trees[run.tree], {
+      ...options,
+      ...(formal ? { hostDepsDir: hostDeps.dir } : {}),
+    });
     summary.spawnToCloseMs[run.id] = outcome.elapsedMs ?? null;
     if (formal) {
       writeRawRound(options.out, run, outcome, {
         sha: identity.trees[run.tree].sha, digest: identity.trees[run.tree].digest, rig,
         harness: identity.harness, node: identity.node, platform: identity.platform, arch: identity.arch,
-        observation,
+        dependencies, observation,
       });
     }
     if (outcome.ok) {
       summary.runs.push(outcome.result);
       if (formal) entries.push({ run, row: outcome.result });
     } else summary.failures.push({
-      ...createFailure({ kind: "worker", reason: outcome.error, id: run.id }), denied: outcome.denied, gap: outcome.gap,
+      ...createFailure({ kind: "worker", reason: outcome.error, id: run.id }),
+      denied: outcome.denied, gap: outcome.gap,
+      exitCode: outcome.exitCode ?? null, unhandledRejections: outcome.unhandledRejections ?? 0,
     });
   }
   ensure(JSON.stringify(doPreflight(options)) === JSON.stringify(identity), "ERR_DRIFT");
