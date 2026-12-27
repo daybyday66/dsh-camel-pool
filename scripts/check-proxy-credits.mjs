@@ -153,29 +153,43 @@ test("new auto-claim is independent, late failure cannot overwrite today's succe
   assert.equal(readRetryDoc().days[dayKeyOf()].alpha.state, "done");
 });
 
-test("panel-only claims use CONNECT for every stage and release idle tunnels", options, async t => {
+test("panel-only claims use the configured proxy for every stage and release idle sockets", options, async t => {
   const f = await fixture(t);
   const requests = [];
   const closed = [];
-  const tunnel = http.createServer((req, res) => {
+  const target = new URL(f.entry.baseUrl);
+  const destinations = [];
+  function respond(req, res) {
     req.resume();
-    requests.push([req.method, req.url]);
-    const data = req.url === pending ? [popup]
-      : req.url === complete ? { dailyRewardStatus: "GRANTED" }
+    const parsed = new URL(req.url, target);
+    const path = parsed.pathname + parsed.search;
+    requests.push([req.method, path]);
+    const data = path === pending ? [popup]
+      : path === complete ? { dailyRewardStatus: "GRANTED" }
         : { totalBalance: requests.some(([method]) => method === "POST") ? 37 : 10 };
     res.writeHead(200, { "content-type": "application/json", connection: "keep-alive" });
     res.end(JSON.stringify({ flag: true, code: 0, data }));
+  }
+  // Older Undici tunnels HTTP. Undici 8 uses absolute-form HTTP requests by default.
+  // Never forward to the target. Check the destination and lifetime of both wire formats.
+  const tunnel = http.createServer(respond);
+  const proxy = http.createServer((req, res) => {
+    destinations.push(new URL(req.url).origin);
+    respond(req, res);
   });
-  tunnel.keepAliveTimeout = 30000;
-  const proxy = http.createServer();
-  proxy.on("connect", (_, socket) => {
+  proxy.keepAliveTimeout = tunnel.keepAliveTimeout = 30000;
+  proxy.on("connection", socket => {
     closed.push(new Promise(resolve => socket.once("close", resolve)));
+  });
+  proxy.on("connect", (req, socket) => {
+    destinations.push("http://" + req.url);
     socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
     tunnel.emit("connection", socket);
   });
   const url = await listen(proxy);
   t.after(() => {
     proxy.close();
+    proxy.closeAllConnections();
     tunnel.closeAllConnections();
   });
   await save("custom", url);
@@ -185,6 +199,8 @@ test("panel-only claims use CONNECT for every stage and release idle tunnels", o
   assert.deepEqual(requests.slice(0, 2).sort(), [["GET", pending], ["GET", balance]].sort());
   assert.deepEqual(requests.slice(2), [["POST", complete], ["GET", balance]]);
   assert.deepEqual(f.hits, []);
+  assert.ok(destinations.length > 0);
+  for (const origin of destinations) assert.equal(origin, target.origin);
   assert.ok(closed.length > 0);
   await Promise.all(closed);
 });

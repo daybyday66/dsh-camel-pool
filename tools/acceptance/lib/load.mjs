@@ -1,6 +1,6 @@
 /**
  * 固定负载生成：idle 不产生请求；replay 周期性重放状态快照；
- * calendar 周期性请求用量日历。绝对时间触发，迟到样本记入 gaps，不补发。
+ * calendar 周期性请求到期日历。绝对时间触发，迟到样本记入 gaps，不补发。
  */
 export function createLoad({ kind = "idle", durationMs = 2000, host, gapToleranceMs = 50 } = {}) {
   if (!["idle", "replay", "calendar"].includes(kind)) throw new Error("未知负载：" + kind);
@@ -10,6 +10,8 @@ export function createLoad({ kind = "idle", durationMs = 2000, host, gapToleranc
   let timer = null;
   let stopped = false;
   let seq = 0;
+  let pending;
+  let failed = 0;
 
   async function tick(index) {
     if (stopped) return;
@@ -23,19 +25,21 @@ export function createLoad({ kind = "idle", durationMs = 2000, host, gapToleranc
     }
     try {
       if (kind === "replay") await host.get("/plugins/dsh-pool/status");
-      if (kind === "calendar") await host.get("/plugins/dsh-connect/usage");
+      if (kind === "calendar") await host.get("/plugins/dsh-connect/calendar");
       samples.push(actualAt);
     } catch {
-      /* 负载失败由 host.counters.failures 记录，不在这里吞掉指标口径 */
+      failed++;
     }
   }
 
   function scheduleNext() {
     if (kind === "idle" || stopped) return;
+    if ((seq + 1) * 100 >= durationMs) return;
     const index = seq++;
     const delay = Math.max(0, (index + 1) * 100 - (performance.now() - startedAt));
     timer = setTimeout(async () => {
-      await tick(index);
+      pending = tick(index);
+      await pending;
       scheduleNext();
     }, delay);
   }
@@ -52,7 +56,9 @@ export function createLoad({ kind = "idle", durationMs = 2000, host, gapToleranc
     async stop() {
       stopped = true;
       if (timer) clearTimeout(timer);
-      return { kind, samples: samples.length, gaps };
+      await pending;
+      const expected = kind === "idle" ? 0 : Math.max(0, Math.ceil(durationMs / 100) - 1);
+      return { kind, samples: samples.length, gaps, failed, expected };
     },
   };
 }

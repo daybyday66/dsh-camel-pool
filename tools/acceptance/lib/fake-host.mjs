@@ -6,33 +6,18 @@
  * - llm.registerAdapter：记录 dsh-pool 适配器与首次注册时刻。
  * 不连接真实宿主、不读真实 profile、不发真实上游请求。
  */
-import { Socket } from "node:net";
+import { installGuard } from "./guard.mjs";
 
-export function createHost({ id = "host", scenario = "T" } = {}) {
+export function createHost({ id = "host", scenario = "T", keepGuard = false } = {}) {
   const routes = new Map();
   const effects = [];
   const warnings = [];
   const errors = [];
-  const counters = { requests: 0, status: 0, statusOk: 0, modelCalls: 0, failures: 0 };
-  const outbound = [];
-  const startedAt = performance.now();
+  const counters = { requests: 0, status: 0, statusOk: 0, calendar: 0, failures: 0 };
+  const guard = installGuard(counters);
   let poolAdapter = null;
   let adapterAtMs = null;
   let released = false;
-
-  const originalConnect = Socket.prototype.connect;
-  Socket.prototype.connect = function guardedConnect(...args) {
-    const options = Array.isArray(args[0]) ? args[0][0] : args[0];
-    const host = options?.host;
-    const port = Number(options?.port);
-    if (host === "127.0.0.1" || host === "::1" || host === "localhost") {
-      outbound.push({ host, port });
-      return originalConnect.apply(this, args);
-    }
-    outbound.push({ host, port, rejected: true });
-    counters.failures += 1;
-    throw new Error("验收宿主禁止非回环连接：" + host + ":" + port);
-  };
 
   const ctx = {
     effect(fn) {
@@ -41,8 +26,12 @@ export function createHost({ id = "host", scenario = "T" } = {}) {
     },
     logger: {
       info() {},
-      warn(message) { warnings.push(String(message)); },
-      error(...args) { errors.push(args.map(String).join(" ")); },
+      warn(message) {
+        // 两个固定版本在无凭据夹具下均会给出这一条预期提示。
+        if (message === "dsh-pool: 七牛 暂不可用" && !warnings.length) warnings.push("no-credentials");
+        else errors.push("unexpected-warning");
+      },
+      error() { errors.push("host"); },
     },
     webServer: {
       register({ path, handler }) {
@@ -73,37 +62,37 @@ export function createHost({ id = "host", scenario = "T" } = {}) {
 
   async function get(path) {
     counters.requests += 1;
-    let handler;
-    try {
-      handler = route(path);
-    } catch (error) {
-      counters.failures += 1;
-      throw error;
-    }
+    const calendar = path === "/plugins/dsh-connect/calendar";
+    if (calendar) counters.calendar++;
     let status;
     let body = "";
     const req = {
       method: "GET",
       url: path,
-      // Host 必须是「回环主机 + 合法端口」：插件 loopbackRequest 会剥端口校验，
-      // 端口为 0 或缺失会被判成不可信并回 403 request-not-trusted。
-      headers: { host: "127.0.0.1:4494", accept: "application/json" },
+      // 只在内存内调用处理器，不借用桌面端的实际监听地址。
+      headers: { host: "127.0.0.1:1", accept: "application/json" },
       socket: { remoteAddress: "127.0.0.1" },
     };
     const res = {
       writeHead(code) { status = code; },
       end(text) { body = String(text ?? ""); },
     };
-    await handler(req, res);
-    if (status !== 200) {
-      counters.failures += 1;
-      throw new Error(path + " 返回 " + status + "：" + body.slice(0, 300));
+    try {
+      await route(path)(req, res);
+      if (status !== 200) throw new Error("HTTP");
+      const value = JSON.parse(body);
+      if (value == null || typeof value !== "object" || Array.isArray(value)) throw new Error("JSON");
+      if (calendar && (!Array.isArray(value.days) || !value.totals)) throw new Error("calendar");
+      if (path === "/plugins/dsh-pool/status") {
+        if (!Array.isArray(value.models)) throw new Error("status");
+        counters.status++;
+        counters.statusOk++;
+      }
+      return value;
+    } catch (error) {
+      counters.failures++;
+      throw error;
     }
-    if (path.startsWith("/plugins/dsh-pool/status")) {
-      counters.status += 1;
-      counters.statusOk += 1;
-    }
-    return JSON.parse(body);
   }
 
   return {
@@ -114,18 +103,17 @@ export function createHost({ id = "host", scenario = "T" } = {}) {
     counters,
     warnings,
     errors,
-    outbound,
+    guard,
     get,
     adapter() { return poolAdapter; },
     adapterAt() { return adapterAtMs; },
-    markModelCall() { counters.modelCalls += 1; },
-    release() {
+    async release() {
       if (released) return;
       released = true;
-      Socket.prototype.connect = originalConnect;
       for (const fn of effects.reverse()) {
-        try { fn(); } catch (error) { errors.push(String(error)); }
+        try { await fn(); } catch { errors.push("cleanup"); }
       }
+      try { await guard.release(keepGuard); } catch { errors.push("cleanup"); }
     },
   };
 }

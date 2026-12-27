@@ -1,10 +1,10 @@
 # 驼峰开发看板
 
-更新于 2026-12-27 · 1.0.50 / ux-v90 · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
+更新于 2026-12-28 · 1.0.50 / ux-v90 · [发布记录](./CHANGELOG.md) · [维护约定](./AGENTS.md)
 
 ## 下次从这里开始
 
-M6 已完成，M7 第一批（B01–B03、P01–P04）已完成（离线框架 + 真实宿主依赖）：基线 `ac79bf8` 的预检与隔离自测通过，`tools/acceptance/` 下的离线测量框架 19/19 自测、12/12 冒烟（A/B 两棵树 × E/T × idle/replay/calendar）全绿，另有 F 新装与 X 故障负例。B03 的「真实宿主依赖五命令」已在真实宿主 `resources\app\dsh\node_modules`（`@deepseek-ai/dsh-llm-pi-ai` 0.3.0-rc.5、`undici` 8.12.4、`@earendil-works/pi-ai` 1.9.0）下全绿、零跳过：`build:client` 1.04 秒、`check` 98.32 秒（9/9 测试、`skipped 0`）、`check:imports` 26.05 秒、`check:cold` 23.17 秒、`verify` 3.73 秒；跑完后 HEAD 仍为 `ac79bf8`、工作区干净、253 个文件按内容哈希一致。接着启动 M7.2 的 60 次 × 120 秒正式性能组；正式组、长稳组与桌面重载组不得同机并行。下次桌面验收时打开「驼峰积分池」的到期与设置页，按 `src/client/pool/calendar-view.js`、`proxy-view.js` 核对真实宿主主题、焦点、代理错误与重试。此次 380px 验证使用 Edge 和 React 18 加模拟宿主，未重载桌面版。下列宿主观察项保留。
+M7.1-R1 已完成隔离与证据修复，复跑见 `tools/acceptance/README.md`。旧记录里的七项 PASS、T 场景 80 分和 B03 全绿结论撤回。P01–P04 保留 RETEST，下一步待授权做 M7.1-R2 的真实虚拟驱动与采样校准，不启动 M7.2。下次桌面验收时打开「驼峰积分池」的到期与设置页，按 `src/client/pool/calendar-view.js`、`proxy-view.js` 核对真实宿主主题、焦点、代理错误与重试。此次 380px 验证使用 Edge 和 React 18 加模拟宿主，未重载桌面版。下列宿主观察项保留。
 
 1. 在桌面版 DeepSeek Harness 重新加载 `dsh-camel-pool` 后，打开侧栏「驼峰积分池」核对：概览余额卡/交互分布条/快捷跳转/折叠代金券/签到明细回执、路由搜索与筛选、路由↔模型互跳、用量页 14 天多指标趋势与平台展开明细、设置页「偏好设置 / 积分包」子页签、`/` 与 `Escape` 快捷键以及「展开工作台」宽视图。
 2. 此前待观察项保持不变：小浣熊下次实际领取、冷启动后 `bailian` 自动补挂（预期 10 条路由）、概览与用量页瞬态重试及 `workbuddy2` 扫码重登。
@@ -80,7 +80,7 @@ M6 已完成，M7 第一批（B01–B03、P01–P04）已完成（离线框架 +
 
 ## 最近完成
 
-- [x] 2026-12-27　**M7 第一批 基线锁定与离线测量框架（refactor/v2）**　基于 `ac79bf8` 先写会失败的测试再实现：新增 `tools/acceptance/`（`run.mjs`、`worker.mjs`、`lib/{fake-host,fixtures,load,metrics,sampler,sandbox}.mjs`、`test/{isolation,metrics,scenarios}.test.mjs`），覆盖 P01 的九类先失败用例、P02 的 E/F/T/X 场景、P03 的指标口径与 P04 的 12 次冒烟。`node --test` 19/19 通过，冒烟 12/12 零失败（E 场景首模型为空并附原因，T 场景三驱动 80 分）。B01 预检 `PRECHECK_ONLY` 通过（SHA、版本 1.0.50、42 项检查、三个入口 1893/25292/3503 字节）；B02 隔离负例 4/4（哨兵、越界、未登记网络）。B03 在真实宿主依赖 `resources\app\dsh\node_modules`（`@deepseek-ai/dsh-llm-pi-ai` 0.3.0-rc.5、`undici` 8.12.4、`@earendil-works/pi-ai` 1.9.0）下五条命令全绿、零跳过：`build:client` 1.04 秒、`check` 98.32 秒（9/9、`skipped 0`）、`check:imports` 26.05 秒、`check:cold` 23.17 秒、`verify` 3.73 秒；跑完 HEAD 仍为 `ac79bf8`、工作区干净、253 文件按内容哈希一致。仅本地提交，未合并、同步或重载桌面宿主。
+- [x] 2026-12-28　**M7.1-R1 隔离与证据复核（refactor/v2）**　从 `8348106` 接手，固定 A/B 为 `ce36cb3` 与 `ac79bf8`。首轮 12 项失败，补齐测试后验收工具 40/40，双树 E 隔离诊断 6/6，越界零次。B03 干净检出的四处导入解析均指向指定宿主的七个包。原始 B 在 Undici 8.12.4 下复现第九项代理测试超时，旧记录受本地 7.30.5 遮蔽。仅修正 `scripts/check-proxy-credits.mjs` 的测试服务器兼容性，保留超时及连接释放断言。R1 五命令、生成物与索引复核通过，`check` 42 个脚本、零跳过。未改生产代码，未同步或重载桌面宿主。
 
 - [x] 2026-12-27　**M6 驱动装配、架构门禁与面板拆分（refactor/v2）**　基于 `002db17` 先复现重复装配、只读状态泄漏私有字段、反向依赖漏检、重复轮询、晚到响应与草稿丢失。回环夹具在发请求前避开 Fetch 禁用端口。五个可选驱动共用装配清单，面板状态私有，侧栏和工作台共享轮询。虚拟渠道冷启及热注册、转发回放和 3,200 组免费资格组合通过，保留 `forwardChat`。宿主依赖下 `build:client` 31 分片，`check` 42/42（101.60 秒，0 跳过），M6 专项 17/17，`check:imports` 直接及传递违例 0，`check:cold` 13+4，`verify` 通过。Edge 模拟宿主 380px 及宽工作台两种语言与深浅色共 8 组通过。未重载桌面、未合并、未同步。
 

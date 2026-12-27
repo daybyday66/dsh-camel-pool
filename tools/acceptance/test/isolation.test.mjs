@@ -11,6 +11,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { listen } from "../../../scripts/_m4-host.mjs";
 import { createSandbox } from "../lib/sandbox.mjs";
 
 const SENTINELS = {
@@ -78,7 +79,7 @@ test("隔离：未登记地址在连接前被拒，登记后回环仍通", async
     response.writeHead(200, { "content-type": "application/json" });
     response.end('{"ok":true}');
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listen(server);
   const port = server.address().port;
   const box = createSandbox({ id: "endpoint" });
   try {
@@ -88,7 +89,7 @@ test("隔离：未登记地址在连接前被拒，登记后回环仍通", async
 
     assert.throws(() => box.allowEndpoint("https://api.example.com/v1"), { code: "ERR_SANDBOX_ENDPOINT" }, "非回环地址永不放行");
 
-    box.allowEndpoint(url);
+    box.allowEndpoint(url, server);
     const response = await box.fetch(url);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true });

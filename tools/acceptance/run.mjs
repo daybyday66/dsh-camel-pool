@@ -1,204 +1,103 @@
 #!/usr/bin/env node
-/**
- * P04 入口：父进程只做矩阵、spawn、超时、拒绝重复与汇总，绝不导入插件。
- * 用法：
- *   node tools/acceptance/run.mjs --mode smoke --a <TreeA> --b <TreeB> --out <空目录> --sha <40位SHA>
- */
-import { spawn } from "node:child_process";
+// 父进程只验证 Git 来源、调度和记录。R1 isolate 只验证 E 的隔离链路，不做正式性能组。
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { createGate, createFailure, summarize } from "./lib/metrics.mjs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { canonical, ensure, PINS, preflight } from "./lib/identity.mjs";
+import { runOne } from "./lib/round.mjs";
+import { createFailure } from "./lib/metrics.mjs";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const SCENARIOS = ["E", "T"];
-const LOADS = ["idle", "replay", "calendar"];
-const TREES = ["A", "B"];
+export { preflight, treeDigest } from "./lib/identity.mjs";
+export { runOne, validateResult } from "./lib/round.mjs";
 
-function error(code, message) {
-  return Object.assign(new Error(message), { code });
-}
-
-export function matrix(mode = "smoke") {
+export function matrix(mode) {
   const runs = [];
-  for (const tree of TREES) {
-    for (const scenario of SCENARIOS) {
-      for (const load of LOADS) runs.push({ id: scenario + "-" + tree + "-" + load, tree, scenario, load });
+  for (const tree of ["A", "B"]) {
+    for (const scenario of mode === "isolate" ? ["E"] : ["E", "T"]) {
+      for (const load of ["idle", "replay", "calendar"]) {
+        runs.push({ id: [scenario, tree, load].join("-"), tree, scenario, load });
+      }
     }
   }
-  if (mode === "smoke") return runs;
-  return runs; // full 用同一矩阵，仅 duration 不同
+  return runs;
 }
 
 export function parseCli(argv, io = {}) {
   const exists = io.exists ?? existsSync;
-  const emptyDir = io.emptyDir ?? ((path) => !existsSync(path) || readdirSync(path).length === 0);
-  const allowed = new Set(["mode", "a", "b", "out", "sha", "duration"]);
+  const emptyDir = io.emptyDir ?? ((path) => !existsSync(path) || readdirSync(canonical(path)).length === 0);
   const options = {};
   for (let index = 0; index < argv.length; index += 2) {
     const flag = argv[index];
-    if (typeof flag !== "string" || !flag.startsWith("--")) throw error("ERR_UNKNOWN_FLAG", "未知参数：" + flag);
-    const name = flag.slice(2);
-    if (!allowed.has(name)) throw error("ERR_UNKNOWN_FLAG", "拒绝参数：" + flag + "（不接受真实账户凭据或远端地址）");
-    if (index + 1 >= argv.length) throw error("ERR_MISSING_VALUE", flag + " 缺少值");
-    options[name] = argv[index + 1];
+    ensure(/^--(mode|a|b|out|sha|duration)$/.test(flag), "ERR_UNKNOWN_FLAG");
+    const key = flag.slice(2);
+    ensure(!Object.hasOwn(options, key), "ERR_DUPLICATE_FLAG");
+    const value = argv[index + 1];
+    ensure(value?.trim() && !value.startsWith("--"), "ERR_MISSING_VALUE");
+    options[key] = value;
   }
-  const mode = options.mode ?? "smoke";
-  if (mode !== "smoke" && mode !== "full") throw error("ERR_UNKNOWN_MODE", "只允许 smoke|full");
-  const sha = String(options.sha ?? "").toLowerCase();
-  if (!/^[0-9a-f]{40}$/.test(sha)) throw error("ERR_SHA_MISMATCH", "必须提供 40 位十六进制基线 SHA：" + (options.sha ?? ""));
-  const a = resolve(options.a ?? "");
-  const b = resolve(options.b ?? "");
-  if (!exists(a) || !exists(b)) throw error("ERR_TREE_MISSING", "源码树不存在：" + (!exists(a) ? a : b));
-  if (a === b) throw error("ERR_SAME_TREE", "A/B 不能是同一目录");
-  const out = resolve(options.out ?? "");
-  if (!emptyDir(out)) throw error("ERR_OUT_NOT_EMPTY", "输出目录必须不存在或为空：" + out);
-  const duration = Number(options.duration ?? (mode === "full" ? 120 : 2));
-  if (!Number.isFinite(duration) || duration <= 0) throw error("ERR_DURATION", "duration 必须为正数秒");
+  const { mode, sha } = options;
+  ensure(mode === "isolate" || mode === "smoke", "ERR_UNKNOWN_MODE");
+  ensure(sha === PINS.B, "ERR_SHA_MISMATCH");
+  ensure(options.a && options.b && options.out, "ERR_MISSING_VALUE");
+  const a = resolve(options.a), b = resolve(options.b), out = resolve(options.out);
+  ensure(exists(a) && exists(b), "ERR_TREE_MISSING");
+  ensure(a !== b, "ERR_SAME_TREE");
+  ensure(emptyDir(out), "ERR_OUT_NOT_EMPTY");
+  const duration = Number(options.duration ?? 2);
+  ensure(Number.isFinite(duration) && duration >= 0.2 && duration <= 10, "ERR_DURATION");
   return { mode, a, b, out, sha, duration, runs: matrix(mode) };
 }
 
-function spawnWorker(run, options) {
-  return new Promise((resolvePromise) => {
-    const args = [
-      join(HERE, "worker.mjs"),
-      "--tree", run.tree === "A" ? options.a : options.b,
-      "--tree-id", run.tree,
-      "--scenario", run.scenario,
-      "--load", run.load,
-      "--duration", String(options.duration),
-      "--sha", options.sha,
-    ];
-    const child = spawn(process.execPath, args, {
-      cwd: HERE,
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { SystemRoot: process.env.SystemRoot ?? "", WINDIR: process.env.WINDIR ?? "", PATH: process.env.PATH ?? "" },
-    });
-    let stdout = "";
-    let stderr = "";
-    const timer = setTimeout(() => {
-      child.kill();
-      resolvePromise({ ok: false, error: "timeout", detail: "worker 超过 60s", stderr });
-    }, 60_000);
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      resolvePromise({ ok: false, error: "spawn", detail: String(error), stderr });
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      const line = stdout.split(/\r?\n/).reverse().find((item) => item.startsWith("ACCEPT_RESULT:"));
-      if (!line) return resolvePromise({ ok: false, error: "no-result", detail: "exit=" + code, stderr });
-      try {
-        resolvePromise({ ok: true, result: JSON.parse(line.slice("ACCEPT_RESULT:".length)) });
-      } catch (error) {
-        resolvePromise({ ok: false, error: "bad-json", detail: String(error), stderr });
-      }
-    });
-  });
-}
-
-export async function main(argv = process.argv.slice(2)) {
-  const options = parseCli(argv);
-  mkdirSync(options.out, { recursive: true });
-  const gate = createGate({
-    sha: options.sha,
-    columns: ["id", "sha", "scenario", "load", "tree", "importMs", "applyMs", "adapterMs", "firstModelMs", "firstModelReason", "firstStatusMs", "cpuMs", "peakRssMiB"],
-  });
-  const raw = [];
-  for (const run of options.runs) {
-    const outcome = await spawnWorker(run, options);
-    if (!outcome.ok) {
-      const failure = createFailure({ kind: outcome.error, reason: outcome.detail, id: run.id });
-      gate.addFailure(failure);
-      raw.push({ id: run.id, status: "failed", ...failure, stderr: outcome.stderr?.slice(-2000) });
-      continue;
-    }
-    const result = outcome.result;
-    try {
-      gate.accept({
-        id: run.id,
-        sha: options.sha,
-        scenario: run.scenario,
-        load: run.load,
-        tree: run.tree,
-        importMs: result.importMs,
-        applyMs: result.applyMs,
-        adapterMs: result.adapterMs,
-        firstModelMs: result.firstModelMs,
-        firstModelReason: result.firstModelReason,
-        firstStatusMs: result.firstStatusMs,
-        cpuMs: result.cpuMs,
-        peakRssMiB: result.peakRssMiB,
-      });
-      raw.push({ id: run.id, status: "ok", ...result });
-    } catch (error) {
-      const failure = createFailure({ kind: "gate", reason: String(error.message), id: run.id });
-      gate.addFailure(failure);
-      raw.push({ id: run.id, status: "failed", ...failure });
-    }
+function markdown(summary) {
+  const lines = ["# M7.1-R1 · " + summary.mode, "", "离线诊断，宿主依赖使用桩。未验收 T 余额、采样方案或正式性能。", ""];
+  for (const [name, tree] of Object.entries(summary.trees)) {
+    lines.push("- " + name + " " + tree.sha + " · " + tree.files + " files · " + tree.digest);
   }
-  const rows = gate.rows.sort((left, right) => left.id.localeCompare(right.id));
-  const summary = {
-    generatedAt: new Date().toISOString(),
-    mode: options.mode,
-    sha: options.sha,
-    trees: { A: options.a, B: options.b },
-    durationSeconds: options.duration,
-    runs: rows,
-    failures: gate.failures,
-    stats: Object.fromEntries(
-      SCENARIOS.map((scenario) => [
-        scenario,
-        Object.fromEntries(
-          ["importMs", "applyMs", "adapterMs", "firstModelMs", "firstStatusMs", "cpuMs", "peakRssMiB"].map((metric) => [
-            metric,
-            summarize(rows.filter((row) => row.scenario === scenario).map((row) => row[metric])),
-          ]),
-        ),
-      ]),
-    ),
-  };
-  writeFileSync(join(options.out, "summary.json"), JSON.stringify(summary, null, 2));
-  writeFileSync(join(options.out, "summary.md"), renderMarkdown(summary));
-  writeFileSync(join(options.out, "runs.json"), JSON.stringify(raw, null, 2));
-  const expected = options.runs.length;
-  if (rows.length !== expected || gate.failures.length > 0) {
-    console.error("acceptance: " + rows.length + "/" + expected + " ok, " + gate.failures.length + " 个失败；见 " + join(options.out, "summary.json"));
-    process.exitCode = 1;
-    return summary;
-  }
-  console.log("acceptance: " + rows.length + "/" + expected + " 全部通过 → " + join(options.out, "summary.json"));
-  return summary;
-}
-
-function renderMarkdown(summary) {
-  const lines = [
-    "# M7 acceptance " + summary.mode,
-    "",
-    "- SHA: `" + summary.sha + "`",
-    "- Trees: A=`" + summary.trees.A + "` B=`" + summary.trees.B + "`",
-    "- Duration: " + summary.durationSeconds + "s/轮",
-    "- 成功轮次: " + summary.runs.length + "，失败: " + summary.failures.length,
-    "",
-    "| id | importMs | applyMs | adapterMs | firstModelMs | firstStatusMs | cpuMs | peakRssMiB |",
-    "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-  ];
+  lines.push("", "| 轮次 | 结果 | 请求 | 负载样本 | 拒绝 |", "| --- | --- | ---: | ---: | ---: |");
   for (const row of summary.runs) {
-    lines.push("| " + [row.id, row.importMs, row.applyMs, row.adapterMs, row.firstModelMs, row.firstStatusMs, row.cpuMs, row.peakRssMiB].join(" | ") + " |");
+    lines.push("| " + [row.id, row.exit, row.counters.requests, row.loadSamples, row.denied].join(" | ") + " |");
   }
-  if (summary.failures.length) {
-    lines.push("", "## 失败（不进入正常样本）", "");
-    for (const failure of summary.failures) lines.push("- `" + failure.id + "` " + failure.kind + "：" + failure.reason);
+  for (const row of summary.failures) {
+    lines.push("| " + [row.id, row.reason, "—", "—", row.denied].join(" | ") + " |");
   }
   return lines.join("\n") + "\n";
 }
 
+export async function main(argv = process.argv.slice(2)) {
+  const options = parseCli(argv);
+  const identity = preflight(options);
+  const summary = {
+    ...identity, generatedAt: new Date().toISOString(), mode: options.mode, durationSeconds: options.duration,
+    dependencies: "offline-stub", performance: false, expected: options.runs.length, runs: [], failures: [],
+  };
+  if (!existsSync(options.out)) mkdirSync(options.out);
+  const seen = new Set();
+  for (const run of options.runs) {
+    ensure(!seen.has(run.id), "ERR_DUPLICATE_RUN");
+    seen.add(run.id);
+    const tree = run.tree === "A" ? options.a : options.b;
+    const outcome = await runOne(run, tree, identity.trees[run.tree], options);
+    if (outcome.ok) summary.runs.push(outcome.result);
+    else summary.failures.push({
+      ...createFailure({ kind: "worker", reason: outcome.error, id: run.id }), denied: outcome.denied,
+    });
+  }
+  ensure(JSON.stringify(preflight(options)) === JSON.stringify(identity), "ERR_DRIFT");
+  const raw = [...summary.runs, ...summary.failures];
+  const save = (file, text) => writeFileSync(join(options.out, file), text, { flag: "wx" });
+  save("runs.json", JSON.stringify(raw, null, 2));
+  save("summary.md", markdown(summary));
+  save("summary.json", JSON.stringify(summary, null, 2));
+  return summary;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error) => {
-    console.error("acceptance: " + error.message);
+  main().then((summary) => {
+    for (const row of summary.failures) console.error(row.id + " " + row.reason);
+    console.log("acceptance " + summary.mode + " diagnostic: " + summary.runs.length + "/" + summary.expected);
+    if (summary.runs.length !== summary.expected || summary.failures.length) process.exitCode = 1;
+  }).catch((error) => {
+    console.error("acceptance: " + (/^ERR_[A-Z_]+$/.test(error.code) ? error.code : "preflight"));
     process.exitCode = 2;
   });
 }

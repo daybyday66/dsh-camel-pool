@@ -1,169 +1,125 @@
 #!/usr/bin/env node
-/**
- * 唯一导入目标插件的进程：先隔离与计量，再导入单一源码根，跑一个场景后返回脱敏结果。
- * 用法：worker.mjs --tree <dir> --tree-id A|B --scenario E|T|F|X --load idle|replay|calendar --duration 2 --sha <40hex>
- * 输出一行：ACCEPT_RESULT:{...}
- */
-import { existsSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+// 只接受父进程创建的单轮目录。唯一加载插件的进程，自身不创建或删除运行根。
+import { realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { createSandbox } from "./lib/sandbox.mjs";
-import { seed } from "./lib/fixtures.mjs";
 import { createHost } from "./lib/fake-host.mjs";
 import { createLoad } from "./lib/load.mjs";
+import { ensure, PINS, treeDigest } from "./lib/identity.mjs";
 
-function fail(message) {
-  const error = new Error(message);
-  error.code = "ERR_WORKER_ARG";
-  throw error;
+const round = (value) => Math.round(value * 1000) / 1000;
+
+function checkScope(tree) {
+  const env = process.env;
+  const root = dirname(process.cwd());
+  const permissions = process.permission;
+  ensure(permissions && !permissions.has("child") && !permissions.has("worker") &&
+    permissions.has("fs.write", root) && !permissions.has("fs.write", tree) &&
+    !permissions.has("fs.read", dirname(root)), "scope");
+  const dirs = {
+    HOME: "home", USERPROFILE: "home", DSH_HOME: "dsh-home", TEMP: "temp", TMP: "temp", TMPDIR: "temp",
+    APPDATA: "home/AppData/Roaming", LOCALAPPDATA: "home/AppData/Local", XDG_CONFIG_HOME: "home/.config",
+  };
+  ensure(realpathSync(process.cwd()) === join(root, "cwd"), "cwd");
+  for (const [key, part] of Object.entries(dirs)) ensure(realpathSync(env[key]) === join(root, part), "home");
+  ensure(env.DSH_POOL_EXPIRY_REGISTRY === join(root, "dsh-home", "expiry-registry.json") &&
+    env.DSH_NO_AUTOSYNC === "1" && env.DSH_POOL_SHIM_TOKEN === "random" && env.DSH_POOL_SHIM_PORT === "0", "env");
 }
 
-function parseArgs(argv) {
-  const allowed = new Set(["tree", "tree-id", "scenario", "load", "duration", "sha"]);
-  const options = {};
-  for (let index = 0; index < argv.length; index += 2) {
-    const flag = argv[index];
-    if (typeof flag !== "string" || !flag.startsWith("--")) fail("未知参数：" + String(flag));
-    const name = flag.slice(2);
-    if (!allowed.has(name)) fail("拒绝参数：" + flag);
-    if (index + 1 >= argv.length) fail(flag + " 缺少值");
-    options[name] = argv[index + 1];
-  }
-  for (const required of ["tree", "tree-id", "scenario", "load", "duration", "sha"]) {
-    if (!options[required]) fail("缺少参数 --" + required);
-  }
-  if (!["A", "B"].includes(options["tree-id"])) fail("tree-id 只允许 A/B");
-  if (!["E", "T", "F", "X"].includes(options.scenario)) fail("scenario 只允许 E/T/F/X");
-  if (!["idle", "replay", "calendar"].includes(options.load)) fail("load 只允许 idle/replay/calendar");
-  if (!/^[0-9a-f]{40}$/.test(options.sha)) fail("sha 必须为 40 位十六进制");
-  const duration = Number(options.duration);
-  if (!Number.isFinite(duration) || duration <= 0) fail("duration 必须为正数秒");
-  const tree = resolve(options.tree);
-  if (!existsSync(join(tree, "lib", "index.js"))) fail("源码根缺少 lib/index.js：" + tree);
-  if (!statSync(join(tree, "lib", "index.js")).isFile()) fail("lib/index.js 不是文件：" + tree);
-  return { ...options, duration, tree };
-}
-
-const options = parseArgs(process.argv.slice(2));
-const box = createSandbox({ id: options["tree-id"] + "-" + options.scenario });
-const startedAt = performance.now();
+let stage = "sandbox";
+let failure;
 let host;
 let load;
+let timer;
+let row;
+let cleaned = false;
 
 try {
-  for (const key of Object.keys(process.env)) delete process.env[key];
-  Object.assign(process.env, box.env);
-  seed(options.scenario, { sandbox: box });
+  const [tree, name, scenario, kind, seconds] = process.argv.slice(2);
+  const durationMs = Number(seconds) * 1000;
+  checkScope(tree);
+  stage = "identity";
+  const id = [scenario, name, kind].join("-");
+  ensure(["A", "B"].includes(name) && ["E", "T"].includes(scenario) && ["idle", "replay", "calendar"].includes(kind) &&
+    id === process.env.DSH_ACCEPTANCE_RUN && durationMs > 0 && durationMs <= 10000, "identity");
+  const digest = treeDigest(tree);
+  ensure(digest === process.env.DSH_ACCEPTANCE_DIGEST, "digest");
 
-  // 目标树自带的离线宿主桩；必须在导入插件入口之前注册。
-  const stubUrl = pathToFileURL(join(options.tree, "scripts", "_hostdeps-stub.mjs")).href;
-  const stub = await import(stubUrl);
+  stage = "guard";
+  host = createHost({ id, scenario, keepGuard: true });
+  stage = "stub";
+  const stub = await import(pathToFileURL(join(tree, "scripts", "_hostdeps-stub.mjs")));
   stub.installHostDepsStub({ force: true });
 
-  const importStart = performance.now();
-  const plugin = await import(pathToFileURL(join(options.tree, "lib", "index.js")).href);
-  const importMs = performance.now() - importStart;
-  if (typeof plugin.apply !== "function") throw new Error("入口没有导出 apply()");
-
-  host = createHost({ id: options["tree-id"] + "-" + options.scenario, scenario: options.scenario });
-  const applyStart = performance.now();
-  plugin.apply(host.ctx, {});
-  const applyMs = performance.now() - applyStart;
-
-  const adapterDeadline = Date.now() + 10_000;
-  while (!host.adapter() && Date.now() < adapterDeadline) await new Promise((r) => setTimeout(r, 10));
-  if (!host.adapter()) throw new Error("apply 后 10s 内未注册 dsh-pool 适配器");
-
-  // firstStatusMs 是首次快照请求本身的耗时；statusAtMs 是从进程原点到首次成功返回。
-  let firstStatusMs = null;
-  let statusAtMs = null;
-  let document = null;
-  const statusStart = performance.now();
-  while (performance.now() - statusStart < 10_000) {
-    const requestStart = performance.now();
-    try {
-      document = await host.get("/plugins/dsh-pool/status");
-      firstStatusMs = performance.now() - requestStart;
-      statusAtMs = performance.now();
-      break;
-    } catch {
-      await new Promise((r) => setTimeout(r, 20));
-    }
-  }
-  if (!document) throw new Error("10s 内未能取得 /plugins/dsh-pool/status 快照");
-
-  // firstModelMs：以状态文档中目标夹具模型首次可见为准；E 场景允许缺席并注明原因。
-  let firstModelMs = null;
-  let firstModelReason = "absent: 场景预期无模型";
-  if (options.scenario !== "E") {
-    const modelStart = performance.now();
-    while (performance.now() - modelStart < 8000) {
-      const models = Array.isArray(document?.models) ? document.models : [];
-      if (models.length > 0) {
-        firstModelMs = performance.now();
-        firstModelReason = "observed: status.models";
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 20));
-      try { document = await host.get("/plugins/dsh-pool/status"); } catch { /* 下一轮再试 */ }
-    }
-    if (firstModelMs === null) firstModelReason = "absent: 8s 内状态文档无模型";
-  }
-
+  stage = "import";
   const cpuStart = process.cpuUsage();
   let peakRss = process.memoryUsage().rss;
-  const rssTimer = setInterval(() => {
-    peakRss = Math.max(peakRss, process.memoryUsage().rss);
-  }, 100);
-  load = createLoad({ kind: options.load, durationMs: options.duration * 1000, host });
-  load.start();
-  await new Promise((resolve) => setTimeout(resolve, options.duration * 1000));
-  const loadResult = await load.stop();
-  clearInterval(rssTimer);
+  const sample = () => { peakRss = Math.max(peakRss, process.memoryUsage().rss); };
+  timer = setInterval(sample, 100);
+  const importStart = performance.now();
+  const plugin = await import(pathToFileURL(join(tree, "lib", "index.js")));
+  const importMs = performance.now() - importStart;
+
+  stage = "apply";
+  const applyStart = performance.now();
+  plugin.apply(host.ctx, { autoCheckin: false });
+  const applyMs = performance.now() - applyStart;
+  stage = "adapter";
+  while (!host.adapter() && performance.now() - applyStart < 10000) await delay(10);
+  ensure(host.adapter(), "adapter");
+
+  // R1 只做离线自检。这些请求计入诊断计数，不能当正式 idle 或首屏性能样本。
+  stage = "settings";
+  const settings = await host.get("/plugins/dsh-connect/settings");
+  ensure(settings.autoCheckin === false, "settings");
+  stage = "status";
+  const start = performance.now();
+  const status = await host.get("/plugins/dsh-pool/status");
+  const statusAtMs = performance.now();
+  const target = scenario === "T" && status.models.some((item) => item?.id === "virtual-lab/virt-a");
+  stage = "fixture";
+  ensure(scenario === "E" ? status.models.length === 0 : target, "fixture");
+
+  stage = "load";
+  load = createLoad({ kind, durationMs, host }).start();
+  await delay(durationMs);
+  const stats = await load.stop();
+  load = null;
   const cpu = process.cpuUsage(cpuStart);
-
-  const result = {
-    sha: options.sha,
-    tree: options["tree-id"],
-    scenario: options.scenario,
-    load: options.load,
-    importMs: round(importMs),
-    applyMs: round(applyMs),
-    adapterMs: round(host.adapterAt() ?? 0),
-    firstModelMs: firstModelMs === null ? null : round(firstModelMs),
-    firstModelReason,
-    firstStatusMs: round(firstStatusMs ?? 0),
-    statusAtMs: round(statusAtMs ?? 0),
-    cpuMs: round((cpu.user + cpu.system) / 1000),
-    peakRssMiB: round(peakRss / 1048576),
-    loopP99Ms: null,
-    counters: host.counters,
-    loadSamples: loadResult.samples,
-    loadGaps: loadResult.gaps,
-    warnings: host.warnings.slice(0, 20),
-    errors: host.errors.slice(0, 20),
-    exit: "ok",
+  sample();
+  row = {
+    id, sha: PINS[name], digest, tree: name, scenario, load: kind,
+    importMs: round(importMs), applyMs: round(applyMs), adapterMs: round(host.adapterAt()),
+    firstModelMs: target ? round(statusAtMs) : null, firstModelReason: target ? "observed" : "empty",
+    firstStatusMs: round(statusAtMs - start), statusAtMs: round(statusAtMs),
+    cpuMs: round((cpu.user + cpu.system) / 1000), peakRssMiB: round(peakRss / 1048576),
+    loadSamples: stats.samples, loadExpected: stats.expected, loadGaps: stats.gaps.length, loadFailures: stats.failed,
   };
-  console.log("ACCEPT_RESULT:" + JSON.stringify(result));
-} catch (error) {
-  console.log("ACCEPT_RESULT:" + JSON.stringify({
-    sha: options.sha,
-    tree: options["tree-id"],
-    scenario: options.scenario,
-    load: options.load,
-    exit: "failed",
-    reason: String(error?.stack ?? error),
-    warnings: host?.warnings?.slice(0, 20) ?? [],
-    errors: host?.errors?.slice(0, 20) ?? [],
-  }));
-  process.exitCode = 1;
+  if (stats.failed || stats.gaps.length || stats.samples !== stats.expected || (kind !== "idle" && !stats.samples)) {
+    failure = "load";
+  }
+} catch {
+  failure = stage;
 } finally {
-  try { await load?.stop(); } catch { /* 已停止 */ }
-  try { host?.release(); } catch { /* 释放失败由父端记录 */ }
-  try { box.dispose(); } catch { /* 临时目录清理失败不掩盖结果 */ }
+  clearInterval(timer);
+  try { await load?.stop(); } catch { failure = "load"; }
+  try {
+    await host?.release();
+    cleaned = !!host && !host.errors.includes("cleanup");
+    if (host && !cleaned) failure = "cleanup";
+  } catch { failure = "cleanup"; }
 }
 
-function round(value, digits = 3) {
-  const factor = 10 ** digits;
-  return Math.round(value * factor) / factor;
-}
+// 等事件循环排空。迟到的拒绝、未处理异常、泄漏句柄和非零退出码仍会被父端判失败。
+process.once("beforeExit", () => {
+  const denied = host?.guard.denied ?? 0;
+  if (denied) failure = "isolation";
+  else if (!failure && (host.errors.length || host.counters.failures)) failure = "host";
+  const result = failure ? { exit: "failed", reason: failure, denied, cleaned } : {
+    ...row, exit: "ok", denied, cleaned, connections: host.guard.connected,
+    counters: host.counters, warnings: host.warnings.length, errors: host.errors.length,
+  };
+  if (failure) process.exitCode = 1;
+  console.log("ACCEPT_RESULT:" + JSON.stringify(result));
+});
