@@ -27,28 +27,18 @@
 					setRetrying(attempt > 0);
 					const ctrl = new AbortController();
 					activeCtrl = ctrl;
-					const timeout = setTimeout(() => ctrl.abort(), timeoutMs + attempt * 6000);
-					let transient = true;
 					try {
-						const response = await fetch(POOL_USAGE_PATH, {
-							credentials: 'same-origin', headers: { accept: 'application/json' }, signal: ctrl.signal,
-						});
-						if (!response.ok) {
-							transient = [404, 408, 502, 503, 504].includes(response.status);
-							throw new Error(String(response.status));
-						}
-						const value = await response.json();
+						const value = await getJson(POOL_USAGE_PATH, timeoutMs + attempt * 6000, ctrl.signal);
 						if (!alive || activeCtrl !== ctrl) return;
 						if (value?.ok === true && value.windows?.day && typeof value.windows.day === 'object') setDoc(value);
 						else setFailed(true);
-					} catch {
+					} catch (error) {
 						if (!alive || activeCtrl !== ctrl) return;
-						if (transient && attempt < delays.length) {
+						if (error?.transient !== false && attempt < delays.length) {
 							setRetrying(true);
 							retryTimer = setTimeout(() => { retryTimer = undefined; void load(attempt + 1); }, delays[attempt]);
 						} else setFailed(true);
 					} finally {
-						clearTimeout(timeout);
 						if (activeCtrl === ctrl) {
 							activeCtrl = null;
 							inFlight = false;

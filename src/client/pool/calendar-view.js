@@ -8,14 +8,14 @@
 			react.useEffect(() => {
 				const controller = new AbortController();
 				const { signal } = controller;
-				const timer = setTimeout(() => controller.abort(), 30000);
 				let active = true;
-				fetch('/plugins/dsh-connect/calendar', { credentials: 'same-origin', signal })
-					.then(res => res.ok ? res.json() : Promise.reject(new Error(String(res.status))))
-					.then(doc => { if (active) { setData(doc); setFailed(false); } })
-					.catch(() => { if (active) setFailed(true); })
-					.finally(() => clearTimeout(timer));
-				return () => { active = false; clearTimeout(timer); controller.abort(); };
+				getJson('/plugins/dsh-connect/calendar', 30000, signal)
+					.then(doc => {
+						if (!doc?.totals || !Array.isArray(doc.days)) throw new Error('unexpected payload');
+						if (active) { setData(doc); setFailed(false); }
+					})
+					.catch(() => { if (active) setFailed(true); });
+				return () => { active = false; controller.abort(); };
 			}, [at]);
 			if (failed || !data) return h('div', { role: 'status' }, failed ? t('calendarError') : t('loading'));
 			const totals = data.totals;

@@ -79,3 +79,62 @@
 			if (pending) return poolPendingRows(t);
 			return react.createElement(react.Fragment, null, totalCard, addSec, attention, receipt, voucherSummary, expiryBar, routesSec);
 		}
+
+		function poolOverviewSections(page, data, navigation, drawer, actions) {
+			const { t, st, doc, broken } = page;
+			const {
+				total, accounts, routes, countedRoutes, models, isOff, hasError, hasSynthetic,
+				emptyCredits, nowMs, routeNameByKey, qt, breakerLabel,
+			} = data;
+			const {
+				expOpen, setExpOpen, attnOpen, setAttnOpen, distKey, setDistKey, openRouteKey, jumpToRoute,
+				openPackages, openModels, focusRoutes,
+			} = navigation;
+			const { addButton, addOpen, addToggle } = drawer;
+			const {
+				claim, duMate, duMateBusy, brkBusy, onResetBreaker, checkDuMate, onCheckin, attnRow,
+				codeartsRow, authBrokenRows,
+			} = actions;
+			const { expRoutes, expSorted, missing } = poolExpiryEntries({ countedRoutes, routeRemaining, expiryInfo, nowMs, qt });
+			const expiryBar = poolExpiryBar({
+				expRoutes, expSorted, missing, expOpen, setExpOpen, previewCount: EXPIRY_PREVIEW_COUNT,
+				jumpToRoute, nowMs, qt, t, glyph, icons,
+			});
+
+			// 分布条与下方路由共用扣费名次。鼠标悬停和键盘聚焦都能查看金额占比。
+			const distRoutes = countedRoutes.filter((r) => r.syntheticBalance !== true && Number.isFinite(Number(r.remaining)) && Number(r.remaining) > 0).sort(byRank);
+			const distSum = distRoutes.reduce((s, r) => s + Number(r.remaining), 0);
+			const distBar = poolDistBar({
+				distRoutes, distSum, distKey, setDistKey, openRouteKey, jumpToRoute, seqClass, routeRank, fmt, t,
+			});
+
+			const readable = doc !== undefined && !emptyCredits && !(hasSynthetic && total === 0);
+			// 一条路由都没有时只引导接入，不摆出一排零。
+			const unset = doc !== undefined && routes.length === 0;
+			const totalText = readable ? fmt(total) : unset ? t('noRoutes')
+				: (doc === undefined ? t(hasError ? 'unavailable' : 'loading') : t(emptyCredits ? 'unavailable' : 'unlimitedQuota'));
+			const totalCard = poolTotalCard({
+				t, readable, unset, isOff, emptyCredits, hasSynthetic: doc === undefined ? undefined : hasSynthetic,
+				busy: st.busy, totalText, models, routes, accountCount: accounts.length,
+				claim, duMateBusy, addOpen, addButton, addToggle, onCheckin, distBar,
+				focusRoutes, openModels, openPackages, glyph, icons, refreshPath: REFRESH_PATH,
+			});
+			// 需要处理的事集中在一处：CodeArts 凭据在前，冷却在后。倒计时每秒变化，不放进播报区。
+			const brokenShown = attnOpen ? broken : broken.slice(0, ATTENTION_PREVIEW_COUNT);
+			const brokenRest = broken.length - ATTENTION_PREVIEW_COUNT;
+			const breakerBar = broken.length === 0 ? null : h('div', { className: 'dcp-brkbar' },
+				brokenShown.map((b) => {
+					const k = String((b && b.key) || '');
+					return attnRow(k, 'warn', routeNameByKey.get(k) || k,
+						h(BreakerCountdown, { leftMs: b && b.leftMs, fetchedAt: st.at, kind: breakerLabel(b), onZero: refreshDueBreakers }),
+						h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: brkBusy !== '', onClick: () => void onResetBreaker(k) }, t('breakerClearOne')),
+						k + ' · ' + String((b && b.kind) || ''));
+				}),
+				broken.length > 2 ? h('div', { className: 'dcp-attn__foot' },
+					brokenRest > 0 ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--ghost dcp-btn--sm', 'aria-expanded': attnOpen ? 'true' : 'false', onClick: () => setAttnOpen(v => !v) },
+						attnOpen ? t('showLess') : t('attnMore', { count: brokenRest })) : null,
+					h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm dcp-btn--end', disabled: brkBusy !== '', onClick: () => void onResetBreaker('') }, t('breakerClearAll'))) : null);
+			const duMateRow = poolDuMateConfirmRow({ duMate, duMateBusy, claim, checkDuMate, attnRow, t });
+			const attention = poolAttentionSection({ t, duMateRow, codeartsRow, authBrokenRows, breakerBar });
+			return { expSorted, expiryBar, totalCard, attention };
+		}

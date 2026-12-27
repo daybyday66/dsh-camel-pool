@@ -141,12 +141,14 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   ok("过期读取不会覆盖保存结果，强制刷新仅补跑一次",
     auto().props["aria-pressed"] === "true" && !auto().props.disabled && refreshes === 2);
   ok("完成时确认设置已保存", textOf(draw()).includes("设置已保存"));
-  let requests = 0;
+  let requests = 0, loginPosts = 0;
+  const login = Promise.withResolvers();
   sandbox.fetch = async url => {
     requests++;
     if (url.includes("/settings")) return { ok: false, status: 503 };
     if (url.includes("/status")) return reply({ provider: "dsh-pool", credits: null });
-    return reply({ channels: [] });
+    if (url.endsWith("/login/start")) { loginPosts++; return login.promise; }
+    return reply({ channels: [{ id: "workbuddy1", kind: "workbuddy", state: "signed-out" }] });
   };
   reload.props.onClick();
   await tick();
@@ -156,7 +158,16 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
     textOf(byClass(draw(), "dcp-total__value")) === "125" && !byClass(draw(), "dcp-skeleton").length);
   button("＋ 添加路由").props.onClick();
   await tick();
+  const pendingBeforeLogin = new Set(pending.keys());
+  const loginButton = button("登录");
+  loginButton.props.onClick();
+  loginButton.props.onClick();
   button("第三方 API").props.onClick();
+  login.resolve(reply({ ok: true, authUrl: "https://example.invalid/", state: "fixture" }));
+  await tick();
+  ok("同帧连点只启动一次登录", loginPosts === 1);
+  ok("切换平台后过期登录结果不能再启动轮询", ![...pending].some(([k, work]) =>
+    !pendingBeforeLogin.has(k) && work.ms === 2000));
   const change = (i, value) => nodes(byClass(draw(), "dcp-add__form")).filter(n =>
     ["input", "textarea"].includes(n.type))[i].props.onChange({ target: { value } });
   const before = requests;
@@ -171,6 +182,10 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   button("创建并写入凭据").props.onClick();
   ok("无效模型清单不提交且支持多行编辑", textOf(draw()).includes("有效模型名") &&
     byClass(draw(), "dcp-model-list")[0].type === "textarea" && requests === before);
+  tab("models");
+  tab("overview");
+  ok("切页不丢失新增路由草稿，也不会重新提交", nodes(byClass(draw(), "dcp-add__form")).some(n =>
+    n.type === "input" && n.props.value === "test-ui") && requests === before);
   let prevented = false, stopped = false;
   draw().props.onKeyDown({ key: "Escape", preventDefault() { prevented = true; }, stopPropagation() { stopped = true; } });
   ok("Escape 先关闭添加抽屉", prevented && stopped && !byClass(draw(), "dcp-add").length);
@@ -998,6 +1013,30 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
     stopProxy();
     reactMock.useRef = saved.ref;
     sandbox.fetch = saved.fetch;
+  }
+
+  // Drive the generated workbench, including focus wrap and per-view scroll state.
+  {
+    const saved = sandbox.document.getElementById;
+    let focused;
+    sandbox.document.getElementById = id => ({ focus() { focused = id; } });
+    const key = (label, expected) => {
+      const active = byClass(draw(), "dcp-tab--on")[0];
+      active.props.onKeyDown({ key: label, preventDefault() {} });
+      ok("页签键盘 " + label + " → " + expected, focused === "dcp-tab-" + expected &&
+        byClass(draw(), "dcp-tab--on")[0]?.props.id === focused);
+    };
+    tab("overview");
+    const body = () => byClass(draw(), "dcp-body")[0].props;
+    body().onScroll?.({ currentTarget: { scrollTop: 137 } });
+    key("ArrowLeft", "detail");
+    key("ArrowRight", "overview");
+    key("End", "detail");
+    key("Home", "overview");
+    const pane = { scrollTop: 0 };
+    body().ref?.(pane);
+    ok("跨页恢复当前视图的滚动位置", pane.scrollTop === 137);
+    sandbox.document.getElementById = saved;
   }
 
   closeBench();

@@ -22,7 +22,8 @@ test("one driver registration → chat, balance, calendar and both status endpoi
   const { registerDriver } = await import("../lib/drivers/registry.js");
   const pool = await import("../lib/providers/pool/index.js");
   const expires = new Date(Date.now() + 3600000).toISOString();
-  const unregister = registerDriver(virtualDriver(origin, expires));
+  const example = virtualDriver(origin, expires);
+  const unregister = registerDriver(example);
   t.after(unregister);
   const ready = Promise.withResolvers();
   ctx.logger.info = text => { if (text.includes("积分池已挂载")) ready.resolve(); };
@@ -60,12 +61,23 @@ test("one driver registration → chat, balance, calendar and both status endpoi
   t.after(registerDriver({ ...virtualDriver(origin, expires), start() { throw new Error("candidate failed"); } }));
   await failed.promise;
   const { port, token } = JSON.parse(readFileSync(join(home, ".pool-shim.json"), "utf8"));
+  const quota = async () => {
+    const res = await fetch("http://127.0.0.1:" + port + "/v1/quota", {
+      headers: { authorization: "Bearer " + token }, signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  const coldQuota = await quota();
+  assert.equal(coldQuota.total, 49);
+  assert.equal(coldQuota.channels.find(r => r.key === route.key).balance, 49);
   const model = status.models.find(group => group.routes.includes(route.key)).id;
-  const res = await fetch("http://127.0.0.1:" + port + "/v1/chat/completions", {
+  const chat = () => fetch("http://127.0.0.1:" + port + "/v1/chat/completions", {
     method: "POST", signal: AbortSignal.timeout(5000),
     headers: { authorization: "Bearer " + token, "content-type": "application/json" },
     body: JSON.stringify({ model, messages: [{ role: "user", content: "ping" }], stream: true }),
   });
+  const res = await chat();
   const text = await res.text();
   assert.equal(res.status, 200, text);
   assert.match(text, /fixture reply/);
@@ -73,6 +85,40 @@ test("one driver registration → chat, balance, calendar and both status endpoi
   assert.equal(unregister(), true);
   assert.equal((await get("/plugins/dsh-pool/status")).pool.routes.length, 0);
   assert.equal((await get("/plugins/dsh-connect/calendar")).days.length, 0);
+  assert.equal((await quota()).channels.length, 0);
+
+  // Register the same one-file driver after startup. Extra driver-only metadata
+  // is never part of the read-only contract, even in a nested credit package.
+  const { onPoolRoutesChanged, entryOf } = await import("../lib/core/route-table.js");
+  const mounted = Promise.withResolvers();
+  t.after(onPoolRoutesChanged(() => { if (entryOf(example.kind)) mounted.resolve(); }));
+  const remove = registerDriver({
+    ...example, panel: { ...example.panel, token: "private-fixture" },
+    async start() {
+      const spec = example.create();
+      const credits = await spec.credits();
+      credits.packages[0].apiKey = "private-fixture";
+      credits.identity = { walletId: "demo", refreshToken: "private-fixture" };
+      return { ...spec, credits: async () => credits };
+    },
+  });
+  t.after(remove);
+  await mounted.promise;
+  const live = await get("/plugins/dsh-pool/status");
+  const panel = await get("/plugins/dsh-connect/status");
+  const calendar = await get("/plugins/dsh-connect/calendar");
+  const current = await quota();
+  assert.equal(live.pool.routes[0].identity.walletId, "demo");
+  assert.equal(live.credits.accounts[0].name, "Trial");
+  assert.equal(panel.channels.find(item => item.id === route.key).readOnly, true);
+  assert.equal(current.total, 49);
+  assert.equal(calendar.totals.within24h, 19);
+  assert.match(await (await chat()).text(), /fixture reply/);
+  assert.equal(requests.length, 2);
+  assert.doesNotMatch(JSON.stringify([live, panel, calendar, current]), /private-fixture|fixture-token/);
+  assert.equal(remove(), true);
+  assert.equal((await quota()).total, 0);
+  assert.equal((await get("/plugins/dsh-connect/status")).channels.some(c => c.id === route.key), false);
 });
 
 test("driver lifecycle: startup cancellation, same-kind hot swap and duplicate keys", { timeout: 15000 }, async t => {

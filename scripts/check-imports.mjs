@@ -15,6 +15,7 @@
 // 用法: node scripts/check-imports.mjs [ROOT]        退出码 1 = 有漏导入
 //       node scripts/check-imports.mjs --selftest   内存里删掉那行 import 再找回来
 import fs from "node:fs";
+import { clientParts, poolEntry, poolParts, validateClientParts } from "./client-parts.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -125,14 +126,14 @@ export function engineExportNames(root) {
   return names;
 }
 
-function walkJs(dir) {
+function walkJs(dir, includeMjs = false) {
   const out = [];
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, ent.name);
     if (ent.isDirectory()) {
       if (ent.name === "vendor") continue; // vendor 是上游构建产物，逐字节不动
-      out.push(...walkJs(p));
-    } else if (ent.name.endsWith(".js")) out.push(p);
+      out.push(...walkJs(p, includeMjs));
+    } else if (ent.name.endsWith(".js") || (includeMjs && ent.name.endsWith(".mjs"))) out.push(p);
   }
   return out;
 }
@@ -339,14 +340,23 @@ export function stripComments(src) {
  * 闸只看名字，两者都看不见；插件整个 entry import 失败（ERR_MODULE_NOT_FOUND），
  * 池的 adapter 因此没注册，界面上就是 no adapter registered for provider "dsh-pool"。
  */
+// One parser for resolution and graph traversal. Match from/export-from,
+// bare side effects and literal import(), only at code positions.
+function relativeSpecs(raw) {
+  const specs = [];
+  const source = stripComments(raw);
+  const code = stripNonCode(raw);
+  const re = /\b(?:from\s*|import\s*(?:\(\s*)?)(["'])(\.{1,2}\/[^"'\n]+)\1/g;
+  for (const match of source.matchAll(re)) {
+    if (code[match.index] === source[match.index]) specs.push(match[2].split(/[?#]/)[0]);
+  }
+  return specs;
+}
+
 export function findUnresolvedRelativeImports(root) {
   const problems = [];
-  for (const file of walkJs(path.join(root, "lib"))) {
-    const src = stripComments(fs.readFileSync(file, "utf8"));
-    const specRe = /(?:\bfrom\s*|\bimport\s*\(\s*)(["'])(\.{1,2}\/[^"'\n]+)\1/g;
-    let m;
-    while ((m = specRe.exec(src)) !== null) {
-      const spec = m[2];
+  for (const file of walkJs(path.join(root, "lib"), true)) {
+    for (const spec of relativeSpecs(fs.readFileSync(file, "utf8"))) {
       const base = path.resolve(path.dirname(file), spec);
       const found = fs.existsSync(base)
         || fs.existsSync(base + ".js")
@@ -450,20 +460,7 @@ export function findLeakedHelpers(root, srcOverride) {
   return problems;
 }
 
-const CLIENT_SHARED_PARTS = [
-  "src/client/shared/error-boundary.js",
-  "src/client/shared/net-error.js",
-  "src/client/styles/pool-credits.js",
-  "src/client/pool/overview-view.js",
-  "src/client/pool/route-search.js",
-  "src/client/pool/credits-view.js",
-  "src/client/pool/checkin-view.js",
-  "src/client/pool/settings-view.js",
-  "src/client/pool/usage-view.js",
-  "src/client/pool/calendar-view.js",
-  "src/client/pool/proxy-view.js",
-  "src/client/styles/polish.js",
-];
+const CLIENT_SHARED_PARTS = clientParts.filter(file => /^(shared|styles)\//.test(file)).map(file => "src/client/" + file);
 const CLIENT_GLOBALS = new Set([
   ...GLOBALS,
   "react", "module", "exports", "window", "document", "navigator",
@@ -485,9 +482,13 @@ export function findClientPartLeaks(root, srcOverride) {
     for (const name of declaredNames(stripNonCode(raw)).local) sharedNames.add(name);
   }
   const files = fs.readdirSync(contribDir).filter((name) => name.endsWith(".js")).sort().map((name) => path.join(contribDir, name));
+  const read = file => srcOverride?.[file] ?? fs.readFileSync(file, "utf8");
+  const scope = file => file === path.join(root, "src/client", poolEntry)
+    ? poolParts.map(part => read(path.join(root, "src/client", part))).concat(read(file)).join("\n")
+    : read(file);
   const where = new Map();
   for (const file of files) {
-    const raw = srcOverride && srcOverride[file] !== undefined ? srcOverride[file] : fs.readFileSync(file, "utf8");
+    const raw = scope(file);
     const rel = path.relative(root, file).replaceAll("\\", "/");
     for (const name of declaredNames(stripNonCode(raw)).local) {
       if (sharedNames.has(name) || name.length < 3) continue;
@@ -497,7 +498,7 @@ export function findClientPartLeaks(root, srcOverride) {
   }
   const problems = [];
   for (const file of files) {
-    const raw = srcOverride && srcOverride[file] !== undefined ? srcOverride[file] : fs.readFileSync(file, "utf8");
+    const raw = scope(file);
     const code = stripNonCode(raw);
     const { local } = declaredNames(code);
     const rel = path.relative(root, file).replaceAll("\\", "/");
@@ -534,7 +535,7 @@ function resolveRelativeModule(fromFile, spec) {
  * 同时捕获直接与经由 shared/ 等中间层的传递反向边。
  */
 export function findLayerViolations(root, srcOverride) {
-  const files = walkJs(path.join(root, "lib"));
+  const files = walkJs(path.join(root, "lib"), true);
   const adj = new Map();
   const relByFile = new Map();
   for (const file of files) {
@@ -544,12 +545,9 @@ export function findLayerViolations(root, srcOverride) {
     const raw = srcOverride && srcOverride[file] !== undefined
       ? srcOverride[file]
       : (srcOverride && srcOverride[abs] !== undefined ? srcOverride[abs] : fs.readFileSync(abs, "utf8"));
-    const src = stripComments(raw);
     const deps = [];
-    const specRe = /(?:\bfrom\s*|\bimport\s*\(\s*)(["'])(\.{1,2}\/[^"'\n]+)\1/g;
-    let m;
-    while ((m = specRe.exec(src)) !== null) {
-      const target = resolveRelativeModule(abs, m[2]);
+    for (const spec of relativeSpecs(raw)) {
+      const target = resolveRelativeModule(abs, spec);
       if (target) deps.push(path.resolve(target));
     }
     adj.set(abs, deps);
@@ -584,6 +582,45 @@ export function findLayerViolations(root, srcOverride) {
     }
   }
   return problems;
+}
+
+export function facadeSizes(root) {
+  return ["lib/shared/pool.js", "lib/providers/pool/index.js", "lib/panel.js"]
+    .map(file => ({ file, bytes: fs.statSync(path.join(root, file)).size }));
+}
+
+// Match channel selectors, not free text, model names or error classification.
+const otherKinds = new Set(["prefix", "auth", "quota", "upstream", "capacity", "transport",
+  "rate-limit", "account-restricted", "session_dead", "free-expired", "invalid", "gate",
+  "model-access", "model_access_denied", "content_filter", "manual-required",
+  "completed", "aborted", "interrupted", "max-tokens", "blocked"]);
+export function findChannelBranches(root) {
+  const hits = [];
+  const selector = /\b(?:kind|providerId|provider|routeKey|channelId|(?:route|r|entry|channel)\??\.key)\b/.source;
+  const literal = /["']([\w.:-]+)["']/.source;
+  const comparisons = [
+    new RegExp("("+selector+")\\s*[!=]==?\\s*"+literal, "g"),
+    new RegExp(literal+"\\s*[!=]==?\\s*(?:\\w+\\??\\.)*("+selector+")", "g"),
+    new RegExp("\\[\\s*"+literal+"[^\\]\\n]*\\]\\s*\\.includes\\(\\s*(?:\\w+\\??\\.)*("+selector+")\\s*\\)", "g"),
+    new RegExp("switch\\s*\\(\\s*(?:\\w+\\??\\.)*("+selector+")\\s*\\)\\s*\\{[^{}]*?case\\s+"+literal, "g"),
+  ];
+  for (const full of walkJs(path.join(root, "lib"), true)) {
+    const file = path.relative(root, full).replaceAll("\\", "/");
+    if (!["core", "panel"].includes(layerOfRel(file))) continue;
+    const raw = fs.readFileSync(full, "utf8");
+    const source = stripComments(raw);
+    const code = stripNonCode(raw);
+    for (const [index, pattern] of comparisons.entries()) {
+      for (const m of source.matchAll(pattern)) {
+        if (!code.slice(m.index, m.index + m[0].length).trim()) continue;
+        const [field, value] = index === 1 || index === 2 ? [m[2], m[1]] : [m[1], m[2]];
+        if (field === "kind" && otherKinds.has(value) && !/route\??\.$/.test(source.slice(0, m.index))) continue;
+        if (/\btypeof\s+(?:\w+\??\.)*$/.test(source.slice(0, m.index))) continue;
+        hits.push({ file, line: raw.slice(0, m.index).split("\n").length, field, value });
+      }
+    }
+  }
+  return hits;
 }
 
 const invokedDirectly = process.argv[1] !== undefined
@@ -710,6 +747,13 @@ if (invokedDirectly) {
     process.exit(1);
   }
 
+  validateClientParts(root);
+  const sizes = facadeSizes(root);
+  console.log("[imports] " + sizes.map(item => item.file + " " + item.bytes + " B").join(", "));
+  for (const item of sizes) if (item.bytes >= 30000) throw new Error(item.file + " must stay under 30 KB");
+  const branches = findChannelBranches(root);
+  if (branches.length) throw new Error("channel-specific branch in core or panel: " + JSON.stringify(branches));
+  console.log("[imports] 渠道条件分支 0 处");
   const layerViolations = findLayerViolations(root);
   if (layerViolations.length > 0) {
     for (const p of layerViolations) {

@@ -1,5 +1,5 @@
 		// 自定义路由代理：按协议校验端口与 IPv6，粘贴自动清理，保存失败可重试，窄屏逐行堆叠。
-		function PoolRouteProxySettings({ t, settingsPath }) {
+		function PoolRouteProxySettings({ t, settingsPath, drafts }) {
 			const h = react.createElement;
 			const [rows, setRows] = react.useState([]);
 			const [busy, setBusy] = react.useState(false);
@@ -48,30 +48,32 @@
 			}
 
 			async function submit(patch) {
+				if (patch && request.current) return;
 				request.current?.abort();
 				const ctrl = new AbortController();
 				request.current = ctrl;
-				const timer = setTimeout(() => ctrl.abort(), 15000);
 				setBusy(true);
 				setStatus(null);
 				try {
-					const res = await fetch(settingsPath + (patch ? '' : '?section=routeProxies'), {
-						method: patch ? 'POST' : 'GET', credentials: 'same-origin', signal: ctrl.signal,
-						headers: patch ? { 'content-type': 'application/json' } : {},
-						body: patch ? JSON.stringify({ routeProxy: patch }) : undefined,
-					});
-					const doc = await res.json();
-					if (!res.ok) throw new Error(doc.message || doc.error || String(res.status));
+					const doc = patch
+						? await postJson(settingsPath, { routeProxy: patch }, 15000, {}, ctrl.signal)
+						: await getJson(settingsPath + '?section=routeProxies', 15000, ctrl.signal);
+					if (!Array.isArray(doc?.routeProxies)) throw new Error('unexpected payload');
 					if (request.current !== ctrl) return;
 					if (patch) {
+						drafts?.delete(patch.id);
 						setRows(list => list.map(row => row.id === patch.id ? doc.routeProxies.find(r => r.id === patch.id) || row : row));
 						setStatus({ kind: 'ok', text: t('prefSaved'), patch: null });
-					} else setRows(doc.routeProxies);
+					} else {
+						setRows(doc.routeProxies.map(row => ({ ...row, ...drafts?.get(row.id) })));
+					}
 				} catch (error) {
 					if (request.current === ctrl) setStatus({ kind: 'err', text: patch ? t('prefSaveFailed', { error: error.message }) : t('prefReadFailed'), patch: patch || null });
 				} finally {
-					clearTimeout(timer);
-					if (request.current === ctrl) setBusy(false);
+					if (request.current === ctrl) {
+						request.current = null;
+						setBusy(false);
+					}
 				}
 			}
 			react.useEffect(() => {
@@ -87,6 +89,7 @@
 					const hint = showError ? t(errorKey) : pasted[id];
 					const name = displayName || id;
 					const change = fields => {
+						drafts?.set(id, { ...drafts.get(id), ...fields });
 						setStatus(null);
 						setRows(list => list.map(row => row.id === id ? { ...row, ...fields } : row));
 					};

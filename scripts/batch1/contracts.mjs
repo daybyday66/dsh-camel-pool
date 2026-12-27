@@ -41,7 +41,10 @@ function packageContract(pkg) {
   }
   const builder = read("scripts/build-client.mjs");
   assert.deepEqual([...builder.matchAll(/^import .* from ["']([^"']+)["']/gm)].map(m => m[1]).sort(),
-    ["node:fs", "node:path", "node:url", "node:vm"]);
+    ["./client-parts.mjs", "node:fs", "node:path", "node:url", "node:vm"]);
+  const manifest = read("scripts/client-parts.mjs");
+  assert.deepEqual([...manifest.matchAll(/^import .* from ["']([^"']+)["']/gm)].map(m => m[1]).sort(),
+    ["node:fs", "node:path"]);
   assert.equal(pkg.icon, "./icon.svg");
   const icon = read("icon.svg");
   assert.match(icon, /<svg\b/);

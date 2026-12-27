@@ -469,3 +469,12 @@ node scripts/build-client.mjs --check
 - `BOOT_PLACEHOLDER` 不要删。
 - **凭证零输出**：日志、端点响应、`.pool-route.log` 都不落任何账号/ token 明文，凭据只存 0600 本地文件。
 - `lib/shared/pool.js` 的 scrub 是**非恒等替换**（正则/guard 认 `[R]`、replace 写 `[D]`），不要「顺手统一」成同一个字面量。
+
+## 接入只读单路渠道
+
+从 [最小驱动示例](scripts/fixtures/virtual-driver.js) 开始。新增一个驱动文件，在 [驱动注册表](lib/drivers/registry.js) 的内置注册区导入并调用一次 `registerDriver(driver)`。运行中注册也使用同一函数，保存它返回的注销函数，卸载时调用。无需编辑核心层、面板和账号注册表。
+
+- 将 `autoMount` 设为 `true`，提供稳定唯一的 `kind`、`displayName` 和同步 `create()`。默认路由键、渠道 ID 和 provider ID 随单路驱动确定。用 `defaults` 声明限流、优先级等默认能力，实例可以覆盖。公开说明放在 `panel.description`。
+- 路由提供 `models()`、`chatUrl()`、`token()` 和按需的 `credits(signal)`。余额使用 `remaining`，套餐用 `packages`，最早到期时间用 `earliestExpiry`。仅提供公开字段，凭据留在闭包内。面板只读展示，不能添加账号或签到。
+- 需要异步准备时另提供 `start({ ctx, signal, readPreferences })`，遵守取消信号，返回同一规格或空值。占用的资源用路由 `dispose()` 释放。多账号、凭据导入、模型刷新和签到仍按各自的可管理渠道契约接入。
+- 用 `node scripts/check-driver-e2e.mjs` 复核冷启动、运行中注册、聊天、两个状态接口、配额、日历和注销。示例只连接测试回环服务。

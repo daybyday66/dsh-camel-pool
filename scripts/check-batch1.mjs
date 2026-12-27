@@ -20,14 +20,15 @@ const fixture = new URL("./batch1/host.mjs", import.meta.url).href;
 const hostDeps = new Set([
   "@earendil-works/pi-ai", "@deepseek-ai/dsh-llm-pi-ai", "@deepseek-ai/dsh-atomic-write",
 ]);
-const poolDeps = new Set([
-  "./routes-builtin.js", "./custom-routes.js", "../codearts/index.js",
-  "../doubao/index.js", "../dumate/index.js", "../xiaohuanxiong/index.js",
-  "../lingxi/index.js",
+const optional = new URL("../lib/providers/optional.js", import.meta.url).href;
+const poolDeps = new Set(["./routes-builtin.js", "./custom-routes.js"]);
+const optionalDeps = new Set([
+  "./codearts/index.js", "./doubao/index.js", "./dumate/index.js", "./xiaohuanxiong/index.js", "./lingxi/index.js",
 ]);
 registerHooks({
   resolve(id, ctx, next) {
-    if (hostDeps.has(id) || (ctx.parentURL === proxy && id === "node:http") || (ctx.parentURL === entry && poolDeps.has(id))) {
+    if (hostDeps.has(id) || (ctx.parentURL === proxy && id === "node:http") || (ctx.parentURL === entry && poolDeps.has(id)) ||
+        (ctx.parentURL === optional && optionalDeps.has(id))) {
       return { url: fixture, shortCircuit: true };
     }
     return next(id, ctx);

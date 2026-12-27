@@ -11,6 +11,7 @@
  *   2. 输出必须通过 node:vm `new vm.Script(...)` 语法解析。
  */
 import fs from "node:fs";
+import { clientParts as PART_FILES, poolEntry, poolParts, validateClientParts } from "./client-parts.mjs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
@@ -18,28 +19,6 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC_DIR = path.join(ROOT, "src", "client");
 const OUT_FILE = path.join(ROOT, "lib", "client.js");
-
-const PART_FILES = [
-  "shared/error-boundary.js",
-  "shared/net-error.js",
-  "contributions/workbuddy.js",
-  "contributions/trae.js",
-  "contributions/qoder.js",
-  "contributions/panel.js",
-  "styles/pool-credits.js",
-  "pool/overview-view.js",
-  "pool/route-search.js",
-  "pool/credits-view.js",
-  "pool/checkin-view.js",
-  "pool/settings-view.js",
-  "pool/usage-view.js",
-  "pool/calendar-view.js",
-  "pool/proxy-view.js",
-  "contributions/pool-credits.js",
-  "contributions/codearts.js",
-  "styles/polish.js",
-  "entry.js",
-];
 
 const HEADER = [
   "/**",
@@ -77,6 +56,7 @@ function normalizeLf(text) {
 }
 
 function assembleClient() {
+  validateClientParts(ROOT);
   const chunks = [HEADER];
   for (const rel of PART_FILES) {
     const full = path.join(SRC_DIR, rel);
@@ -84,7 +64,9 @@ function assembleClient() {
       throw new Error(`缺少客户端源码分片：src/client/${rel}`);
     }
     const content = normalizeLf(fs.readFileSync(full, "utf8")).replace(/\n+$/, "");
+    if (rel === poolParts[0]) chunks.push("\t\tconst poolCreditsClient = (() => {");
     chunks.push(content);
+    if (rel === poolEntry) chunks.push("\t\treturn module.exports;\n\t\t})();");
     chunks.push("");
   }
   const assembled = chunks.join("\n") + FOOTER;
