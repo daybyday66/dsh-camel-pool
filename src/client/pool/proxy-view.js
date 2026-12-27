@@ -61,7 +61,7 @@
 						body: patch ? JSON.stringify({ routeProxy: patch }) : undefined,
 					});
 					const doc = await res.json();
-					if (!res.ok) throw new Error(doc.error || String(res.status));
+					if (!res.ok) throw new Error(doc.message || doc.error || String(res.status));
 					if (request.current !== ctrl) return;
 					if (patch) {
 						setRows(list => list.map(row => row.id === patch.id ? doc.routeProxies.find(r => r.id === patch.id) || row : row));
