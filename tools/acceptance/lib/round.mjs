@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
 import { ensure, HERE } from "./identity.mjs";
 import { createSandbox } from "./sandbox.mjs";
+import { validateMeasurement, stages as measurementStages } from "./validation.mjs";
 import { seed } from "./fixtures.mjs";
 import { createGate } from "./metrics.mjs";
 
@@ -11,7 +13,7 @@ const counterNames = ["requests", "status", "statusOk", "calendar", "failures"];
 const columns = ["id", "tree", "scenario", "load", "sha", "digest", "exit", "cleaned", "firstModelReason",
   "counters", ...times, ...counts];
 const stages = new Set(["sandbox", "identity", "guard", "stub", "import", "apply", "adapter", "settings",
-  "status", "fixture", "load", "cleanup", "isolation", "host"]);
+  "status", "fixture", "load", "cleanup", "isolation", "host", ...measurementStages]);
 const count = (n) => Number.isSafeInteger(n) && n >= 0;
 const failed = (error, denied = 0) => ({ ok: false, error, denied });
 
@@ -20,12 +22,12 @@ export function validateResult(row, run, identity, duration) {
   const check = (ok) => ensure(ok, "ERR_RESULT");
   for (const key of ["id", "tree", "scenario", "load"]) check(row[key] === run[key]);
   check(row.sha === identity.sha && row.digest === identity.digest && row.exit === "ok" && row.cleaned === true);
+  if (row.timeline) return validateMeasurement(row, run, duration);
   check(Object.keys(row).length === columns.length);
   createGate({ sha: identity.sha, columns }).accept(row);
   check(times.every((key) => row[key] === null || row[key] >= 0));
   check(row.peakRssMiB > 0 && row.statusAtMs >= row.adapterMs && row.statusAtMs >= row.firstStatusMs);
-  check(run.scenario === "E" ? row.firstModelMs === null && row.firstModelReason === "empty"
-    : row.firstModelMs !== null && row.firstModelReason === "observed");
+  check(run.scenario === "E" && row.firstModelMs === null && row.firstModelReason === "empty");
   check(counts.every((key) => count(row[key])));
   check(!row.connections && !row.errors && !row.denied && !row.loadGaps && !row.loadFailures);
   const idle = run.load === "idle";
@@ -39,24 +41,45 @@ export function validateResult(row, run, identity, duration) {
   return row;
 }
 
-function decode(stdout, code, run, identity, duration) {
+function decode(stdout, code, run, identity, duration, mode) {
   const prefix = "ACCEPT_RESULT:";
   const lines = stdout.split(/\r?\n/).filter(Boolean);
   if (lines.length !== 1 || !lines[0].startsWith(prefix)) return failed("protocol");
   try {
     const row = JSON.parse(lines[0].slice(prefix.length));
-    if (row.exit === "failed" && stages.has(row.reason) && count(row.denied)) return failed(row.reason, row.denied);
+    if (row.exit === "failed" && stages.has(row.reason) && count(row.denied)) {
+      const outcome = failed(row.reason, row.denied);
+      if (row.reason === "gap" && row.gap) {
+        const { kind, scheduledAt, actualAt } = row.gap;
+        if (["load", "cpu"].includes(kind) && Number.isFinite(scheduledAt) && Number.isFinite(actualAt) && actualAt > scheduledAt) {
+          outcome.gap = { kind, scheduledAt, actualAt, lateMs: actualAt - scheduledAt };
+        }
+      }
+      return outcome;
+    }
     if (code !== 0) return failed("exit");
+    if ((mode !== "isolate") !== Boolean(row.timeline)) return failed("protocol");
     return { ok: true, result: validateResult(row, run, identity, duration) };
   } catch {
     return failed("protocol");
   }
 }
 
-function spawnWorker(box, run, tree, identity, duration, timeoutMs) {
+function spawnWorker(box, run, tree, identity, duration, timeoutMs, mode) {
   const args = ["--permission", ...[HERE, tree, box.root].map((dir) => "--allow-fs-read=" + dir),
-    "--allow-fs-write=" + box.root, join(HERE, "worker.mjs"), tree, run.tree, run.scenario, run.load, String(duration)];
+    "--allow-fs-write=" + box.root, join(HERE, "worker.mjs"), tree, run.tree, run.scenario, run.load, String(duration), mode, run.fault ?? "", run.collection ?? ""];
+  if (run.fault === "proxySwitch") {
+    // 只有这一个独立故障进程需要宿主传输包。不能把整个宿主目录交给 worker。
+    const base = process.env.DSH_HOST_DEPS_DIR;
+    ensure(isAbsolute(base ?? ""), "ERR_HOST_SOURCE");
+    const dir = join(realpathSync(base), "undici");
+    const entry = join(dir, "index.js");
+    ensure(realpathSync(entry) === entry && JSON.parse(readFileSync(join(dir, "package.json"))).version === "8.12.4", "ERR_HOST_SOURCE");
+    args.splice(1, 0, "--allow-fs-read=" + dir);
+    args.push(entry);
+  }
   return new Promise((resolve) => {
+    const spawned = performance.now();
     const child = spawn(process.execPath, args, {
       cwd: box.dirs.cwd, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
       env: { ...box.env, DSH_POOL_SHIM_TOKEN: "random", DSH_ACCEPTANCE_DIGEST: identity.digest },
@@ -78,19 +101,21 @@ function spawnWorker(box, run, tree, identity, duration, timeoutMs) {
     child.once("close", (code, signal) => {
       clearTimeout(timer);
       if (signal) failure ??= "signal";
-      resolve(failure ? failed(failure) : decode(stdout, code, run, identity, duration));
+      const outcome = failure ? failed(failure) : decode(stdout, code, run, identity, duration, mode);
+      outcome.elapsedMs = performance.now() - spawned;
+      resolve(outcome);
     });
   });
 }
 
-export async function runOne(run, tree, identity, { duration, timeoutMs = duration * 1000 + 20000 }) {
+export async function runOne(run, tree, identity, { duration, mode = "isolate", timeoutMs = duration * 1000 + 20000 }) {
   const box = createSandbox(run);
   let outcome;
   try {
-    seed(run.scenario, { sandbox: box });
-    outcome = await spawnWorker(box, run, tree, identity, duration, timeoutMs);
-  } catch {
-    outcome = failed("sandbox");
+    seed(run.scenario, { sandbox: box, fault: run.fault });
+    outcome = await spawnWorker(box, run, tree, identity, duration, timeoutMs, mode);
+  } catch (error) {
+    outcome = failed(error.code === "ERR_HOST_SOURCE" ? "host-source" : "sandbox");
   } finally {
     box.dispose();
   }

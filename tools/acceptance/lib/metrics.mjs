@@ -137,3 +137,29 @@ function round(value, digits = 3) {
   const factor = 10 ** digits;
   return Math.round(value * factor) / factor;
 }
+
+// SSE 按行增量解码。必须观测到有效正文和流终止，不能以首包或空帧充数。
+export async function readStream(body, now = () => performance.now()) {
+  const decoder = new TextDecoder();
+  let buffer = "", contentAtMs, done = false;
+  function line(text) {
+    if (!text.startsWith("data:")) return;
+    const data = text.slice(5).trim();
+    if (!data) return;
+    if (done) throw new Error("frame after DONE");
+    if (data === "[DONE]") { done = true; return; }
+    const event = JSON.parse(data);
+    if (event.error) throw new Error("stream error");
+    const delta = event.choices?.[0]?.delta?.content;
+    if (isFirstFrame({ type: "delta", text: delta })) contentAtMs ??= now();
+  }
+  for await (const bytes of body) {
+    buffer += decoder.decode(bytes, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+    for (const value of lines) line(value);
+  }
+  line(buffer + decoder.decode());
+  if (!done || contentAtMs === undefined) throw new Error("incomplete stream");
+  return { contentAtMs, endAtMs: now() };
+}

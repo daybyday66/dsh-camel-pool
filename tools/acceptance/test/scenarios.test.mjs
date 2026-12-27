@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { createSandbox } from "../lib/sandbox.mjs";
-import { seed } from "../lib/fixtures.mjs";
+import { creditDocument, seed, wallets, faults } from "../lib/fixtures.mjs";
 import { parseCli } from "../run.mjs";
 
 const PIN = "ac79bf8d02ec309926e61bf5e48ba9ae43507f14";
@@ -47,16 +47,18 @@ test("P02-T 三个只读虚拟驱动：余额合计 80，到期窗口各自独�
   try {
     const fixture = seed("T", { sandbox: box });
     const registry = JSON.parse(readFileSync(join(box.env.DSH_HOME, "connect-channels.json"), "utf8"));
-    assert.equal(registry.channels.length, 3);
-    assert.deepEqual(registry.channels.map((channel) => channel.id), ["virt-a", "virt-b", "virt-c"]);
-    for (const channel of registry.channels) {
-      assert.equal(channel.kind, "custom");
-      assert.equal(channel.readOnly, true, "虚拟驱动必须是只读的");
-      assert.ok(channel.baseUrl.startsWith("http://127.0.0.1:"), "只允许回环地址");
-    }
+    assert.deepEqual(registry.channels, []);
+    assert.deepEqual(fixture.expect.statusRoutes, ["virt-a", "virt-b", "virt-c"]);
     assert.equal(fixture.expect.totalBalance, 80);
-    assert.deepEqual(fixture.expect.remaining, { "virt-a": 49, "virt-b": 20, "virt-c": 11 });
-    assert.deepEqual(fixture.expect.expiryHours, { "virt-a": 1, "virt-b": 72, "virt-c": 360 });
+    const t0 = Date.now();
+    const docs = wallets.map(wallet => creditDocument(wallet, t0));
+    assert.deepEqual(docs.map(d => d.remaining), [49, 20, 11]);
+    assert.deepEqual(docs.map(d => (Date.parse(d.earliestExpiry) - t0) / 3600000), [1, 72, 360]);
+    assert.deepEqual(docs.map(d => d.packages[0].remaining), [19, 8, 5]);
+    for (const doc of docs) {
+      assert.equal(doc.packages[1].expiresAt, undefined);
+      assert.equal(doc.packages[0].remaining + doc.packages[1].remaining, doc.remaining);
+    }
   } finally {
     box.dispose();
   }
@@ -65,9 +67,12 @@ test("P02-T 三个只读虚拟驱动：余额合计 80，到期窗口各自独�
 test("P02-X 故障注入逐项隔离，且不污染性能样本", () => {
   const box = sandbox("fixture-x");
   try {
-    const fixture = seed("X", { sandbox: box });
-    assert.deepEqual(fixture.expect.faults, ["lateCredentials", "refused", "portOccupied", "proxySwitch"]);
-    assert.equal(fixture.expect.performanceSamples, 0, "X 组的任何结果都不得计入六格性能样本");
+    assert.deepEqual(faults, ["lateCredentials", "refused", "portOccupied", "proxySwitch"]);
+    for (const fault of faults) {
+      const fixture = seed("X", { sandbox: box, fault });
+      assert.equal(fixture.expect.fault, fault);
+      assert.equal(fixture.expect.performanceSamples, 0);
+    }
   } finally {
     box.dispose();
   }

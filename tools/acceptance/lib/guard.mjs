@@ -15,6 +15,8 @@ export function installGuard(counters) {
   const undo = [];
   const allowed = new Map();
   const servers = new Set();
+  let occupied;
+  let collisions = 0;
   let denied = 0;
   let connected = 0;
 
@@ -39,7 +41,8 @@ export function installGuard(counters) {
   patch(Server.prototype, "listen", (listen) => function (...args) {
     const [first, second] = args;
     const opts = typeof first === "object" ? first : { port: first, host: second };
-    if (opts?.host !== loopback || opts.port !== 0 || opts.path || opts.handle || opts.fd != null) reject();
+    if (opts?.host !== loopback || (opts.port !== 0 && (!occupied?.listening || opts.port !== occupied.address().port)) || opts.path || opts.handle || opts.fd != null) reject();
+    if (opts.port) this.once("error", error => { if (error.code === "EADDRINUSE") collisions++; });
     servers.add(this);
     this.once("close", () => servers.delete(this));
     return listen.apply(this, args);
@@ -103,6 +106,18 @@ export function installGuard(counters) {
   return {
     get denied() { return denied; },
     get connected() { return connected; },
+    reserve(server) {
+      if (!servers.has(server) || !server.listening) reject();
+      occupied = server;
+    },
+    get collisions() { return collisions; },
+    // 只匹配本轮 guard 捕获的真实监听。挂载日志不能单独授权任意端口。
+    shim(origin, allow) {
+      const server = [...servers].find(s => s.listening && "http://" + loopback + ":" + s.address().port === origin);
+      if (!server || server === occupied || allowed.has(server.address().port)) reject();
+      if (allow) this.allow(server);
+      return true;
+    },
     allow(server) {
       const addr = server.address();
       if (!servers.has(server) || addr?.address !== loopback || !addr.port) reject();

@@ -62,3 +62,29 @@ export function createLoad({ kind = "idle", durationMs = 2000, host, gapToleranc
     },
   };
 }
+
+// 只用于短测。四个固定批次各含三次并发扇出和一次池快照，聊天独立记账。
+export async function replay({ idle, calendar, start, durationMs, fault, batch, chat }) {
+  const schedule = [];
+  const pause = async deadline => {
+    while (performance.now() < deadline) await new Promise(r => setTimeout(r, Math.ceil(deadline - performance.now())));
+  };
+  if (!idle) {
+    const first = fault === "lateCredentials" ? 0.5 : 0.2;
+    const interval = (0.88 - first) / 3;
+    const jobs = Array.from({ length: 4 }, (_, i) => ({ at: first + i * interval, run: batch, kind: calendar ? "calendar" : "replay" }));
+    if (chat) jobs.splice(1, 0, { at: first + interval / 2, run: chat, kind: "chat" });
+    for (const job of jobs) {
+      const scheduledAt = start + job.at * durationMs;
+      await pause(scheduledAt);
+      const actualAt = performance.now();
+      if (actualAt - scheduledAt > 100) throw Object.assign(new Error("late load"), {
+        code: "gap", gap: { kind: "load", scheduledAt, actualAt },
+      });
+      await job.run();
+      schedule.push({ kind: job.kind, scheduledAt, actualAt, end: performance.now() });
+    }
+  }
+  await pause(start + durationMs);
+  return schedule;
+}

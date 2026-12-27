@@ -8,13 +8,14 @@
  */
 import { installGuard } from "./guard.mjs";
 
-export function createHost({ id = "host", scenario = "T", keepGuard = false } = {}) {
+export function createHost({ id = "host", scenario = "T", keepGuard = false, onCatalog, onMount } = {}) {
   const routes = new Map();
   const effects = [];
   const warnings = [];
   const errors = [];
   const counters = { requests: 0, status: 0, statusOk: 0, calendar: 0, failures: 0 };
   const guard = installGuard(counters);
+  let registrations = 0;
   let poolAdapter = null;
   let adapterAtMs = null;
   let released = false;
@@ -25,10 +26,15 @@ export function createHost({ id = "host", scenario = "T", keepGuard = false } = 
       if (typeof release === "function") effects.push(release);
     },
     logger: {
-      info() {},
+      info(message) {
+        const prefix = "dsh-pool: 积分池已挂载 → ";
+        if (typeof message === "string" && message.startsWith(prefix)) onMount?.(message.slice(prefix.length));
+      },
       warn(message) {
-        // 两个固定版本在无凭据夹具下均会给出这一条预期提示。
-        if (message === "dsh-pool: 七牛 暂不可用" && !warnings.length) warnings.push("no-credentials");
+        const missing = scenario === "F" && /^dsh-(?:trae-connect: 未就绪 — 未登录|qoder-connect: qoder1 未就绪 — 未配置 Qoder PAT)/.test(message);
+        const known = message === "dsh-pool: 七牛 暂不可用" ? "no-credentials"
+          : missing ? message.split(":")[0] : undefined;
+        if (known && !warnings.includes(known)) warnings.push(known);
         else errors.push("unexpected-warning");
       },
       error() { errors.push("host"); },
@@ -42,13 +48,15 @@ export function createHost({ id = "host", scenario = "T", keepGuard = false } = 
     llm: {
       registerAdapter(ids, adapter) {
         if (ids.includes("dsh-pool")) {
-          poolAdapter = adapter;
+          registrations++;
+          poolAdapter ??= adapter;
           // 与 worker 同一进程时钟：从进程原点起算，不是相对 host 创建。
-          adapterAtMs = performance.now();
+          adapterAtMs ??= performance.now();
         }
         return () => {};
       },
     },
+    emit(event) { if (event === "llm/adapters-updated") onCatalog?.(); },
     inject(names, fn) {
       if (names.includes("webServer")) fn(ctx);
     },
@@ -106,6 +114,7 @@ export function createHost({ id = "host", scenario = "T", keepGuard = false } = 
     guard,
     get,
     adapter() { return poolAdapter; },
+    registrations() { return registrations; },
     adapterAt() { return adapterAtMs; },
     async release() {
       if (released) return;

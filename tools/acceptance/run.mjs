@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// 父进程只验证 Git 来源、调度和记录。R1 isolate 只验证 E 的隔离链路，不做正式性能组。
+// 父进程验证 Git 来源、轮次和观测数据。短测、故障、开关对照分开存放。
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { canonical, ensure, PINS, preflight } from "./lib/identity.mjs";
+import { faults } from "./lib/fixtures.mjs";
 import { runOne } from "./lib/round.mjs";
 import { createFailure } from "./lib/metrics.mjs";
 
@@ -13,6 +14,17 @@ export { runOne, validateResult } from "./lib/round.mjs";
 export function matrix(mode) {
   const runs = [];
   for (const tree of ["A", "B"]) {
+    if (mode === "diagnose") {
+      runs.push({ id: "F-" + tree + "-idle", tree, scenario: "F", load: "idle" });
+      for (const fault of faults) runs.push({ id: "X-" + tree + "-replay-" + fault, tree, scenario: "X", load: "replay", fault });
+      continue;
+    }
+    if (mode === "calibrate") {
+      for (const collection of ["off", "on"]) runs.push({
+        id: "T-" + tree + "-calendar-" + collection, tree, scenario: "T", load: "calendar", collection,
+      });
+      continue;
+    }
     for (const scenario of mode === "isolate" ? ["E"] : ["E", "T"]) {
       for (const load of ["idle", "replay", "calendar"]) {
         runs.push({ id: [scenario, tree, load].join("-"), tree, scenario, load });
@@ -36,7 +48,7 @@ export function parseCli(argv, io = {}) {
     options[key] = value;
   }
   const { mode, sha } = options;
-  ensure(mode === "isolate" || mode === "smoke", "ERR_UNKNOWN_MODE");
+  ensure(["isolate", "smoke", "diagnose", "calibrate"].includes(mode), "ERR_UNKNOWN_MODE");
   ensure(sha === PINS.B, "ERR_SHA_MISMATCH");
   ensure(options.a && options.b && options.out, "ERR_MISSING_VALUE");
   const a = resolve(options.a), b = resolve(options.b), out = resolve(options.out);
@@ -44,18 +56,18 @@ export function parseCli(argv, io = {}) {
   ensure(a !== b, "ERR_SAME_TREE");
   ensure(emptyDir(out), "ERR_OUT_NOT_EMPTY");
   const duration = Number(options.duration ?? 2);
-  ensure(Number.isFinite(duration) && duration >= 0.2 && duration <= 10, "ERR_DURATION");
+  ensure(Number.isFinite(duration) && duration >= (mode === "isolate" ? 0.2 : 1.5) && duration <= 10, "ERR_DURATION");
   return { mode, a, b, out, sha, duration, runs: matrix(mode) };
 }
 
 function markdown(summary) {
-  const lines = ["# M7.1-R1 · " + summary.mode, "", "离线诊断，宿主依赖使用桩。未验收 T 余额、采样方案或正式性能。", ""];
+  const lines = ["# M7.1-R2 · " + summary.mode, "", "离线短测，宿主接口使用桩。只核对测量链路，不作为正式性能数据。", ""];
   for (const [name, tree] of Object.entries(summary.trees)) {
     lines.push("- " + name + " " + tree.sha + " · " + tree.files + " files · " + tree.digest);
   }
-  lines.push("", "| 轮次 | 结果 | 请求 | 负载样本 | 拒绝 |", "| --- | --- | ---: | ---: | ---: |");
+  lines.push("", "| 轮次 | 结果 | 请求 | 窗口或诊断样本 | 拒绝 |", "| --- | --- | ---: | ---: | ---: |");
   for (const row of summary.runs) {
-    lines.push("| " + [row.id, row.exit, row.counters.requests, row.loadSamples, row.denied].join(" | ") + " |");
+    lines.push("| " + [row.id, row.exit, row.counters.requests, row.stats?.windows.length ?? row.loadSamples, row.denied].join(" | ") + " |");
   }
   for (const row of summary.failures) {
     lines.push("| " + [row.id, row.reason, "—", "—", row.denied].join(" | ") + " |");
@@ -68,7 +80,12 @@ export async function main(argv = process.argv.slice(2)) {
   const identity = preflight(options);
   const summary = {
     ...identity, generatedAt: new Date().toISOString(), mode: options.mode, durationSeconds: options.duration,
-    dependencies: "offline-stub", performance: false, expected: options.runs.length, runs: [], failures: [],
+    dependencies: options.mode === "diagnose" ? "offline-stub + undici@8.12.4 (proxySwitch)" : "offline-stub",
+    observation: options.mode === "isolate" ? null : {
+      clock: "worker performance.timeOrigin", windowMs: 1000, loopResolutionMs: 10, modelPollMs: 10,
+      stableMs: 20, catalogBuilds: null, cacheHits: null, missingReason: "no public counters",
+    },
+    performance: false, expected: options.runs.length, runs: [], failures: [], spawnToCloseMs: {},
   };
   if (!existsSync(options.out)) mkdirSync(options.out);
   const seen = new Set();
@@ -77,12 +94,20 @@ export async function main(argv = process.argv.slice(2)) {
     seen.add(run.id);
     const tree = run.tree === "A" ? options.a : options.b;
     const outcome = await runOne(run, tree, identity.trees[run.tree], options);
+    summary.spawnToCloseMs[run.id] = outcome.elapsedMs ?? null;
     if (outcome.ok) summary.runs.push(outcome.result);
     else summary.failures.push({
-      ...createFailure({ kind: "worker", reason: outcome.error, id: run.id }), denied: outcome.denied,
+      ...createFailure({ kind: "worker", reason: outcome.error, id: run.id }), denied: outcome.denied, gap: outcome.gap,
     });
   }
   ensure(JSON.stringify(preflight(options)) === JSON.stringify(identity), "ERR_DRIFT");
+  if (options.mode === "calibrate" && !summary.failures.length) {
+    summary.pairedDeltas = ["A", "B"].map(tree => {
+      const [off, on] = summary.runs.filter(row => row.tree === tree);
+      return { tree, onMinusOffMs: Object.fromEntries(["cpuMs", "importMs", "applyMs", "firstStatusMs", "firstChunkMs"]
+        .map(key => [key, on[key] - off[key]])) };
+    });
+  }
   const raw = [...summary.runs, ...summary.failures];
   const save = (file, text) => writeFileSync(join(options.out, file), text, { flag: "wx" });
   save("runs.json", JSON.stringify(raw, null, 2));

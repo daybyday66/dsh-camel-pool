@@ -1,6 +1,6 @@
-# M7.1-R1 离线复核
+# M7.1-R2 离线复核
 
-本轮基于 `8348106`。固定导出树 A 为 `ce36cb307e3590aa6aa2b3d2690039187d2a5fe9`，B 为 `ac79bf8d02ec309926e61bf5e48ba9ae43507f14`。B03 要另记**本次干净检出的完整提交**。B 的原始测试在真实 Undici 8 上有失败记录，不能回填通过。
+R2 基于 `0e629d1`，沿用 R1 的隔离与源码校验。固定导出树 A 为 `ce36cb307e3590aa6aa2b3d2690039187d2a5fe9`，B 为 `ac79bf8d02ec309926e61bf5e48ba9ae43507f14`。B03 要另记**本次干净检出的完整提交**。B 的原始测试在真实 Undici 8 上有失败记录，不能回填通过。
 
 ## 复跑隔离负例和 A/B 诊断
 
@@ -10,7 +10,7 @@
 $ErrorActionPreference = 'Stop'
 $env:DSH_NO_AUTOSYNC = '1'
 $env:DSH_HOST_DEPS_DIR = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\resources\app\dsh\node_modules'
-node --test "tools/acceptance/test/*.test.mjs"
+node --test --test-concurrency=1 "tools/acceptance/test/*.test.mjs"
 if ($LASTEXITCODE) { throw '隔离单测失败' }
 $run = Join-Path ([IO.Path]::GetTempPath()) ('camel-r1-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $run | Out-Null
@@ -29,7 +29,32 @@ if ($LASTEXITCODE) { throw '诊断失败，保留本轮失败分类' }
 - 一轮一个子进程。专用 cwd、空注册表或合成数据、独立 home/temp、随机内存 shim 票据、动态端口，显式验证自动签到已关闭。Node 权限限制可读范围和写入根，禁子进程。网络守卫在离线桩及插件之前安装，持续到进程退出。只对这两份已核实的 JS 源码使用，不作为运行任意不受信任程序的安全容器。
 - 诊断使用导出树自带宿主桩。每轮先核对设置和状态，随后 idle 无额外请求，replay 读池状态，calendar 读到期日历。1 秒诊断负载从 100 ms 到 900 ms，共 9 次。所有耗时只作排障，包含预检的 idle 不进入性能统计。
 - 退出 2 表示参数、来源、目录或汇总校验失败。退出 1 表示轮次不完整或失败。父进程等待子进程退出与临时目录清理后再决定结果，失败单列。只保留脱敏的 `runs.json`、`summary.json`、`summary.md` 和本地复核记录。重跑另建目录。
-- `isolate` 只有 E 的双树六轮。保留 `smoke` 的 E/T 十二轮入口，T 缺目标模型必须失败。现有自定义路由静态数据不能证明虚拟驱动、余额或到期分布。P01–P04 仍需复验，正式模式关闭，不启动 M7.2。
+- `isolate` 保留 R1 的 E 双树六轮快速隔离诊断。以下短测单独运行，正式模式关闭，不启动 M7.2。
+
+## R2 短测、故障和采集开关
+
+使用上述同一对导出树和进程环境。要求本机有 Git、tar，代理切换用例使用 B03 核实的宿主 Undici。以下三组各存到独立的空目录。复跑请另建输出目录。
+
+```powershell
+foreach ($mode in 'smoke','diagnose','calibrate') {
+  node tools/acceptance/run.mjs --mode $mode --a "$run\A" --b "$run\B" --out "$run\$mode" --sha $pins.B --duration 2
+  if ($LASTEXITCODE) { throw "短测失败 $mode" }
+}
+```
+
+| 模式 | 双树轮数 | 验收点 |
+| --- | ---: | --- |
+| smoke | 12 | E 显式空表、T 三个虚拟驱动，分别跑 idle、replay、calendar |
+| diagnose | 10 | F 新装观察真实默认表，X 独立验证 500 ms 延迟、余额返回 503、端口占用回退、同槽代理切换 |
+| calibrate | 4 | 各树固定 T/calendar，分别关闭和开启 IO、事件循环与逐秒观察器。保留配对差值，不从单对样本推断稳定的系统开销 |
+
+### 测量口径
+
+1. 两棵树均导入完整插件入口，在同步 apply 前调用本树的 registerDriver。T 从空表起步，三个唯一 kind 的模型、余额、套餐来自虚拟驱动和本轮回环服务。过期时间相对本轮进程时间原点。校验只读面板、池路由、指定可选模型、余额 49/20/11、累计到期 19/27/32 及对应套餐。X 的拒绝用例保留另两条路由的 31 分。只允许代理切换的 worker 额外只读加载指定的 Undici 包。
+2. 短测的 duration 为 apply 返回后的负载时长，1.5–10 秒。idle 不开面板、不查目标模型、不聊天。主动负载按绝对单调时钟排四批，常规第一批和末批在 20% 和 88%，延迟故障为 50% 和 88%，中间等距。每批三次并发请求 status、models、auth，再读一次池快照。calendar 每批再读一次到期日历。面板合计 0/40/44 次。T 仅在前两批中点向已验证的本轮 shim 发一次指定模型聊天，和余额请求分开计数。
+3. 子进程原点为 performance.timeOrigin，timeline 是相对该原点的毫秒。模块导入、夹具注册、同步 apply 各自有边界。适配器必须在 apply 内注册，挂载标记须匹配真实监听。目录事件及 10 ms 检测点共同验证目标模型可解析。预热记录可观察的路由集合、余额入缓存、无在途探针并稳定 20 ms 的首个时点。F 无确定的预期路由集，预热时间留空。首状态从首次池 GET 到解析和身份校验完成，首内容从发出聊天到首个有效非空 delta，另验正常结束。退出前分别记录释放开始、结束和事件循环静置时点。父端另记 spawn 至 close，不跨进程减时钟。
+4. CPU 取进程累计 user+system 微秒差，除以 1000。首段从进程启动计，beforeImportCpuMs 单列入口前的测量器成本。完整秒窗按实际时刻记增量，末尾不足一秒的 CPU 另记，不能算入峰值。事件循环 p99 取全观察期一个 10 ms 分辨率直方图，单位毫秒。RSS 峰值来自起点、秒窗、终点，静置后内存另列。firstObservableMs 和 sampleStartMs 之间不补采。负载超期 100 ms 或秒窗晚超 500 ms 使本轮失效，保留计划与实际时间，不补发。
+5. IO 观察范围是被测 DSH_HOME 下的同步、回调、Promise 文件 API，字节按成功读取的内容计，失败包含正常的文件不存在。模型调用、余额探针、服务命中和面板请求分别统计。无法从公共接口确认的目录构建和缓存命中数为 null。回环服务同进程，CPU 和内存包含服务与工具开销。所有结果均为离线诊断，不推断桌面性能。
 
 ## B03 宿主依赖和完整回归
 
