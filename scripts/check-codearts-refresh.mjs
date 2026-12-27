@@ -453,6 +453,16 @@ try {
     assert.deepEqual(todayExpiryOfRow(undefined, at), {})
   })
 
+  await test('缓存的失败、过时或已经到期的账号不能贡献当日桶', () => {
+    const now = Date.UTC(2030, 0, 1, 12)
+    const end = Date.UTC(2030, 0, 1, 16)
+    const row = { endTimeMs: end, expiring: 100 }
+    for (const flags of [{ error: 'offline' }, { stale: true }, { endTimeMs: now }]) {
+      assert.equal(dailyExpiringOfRow({ ...row, ...flags }, end, now), 0)
+    }
+    assert.equal(dailyExpiringOfRow(row, end, now), 100)
+  })
+
   console.log('[codearts-refresh] ALL ' + passed + ' GROUPS PASSED (' + ROOT + ')')
 } finally {
   try { fs.rmSync(tmp, { recursive: true, force: true }) } catch {}

@@ -5,6 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { registerHooks } from "node:module";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -372,6 +373,36 @@ try {
     ok("pool extractCredits keeps explicit remain/total separate");
   } finally {
     unregisterPoolRoute(wbExplicitRoute);
+  }
+
+  // 8c. Exercise the real billing parser without loading a desktop identity or sending a request.
+  const billingModule = new URL("../lib/providers/workbuddy/variants-CnrmSn0Q.js?precision", import.meta.url);
+  const expiry = Date.UTC(2030, 0, 1);
+  const Accounts = ["A", "B"].map(PackageName => ({
+    PackageName, CycleCapacitySizePrecise: "1", CycleCapacityRemainPrecise: "0.004", DeductionEndTime: expiry,
+  }));
+  const fixture = { code: 0, data: { Response: { Data: { Accounts } } } };
+  let intercepted = false;
+  const hook = registerHooks({
+    resolve(id, context, next) {
+      if (context.parentURL !== billingModule.href || id !== "../../shared/net-rescue.js") return next(id, context);
+      intercepted = true;
+      const source = "export const directFetch = async () => Response.json(" + JSON.stringify(fixture) + ");";
+      return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(source) };
+    },
+  });
+  try {
+    const { D: BillingClient } = await import(billingModule);
+    assert.ok(intercepted, "the mock billing transport must be installed");
+    const client = new BillingClient({ resolveChatIdentity: () => undefined });
+    const result = await client.fetchCredits({ domain: "www.workbuddy.cn", uid: "fixture", accessToken: "fixture" });
+    assert.equal(result.total, 0.01);
+    assert.equal(result.capacity, 2);
+    assert.deepEqual(result.accounts.map(pack => pack.remain), [0.004, 0.004]);
+    assert.deepEqual(result.accounts.map(pack => pack.endTimeMs), [expiry, expiry]);
+    ok("WorkBuddy preserves sub-cent package balances before rounding the wallet total");
+  } finally {
+    hook.deregister();
   }
 
   // 9. Xiaohuanxiong type=income bills: expiry parsing, active total, FIFO allocation, earliest active expiry
