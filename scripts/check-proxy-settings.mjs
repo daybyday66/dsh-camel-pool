@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { after, test } from "node:test";
 import { listen, testHost } from "./_m4-host.mjs";
 
-const { base, settings } = await testHost({ after });
+const { base, settings, ctx: hostCtx, prefs } = await testHost({ after });
 const { writeRegistry, readRegistry, registryPath } = await import("../lib/channel-registry.js");
 const { registerCustomRoutes, refreshCustomModels } = await import("../lib/providers/pool/custom-routes.js");
 const { entryOf } = await import("../lib/core/route-table.js");
@@ -157,4 +157,72 @@ test("late credentials cannot send or mount the deleted instance", { timeout: 70
   assert.equal((await refresh).ok, false);
   assert.equal(hits, 0);
   assert.deepEqual(readRegistry().channels[0].models, ["original"]);
+});
+
+test("H06: refresh on /auth routes the catalog by slot and never falls back on proxy failure", { timeout: 18000 }, async t => {
+  const { registerHubRoutes } = await import("../lib/panel/router.js");
+  // Use the same custom route refresh operation as the plugin's panel dispatcher.
+  registerHubRoutes(hostCtx, { prefs, settingsApi: () => settings, refreshChannel: refreshCustomModels });
+  t.after(() => writeRegistry([]));
+  const seen = [];
+  let target;
+  let reject = false;
+  const serve = which => (req, res) => {
+    req.resume();
+    const dest = new URL(req.url, target);
+    const valid = req.method === "GET" && dest.origin === target && dest.pathname === "/v1/models";
+    seen.push(valid ? which : "unexpected");
+    res.writeHead(!valid ? 400 : reject && which === "proxy" ? 503 : 200,
+      { "content-type": "application/json", connection: "close" });
+    res.end(JSON.stringify({ data: [{ id: "new-" + which }] }));
+  };
+  const direct = createServer(serve("direct"));
+  const intercepted = createServer(serve("proxy"));
+  const fakeProxy = createServer(serve("proxy"));
+  // Handle both absolute-form and CONNECT without ever forwarding a request.
+  fakeProxy.on("connect", (req, socket) => {
+    if (req.url !== new URL(target).host) return socket.destroy();
+    socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    intercepted.emit("connection", socket);
+  });
+  t.after(() => {
+    for (const server of [direct, fakeProxy, intercepted]) {
+      if (server.listening) server.close();
+      server.closeAllConnections();
+    }
+  });
+  target = await listen(direct);
+  const proxyUrl = await listen(fakeProxy);
+  const common = { kind: "custom", baseUrl: target + "/v1", authless: true, apiPath: "/chat/completions" };
+  writeRegistry([
+    { ...common, id: "route-a", models: ["old-a"], proxyMode: "custom", proxyUrl },
+    { ...common, id: "route-b", models: ["old-b"], proxyMode: "direct" },
+  ]);
+  const catalogs = () => readRegistry().channels.map(c => c.models);
+  const refresh = async (path, channel) => {
+    const response = await post(path, { op: "refresh", channel });
+    return { code: response.status, result: await response.json() };
+  };
+  const old = await refresh("models", "route-a");
+  assert.equal(old.code, 400);
+  assert.equal(old.result.error, "missing-model");
+  assert.deepEqual(seen, []);
+  assert.deepEqual(catalogs(), [["old-a"], ["old-b"]]);
+  const a = await refresh("auth", "route-a");
+  assert.equal(a.code, 200);
+  assert.equal(a.result.ok, true);
+  assert.equal(a.result.count, 1);
+  assert.deepEqual(seen, ["proxy"]);
+  assert.deepEqual(catalogs(), [["new-proxy"], ["old-b"]]);
+  const b = await refresh("auth", "route-b");
+  assert.equal(b.code, 200);
+  assert.equal(b.result.ok, true);
+  assert.deepEqual(seen, ["proxy", "direct"]);
+  assert.deepEqual(catalogs(), [["new-proxy"], ["new-direct"]]);
+  reject = true;
+  const failure = await refresh("auth", "route-a");
+  assert.equal(failure.code, 502);
+  assert.equal(failure.result.ok, false);
+  assert.deepEqual(seen, ["proxy", "direct", "proxy"]);
+  assert.deepEqual(catalogs(), [["new-proxy"], ["new-direct"]]);
 });

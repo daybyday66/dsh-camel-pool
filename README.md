@@ -2,6 +2,8 @@
 
 **驼峰积分池**是 DSH 的积分池插件：把 WorkBuddy、Qoder、Trae、CodeArts 等多平台的免费额度与积分汇聚成一个统一的「能量池」——一个面板看余额、一次签到领当天积分、一个下拉选全部模型；调用时自动挑最划算、最快过期的路由。
 
+> **本地候选 2.0.0-rc.3（ux-v93），尚未发布。** 池状态接口仅返回公开身份字段和设备冲突提示需要的信息。外部调用方请勿依赖驱动私有字段。宿主兼容范围及状态文件格式与 RC2 一致。
+
 首次使用请看[安装与上线](#安装与上线)。只需安装本包，再按需接入渠道。
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -284,7 +286,7 @@ ux-v39 改成**一律用本槽自己的身份**：
 | `keyMaterial(doc)` | 撞车时**拒签**并记 `deviceCollision`，绝不拿桌面设备号去签别人的链。 |
 | `renew()` | 撞车直接早退（`code: "device-collision"`，`dead: true`），不再发出必然 20403 的请求。 |
 | `writeBackToDesktop(doc)` | 新增设备号守卫：**本槽设备号 ≠ 桌面端设备号时一律不写回**。独立设备的 refreshToken 写回桌面端会让桌面端拿到不属于它设备的凭据。 |
-| `status()` | 透出 `deviceId` 与 `deviceCollision`；池路由 `identity` 里也带一份，浮层据此挂红标「撞设备号」。 |
+| `status()` | 透出 `deviceId` 与 `deviceCollision`；池路由 `identity` 仅在 `deviceCollision === true` 时提供设备号，浮层据此挂红标「撞设备号」。 |
 
 **撞车槽的自愈方式**：在池浮层对这一行点「换号」，用浏览器登一次。PKCE 登录会生成一套全新的 `deviceId` + 密钥对（`credentialFromLogin`），本槽从此与桌面端再无交集。
 

@@ -98,7 +98,8 @@ test("one driver registration → chat, balance, calendar and both status endpoi
       const spec = example.create();
       const credits = await spec.credits();
       credits.packages[0].apiKey = "private-fixture";
-      credits.identity = { walletId: "demo", refreshToken: "private-fixture" };
+      credits.identity = { walletId: "demo", refreshToken: "private-fixture",
+        deviceCollision: true, deviceId: "private-fixture" };
       return { ...spec, credits: async () => credits };
     },
   });
@@ -108,7 +109,7 @@ test("one driver registration → chat, balance, calendar and both status endpoi
   const panel = await get("/plugins/dsh-connect/status");
   const calendar = await get("/plugins/dsh-connect/calendar");
   const current = await quota();
-  assert.equal(live.pool.routes[0].identity.walletId, "demo");
+  assert.deepEqual(live.pool.routes[0].identity, { walletId: "demo" });
   assert.equal(live.credits.accounts[0].name, "Trial");
   assert.equal(panel.channels.find(item => item.id === route.key).readOnly, true);
   assert.equal(current.total, 49);
@@ -119,6 +120,34 @@ test("one driver registration → chat, balance, calendar and both status endpoi
   assert.equal(remove(), true);
   assert.equal((await quota()).total, 0);
   assert.equal((await get("/plugins/dsh-connect/status")).channels.some(c => c.id === route.key), false);
+
+  // Managed routes also contribute private identity fields. Only the existing
+  // device-collision warning needs the device id, never a read-only driver.
+  const { registerPoolRoute } = await import("../lib/core/route-registry.js");
+  const { poolRouteCredits } = await import("../lib/core/credits-service.js");
+  const shared = { walletId: "pair", userId: 7, account: "demo" };
+  for (const [key, collision] of [["pair-a", true], ["pair-b", false]]) {
+    const identity = { ...shared, deviceCollision: collision,
+      deviceId: collision ? "demo-device" : "private-fixture",
+      secretField: "private-fixture", accountId: { nested: "private-fixture" } };
+    t.after(registerPoolRoute({
+      kind: "pair", key, channelId: key, displayName: key,
+      chatUrl: () => "", token: () => "", models: () => [],
+      credits: async () => ({ identity, remaining: 17 }),
+    }));
+  }
+  const paired = await get("/plugins/dsh-pool/status");
+  const byKey = key => paired.pool.routes.find(r => r.key === key);
+  assert.equal(paired.credits.total, 17);
+  assert.equal(paired.pool.routes.filter(r => r.includedInTotal).length, 1);
+  assert.deepEqual(byKey("pair-a").identity, { ...shared, deviceCollision: true, deviceId: "demo-device" });
+  assert.deepEqual(byKey("pair-b").identity, { ...shared, deviceCollision: false });
+  assert.equal(poolRouteCredits("pair-a").identity.secretField, "private-fixture");
+  const otherSurfaces = await Promise.all([
+    get("/plugins/dsh-connect/status"), get("/plugins/dsh-connect/calendar"), quota(),
+  ]);
+  assert.doesNotMatch(JSON.stringify([paired, ...otherSurfaces]), /private-fixture/);
+  assert.doesNotMatch(readFileSync(join(home, ".pool-route.log"), "utf8"), /private-fixture|fixture-token/);
 });
 
 test("driver lifecycle: startup cancellation, same-kind hot swap and duplicate keys", { timeout: 15000 }, async t => {

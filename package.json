@@ -2,7 +2,7 @@
   "name": "dsh-camel-pool",
   "displayName": "驼峰积分池 (Camel Pool)",
   "description": "独立的驼峰积分池插件（v2 候选）：提供概览/模型/用量/到期/设置五页工作台、统一钱包与真实到期口径、自定义路由单路代理、只读单路驱动、自动签到及按额度智能路由（402/429 自动切换）。",
-  "version": "2.0.0-rc.2",
+  "version": "2.0.0-rc.3",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/daybyday66/dsh-camel-pool.git"

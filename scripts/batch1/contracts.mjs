@@ -270,7 +270,7 @@ function anchors() {
   }, { timeout: 1000 });
   assert.equal(cases.length, 268);
   const digest = createHash("sha256").update(JSON.stringify(cases.sort())).digest("hex");
-  assert.equal(digest, "cbab491840d31215759325ae01af53644646ba665c2c4ba2a9427032b76ef957",
+  assert.equal(digest, "5466381fba0a42c967aa59f984f79b3bb04d3b929e79bba6a90f7c7152b3fa90",
     "check-all literal contracts changed");
   const sources = new Map();
   for (const [type, file, needle, n] of cases) {
