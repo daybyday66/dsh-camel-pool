@@ -135,3 +135,26 @@ if ($LASTEXITCODE) { throw '升降级演练失败' }
 3. **版本切换**　S0 旧版建账，S1 候选新增一笔并重启，S2 隔离旧版新增一笔，S3 候选再启动两次。普通账本按请求、积分和 Token 依次为 `7/5.25/44 → 8/5.50/54 → 9/6.00/62 → 9/6.00/62`。记账使用实际用量模块的合成事件，出口验证另用本轮假服务。两类计数分开核对，不能据此推定真实扣费。合成补领到期前零次，到期一次，重启后零次。
 4. **回退限制**　旧版会丢弃未知游标字段，且不识别独立代理策略。演练只允许固定匿名测试路由进入旧版。旧版先确认显式空表，再装入兼容路由。直连与独立代理在旧版均保持停用。重新升级以 S2 最新账本为基础，从封存的 S1 恢复已核对的策略与单个扩展字段。绝不把旧备份整份盖回。日志、临时票据和授权槽位均不跨版本搬运。
 5. **中断与冲突**　锁被占用、上个写者未退出、发现临时残片、状态版本未知、受限路由混入或同一字段冲突时，停止该副本，保留最后已核实的状态摘要与冲突证据。重新核准逐文件兼容性及增量后才可继续。此锁只约束演练器。实际用户数据、并发运行的真实实例、原地降级与桌面恢复均不在验证范围内。
+
+## M8.2　K01–K03 离线打包
+
+先冻结本地提交。用 Git 在仓库外新建独立的 `refactor/v2` 检出，指定 `--no-hardlinks --single-branch -c core.autocrlf=false -c core.eol=lf`，核对完整 SHA、旧标签及 Git tree。只读宿主依赖，不安装、不启停实例。先按交接手册第 2 节在干净检出运行预检、隔离自测、五命令、生成物和严格索引检查。包内没有 Git 索引，不能用包内的索引脚本补这一项。
+
+下列命令在已核对的独立检出根运行。`$Pin` 是事先指定的完整提交号，`$Out` 指向仓库外尚不存在的绝对目录，父目录须已存在。使用 Node 22.20.0、随 Node 安装的 npm 10.9.3、Git 和系统 tar。所有清单、归档和解包副本只写到本地验收目录。
+
+```powershell
+$env:DSH_NO_AUTOSYNC = '1'
+$env:DSH_HOST_DEPS_DIR = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\resources\app\dsh\node_modules'
+node --test tools/acceptance/package/package.test.mjs
+if ($LASTEXITCODE) { throw '打包工具负例失败' }
+node --experimental-vm-modules tools/acceptance/package/run.mjs $Pin $Out
+if ($LASTEXITCODE) { throw '保留本批输出，核对失败阶段' }
+node --experimental-import-meta-resolve tools/acceptance/verify-host.mjs (Join-Path $Out 'package')
+if ($LASTEXITCODE) { throw '解包依赖解析不匹配' }
+```
+
+- **K01**　用 Git blob 核对检出字节，独立应用本项目的 `files` 子集和必带元数据。只解析静态相对导入，不执行源码。动态入口由必备文件检查和运行测试补足。两次 `npm pack` 都指定 `--offline --ignore-scripts --json`。预演与实际输出逐路径比对大小，两个 SHA-512 完整性值必须绑定到同一归档。只接受短路径、普通文件、单一 `package/` 根的 ustar 子集。拒绝扩展头、链接、设备、重名和越界。全包核对通过才从已验证的字节写入新目录。忽略文件时间、所有者和解包权限，内容不转换换行。解包前后及运行后核对逐文件 SHA-256。
+- **管理入口**　`export-trae-plain.mjs` 和 `trae-vault.mjs` 是现有导出链，`workbuddy-login.mjs` 供登录提示与离线自检使用。`gh-push.mjs` 和 `_push-policy.mjs` 有同步命令及离线模拟测试引用，`verify-uxv14-live.mjs` 对应显式在线诊断命令。保留当前随包契约，打包工具不调用这些入口。静态管理脚本与真实登录、同步、在线诊断授权分开。变更白名单时须重新审查这些用途及脚本依赖。
+- **K02**　从解包目录检查 classic script、结构、全部自引用导出、旧契约及虚拟驱动的模型、转发、余额、双状态、日历、卸载。运行探针只允许解包模块和指定依赖根，宿主解析摘要须与干净检出一致。
+- **K03**　每个场景都用新进程、新临时根，无宿主依赖注入。直接调用包内冷启动的 partial / no-peers 子入口和代理 missing / http-only / broken-socks 子入口。探针限制文件写入、子进程和网络连接，记录模块来源、回环连接和拒绝次数。模拟依赖单独计数，不能并入完整宿主测试。
+- **K04**　外部验收单保留提交、树、包、清单、客户端及环境指纹。B03、P06、L07、R06、K03 必须逐项对照实测提交及前置链。即使包内文件完全相同也保留历史 SHA。没有经确认的复用规则或同提交复测时标记缺口，不改签、不发布。
