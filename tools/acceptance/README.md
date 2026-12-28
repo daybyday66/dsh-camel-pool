@@ -1,4 +1,4 @@
-# M7.1 离线测量与复核（R1–R3.1）
+# M7 离线测量、生命周期与长稳
 
 R3.1 基于 `48eadd7`，R2 基于 `0e629d1`，沿用 R1 的隔离与源码校验。固定导出树 A 为 `ce36cb307e3590aa6aa2b3d2690039187d2a5fe9`，B 为 `ac79bf8d02ec309926e61bf5e48ba9ae43507f14`。B03 要另记**本次干净检出的完整提交**。B 的原始测试在真实 Undici 8 上有失败记录，不能回填通过。
 
@@ -33,7 +33,7 @@ if ($LASTEXITCODE) { throw '诊断失败，保留本轮失败分类' }
 
 ## R3 / R3.1 正式 60 轮编排与性能摘要
 
-`--mode full` 实现 P05 正式离线配对编排（当前**尚未执行** 2 小时实测，等待 M7.2 单独授权）：
+`--mode full` 实现 P05 正式离线配对编排。M7.2 在 `675f8dc` 已归档首测 60 轮和复测 20 轮，M7.3 沿用该记录。
 
 - **矩阵与轮换**：`E`、`T` × `idle`、`replay`、`calendar` × 5 轮 × A/B，共 60 个独立子进程；奇数轮（1/3/5）先 A 后 B，偶数轮（2/4）先 B 后 A，唯一 ID 为 `[scenario, tree, load, "r" + round].join("-")`。
 - **真实宿主依赖（R3.1）**：`--mode full` 强制校验只读 `DSH_HOST_DEPS_DIR` 中的 7 个宿主包（版本与入口 SHA-256），worker 通过同步线程内 `registerHooks` 解析（无需 `--allow-worker`，拒绝写 `hostDepsDir`），并将 7 包摘要纳入 `rig`；短测模式（`isolate`/`smoke`/`diagnose`/`calibrate`）继续使用导出树自带 `offline-stub`。
@@ -42,7 +42,7 @@ if ($LASTEXITCODE) { throw '诊断失败，保留本轮失败分类' }
 - **`rig` 与落盘（R3.1）**：`rig` 为规范化工具摘要、调度、夹具、采集配置、7 个宿主包版本/摘要、Node/平台/架构与匿名机器分组（`DSH_ACCEPTANCE_MACHINE_GROUP` 可覆盖）的 SHA-256（不含源码 SHA、路径、时间戳或轮次）。每轮写入 `raw/<runId>/{metadata.json,outcome.json,events.jsonl,windows.jsonl,resources.jsonl}`（失败轮同样保留退出码、`unhandledRejections`、采样开销与已采明细）；`resources.jsonl` 统一记录 `cumulativeTcpConnects` 与 `pendingProbes`。仅当 60 轮全部成功且零漂移时写出兼容 `kit.mjs compare` 的 `performance.json`（含精确 22 列，`cpuMs` 为 120 窗累计，`durationMs` 为第 120 窗结束时刻）。
 
 ```powershell
-# 仅在单独授权 M7.2（约 2 小时）后执行
+# 历史命令，仅供复核参数。M7.3 不执行此段
 node tools/acceptance/run.mjs --mode full --a "$run\A" --b "$run\B" --out "$run\perf" --sha $pins.B
 node "$Kit\kit.mjs" compare "$run\perf\performance.json"
 ```
@@ -90,3 +90,29 @@ if ($LASTEXITCODE) { throw '宿主依赖解析不符' }
 - 初始 R1 负例 12 项失败，包括旧工具接受任意完整 SHA、链接逃逸、跨端口重定向、裸 worker 导入、未等待异步清理。另测同版本依赖遮蔽、启动后出口、迟到请求、漏关监听、退出码、重复结果、漏采和错误日历响应。保持相同测试入口复跑。
 - 对分离导出树改动入口文件、互换 A/B、冒充 B 的 SHA 或复用报告目录，均应在启动子进程前以 2 退出。
 - 原始 B 的 `scripts/check-proxy-credits.mjs` 第九项在宿主 Undici 8.12.4 下超时。HTTP 目标默认走正向代理，旧夹具只接 CONNECT。R1 仅在测试中接收两种线格式，校验目的地址、四次请求、直连零命中和所有连接关闭。超时仍为 10 秒。
+
+## M7.3 离线生命周期与故障回放
+
+在开发检出运行下列命令，目标为独立的干净本地克隆。克隆时使用 `--no-hardlinks --single-branch --branch refactor/v2`，不要复制现用实例的配置、状态或 node_modules。先核对目标完整提交、真实宿主依赖和手册第 5 节的合同脚本。下例固定本批实测目标，后续目标应另建记录。输出目录使用仓库外的新目录，每个文件仅写一次。
+
+```powershell
+$env:DSH_NO_AUTOSYNC = '1'
+$env:DSH_HOST_DEPS_DIR = Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\resources\app\dsh\node_modules'
+$pin = '675f8dcc64064ebae8a671d8562bb3fd4a11296c'
+# $tree 为核实过的干净检出绝对路径，$out 为新的本地证据目录
+New-Item -ItemType Directory -Path $out -ErrorAction Stop | Out-Null
+node --test tools/acceptance/test/stream-ledger.test.mjs
+if ($LASTEXITCODE) { throw '流式记账失败' }
+foreach ($suite in 'pool','panel','preview','soak') {
+  node tools/acceptance/lifecycle/run.mjs $suite $tree $pin |
+    Set-Content -Encoding utf8 (Join-Path $out "$suite.json")
+  if ($LASTEXITCODE) { throw "验证失败 $suite" }
+}
+```
+
+- **L01** 在一个受限子进程、同一个宿主替身内装卸 20 轮。前五轮检查双清理，随后覆盖适配器冲突重试中、监听中、驱动启动中卸载，热替换失败与成功、同键归属、慢驱动、旧流排空、代理 A→B→A、客户端取消、占用端口和旧清理句柄。用匹配类型与路径共同识别 HTTP 路由。端口冲突仅给额外的回环代理实例注入，主池始终使用随机端口。
+- **L02** 在同一 VM 中执行构建后的 classic script，模拟 React 钩子的订阅、挂载和清理。前十轮侧栏常驻，第十轮结束后移除，后十轮每次清空读者。首轮跨过真实 120 秒。独立假时钟检查重试、冷却、可见性、偏好观察、定向队列、迟到 JSON、重复提交和登录取消。无真实浏览器、登录、签到或写设置。
+- **L03–L06** 沿用手册列出的 `npm run check` 合同。额外的 `stream-ledger.test.mjs` 在隔离目录用本地 shim 和合成字节检查正常结束、空流、首帧超时、首帧后失败和下游取消。每次上游尝试单独核对成功、失败、请求数和 Token，重读账本后再次核对。可重试的失败与后备路由成功各有一条记录。
+- **L07** `preview` 只压缩动作间隔，真实计时器仍按原周期运行。仅 `soak` 的真实 15 分钟结果可用于长稳。单独运行，勿并行执行其他测量。第 2 分钟挂侧栏和工作台，第 5 分钟开始切换日历与用量，第 7 分钟注入离线、16 个同批请求和恢复，随后取消已出流请求，第 10 分钟检查池刷新回调，第 12 分钟卸载后重挂，第 14 分钟卸载并静置到第 15 分钟。TTL 有效时定时回调可复用余额。
+
+计数范围包括该子进程的回环服务及连接、池和驱动的订阅数、宿主注册、插件直接创建的全局定时器、面板 VM 的定时器和可见性监听。只在内存中给两个模块附加只读计数导出。取消后按现有并发闸门等待 15–30 秒归还，再断言归零。面板 HTTP 用内存处理器，聊天经过回环 shim。每次输出绑定目标 SHA、工具摘要和宿主包摘要。长稳样本中 CPU 是进程累计毫秒，内存以字节计，包含测量器自身开销。每秒采集一次，保留实际间隔和阶段标记。桌面交互、真实账户和升级回退另验。
