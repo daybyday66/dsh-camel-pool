@@ -27,19 +27,26 @@ test("B03: use the actual importer and reject even same-version shadowing and di
   for (const name of Object.keys(packages)) install(deps, name);
   mkdirSync(join(tree, "scripts"));
   copyFileSync(new URL("../../../scripts/_hostdeps-hooks.mjs", import.meta.url), join(tree, "scripts/_hostdeps-hooks.mjs"));
-  function run() {
-    return spawnSync(process.execPath, ["--experimental-import-meta-resolve", probe, tree],
+  function run(...args) {
+    return spawnSync(process.execPath, ["--experimental-import-meta-resolve", probe, tree, ...args],
       { env: { ...box.env, DSH_HOST_DEPS_DIR: deps }, encoding: "utf8", cwd: tree, timeout: 8000 });
   }
   const clean = run();
   assert.equal(clean.status, 0);
   assert.equal(JSON.parse(clean.stdout).packages.undici.version, "8.12.4");
   assert.ok(!clean.stdout.includes("camel-accept-"));
+  assert.match(run("--profile=0.4.0-rc.1").stderr, /ERR_HOST_VERSION/);
+  assert.match(run("--profile=0.4.0-rc.2").stderr, /ERR_HOST_ARGS/);
+  assert.match(run("--profile=0.4.0").stderr, /ERR_HOST_ARGS/);
   install(join(tree, "lib/providers/pool/node_modules"), "undici");
   const shadow = run();
   assert.equal(shadow.status, 1);
   assert.match(shadow.stderr, /ERR_HOST_SOURCE/);
   assert.doesNotMatch(shadow.stderr, /camel-accept-/);
+  const first = "@deepseek-ai/dsh-llm-pi-ai";
+  packages[first] = "0.4.0-rc.1";
+  install(deps, first);
+  assert.match(run("--profile=0.4.0-rc.1").stderr, /ERR_HOST_HASH/);
   symlinkSync(deps, join(tree, "node_modules"), "junction");
   assert.match(run().stderr, /ERR_HOST_LINK/);
 });

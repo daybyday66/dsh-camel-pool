@@ -26,14 +26,19 @@ function packageContract(pkg) {
   });
   assert.equal(pkg.type, "module");
   assert.equal(pkg.engines.node, "^22.19.0 || >=24.0.0");
-  assert.equal(pkg.dsh.compatibility.dsh, ">=0.1.7 <0.4.0");
+  assert.equal(pkg.dsh.compatibility.dsh, ">=0.1.7 <0.4.0-0 || 0.4.0-rc.1");
+  assert(!Object.hasOwn(pkg.engines, "dsh"), "dsh-app-boot must evaluate all dsh peers");
   for (const section of ["dependencies", "devDependencies", "optionalDependencies", "bundledDependencies"]) {
     assert.deepEqual(Object.keys(pkg[section] ?? {}), [], "Review " + section + " before adding dependencies");
   }
   const peers = ["cordis", "dsh-atomic-write", "dsh-attachment", "dsh-home-paths", "dsh-host-webserver",
     "dsh-llm", "dsh-llm-pi-ai", "dsh-settings", "schemastery"].map(id => "@deepseek-ai/" + id);
   peers.push("@earendil-works/pi-ai", "react", "react-dom", "undici");
-  assert.equal(pkg.peerDependenciesMeta.undici.optional, true);
+  const dshRange = "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2 || >=0.2.0-rc.1 <0.4.0-0 || 0.4.0-rc.1";
+  for (const peer of peers) {
+    assert.equal(pkg.peerDependenciesMeta[peer]?.optional, true, peer);
+    if (peer.startsWith("@deepseek-ai/dsh-")) assert.equal(pkg.peerDependencies[peer], dshRange, peer);
+  }
   assert.deepEqual(Object.keys(pkg.peerDependencies).sort(), peers.sort());
   assert.equal(pkg.scripts["build:client"], "node scripts/build-client.mjs");
   for (const name of ["prebuild:client", "postbuild:client", "preinstall", "install", "postinstall", "prepare"]) {
@@ -265,7 +270,7 @@ function anchors() {
   }, { timeout: 1000 });
   assert.equal(cases.length, 268);
   const digest = createHash("sha256").update(JSON.stringify(cases.sort())).digest("hex");
-  assert.equal(digest, "5d986ba4ac33bd6c2ee163d6f87d6c7a76ffa39ecd27037abb2504d4ad4fa28e",
+  assert.equal(digest, "cbab491840d31215759325ae01af53644646ba665c2c4ba2a9427032b76ef957",
     "check-all literal contracts changed");
   const sources = new Map();
   for (const [type, file, needle, n] of cases) {

@@ -34,7 +34,15 @@ function contract(pkg, names) {
     "./cordis.patch.yml": "./cordis.patch.yml", "./package.json": "./package.json",
   });
   assert.equal(pkg.dsh.bundle.patch, pkg.exports["./cordis.patch.yml"]);
-  assert.equal(pkg.dsh.compatibility.dsh, ">=0.1.7 <0.4.0");
+  assert.equal(pkg.dsh.compatibility.dsh, ">=0.1.7 <0.4.0-0 || 0.4.0-rc.1");
+  assert(!Object.hasOwn(pkg.engines, "dsh"), "engines.dsh would override all dsh peer checks");
+  const peers = Object.entries(pkg.peerDependencies).filter(([name]) => name.startsWith("@deepseek-ai/dsh-"));
+  assert.equal(peers.length, 7);
+  for (const [name, range] of peers) {
+    assert.equal(range, "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2 || >=0.2.0-rc.1 <0.4.0-0 || 0.4.0-rc.1",
+      "unexpected dsh range: " + name);
+    assert.equal(pkg.peerDependenciesMeta[name].optional, true);
+  }
   assert.equal(pkg.engines.node, "^22.19.0 || >=24.0.0");
   assert.equal(pkg.dsh.client.platform, "web");
   assert.deepEqual(pkg.dsh.client.inject, ["api-remotes", "api-session-controller", "client-ui-renderer",

@@ -10,6 +10,8 @@ export function check(root, mode, script, args = [], tests = 0) {
   try {
     const env = { ...box.env, NODE_DISABLE_COMPILE_CACHE: "1", DSH_ACCEPTANCE_PACKAGE: root };
     const flags = ["--unhandled-rejections=strict"];
+    // Node 24 defaults to spec even on a pipe. The counters below require TAP.
+    if (tests) flags.push("--test-reporter=tap");
     const cold = ["partial", "no-peers"].includes(mode);
     const full = !cold && script !== "check-proxy-capabilities";
     if (full) env.DSH_HOST_DEPS_DIR = realpathSync(process.env.DSH_HOST_DEPS_DIR);

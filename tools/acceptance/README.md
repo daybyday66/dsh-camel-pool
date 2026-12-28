@@ -2,6 +2,23 @@
 
 R3.1 基于 `48eadd7`，R2 基于 `0e629d1`，沿用 R1 的隔离与源码校验。固定导出树 A 为 `ce36cb307e3590aa6aa2b3d2690039187d2a5fe9`，B 为 `ac79bf8d02ec309926e61bf5e48ba9ae43507f14`。B03 要另记**本次干净检出的完整提交**。B 的原始测试在真实 Undici 8 上有失败记录，不能回填通过。
 
+## RC2 在 dsh 0.4.0-rc.1 上的离线核验
+
+用独立检出和已核对的宿主依赖副本，在隔离的 HOME、DSH_HOME 和临时目录中运行。将 `DSH_HOST_DEPS_DIR` 指向该副本的绝对 `node_modules` 路径，将 `$unpacked` 指向 K01 解出的 `package` 目录。使用与目标宿主匹配的 Node 24。无需启动桌面或创建版本豁免。
+
+```powershell
+node --experimental-import-meta-resolve tools/acceptance/verify-host.mjs . --profile=0.4.0-rc.1
+if ($LASTEXITCODE) { throw '源码依赖校验失败' }
+node --experimental-import-meta-resolve tools/acceptance/verify-host.mjs $unpacked --profile=0.4.0-rc.1
+if ($LASTEXITCODE) { throw '解包依赖校验失败' }
+node --experimental-vm-modules tools/acceptance/package/verify-dsh04.mjs $unpacked
+if ($LASTEXITCODE) { throw '宿主加载或版本边界校验失败' }
+```
+
+B03 新参数固定七个运行依赖的版本和入口摘要，省略时仍按旧宿主表核对。加载测试用宿主 `dsh-app-boot` 读取一次性 profile，检查插件层、补丁内容、七项依赖逐个移除目标版本的结果及相邻版本拒绝。K02/K03 中需要解析测试计数的子进程显式指定 TAP。用旧版 kit 扫描五命令日志时也要为 Node 24 指定 `--test-reporter=tap`。
+
+历史 P/L/R、K04 的固定提交与结果不变。复用须另列包差异、原实测 SHA 和本次专项结果，不能用新提交覆盖旧回执。
+
 ## 复跑隔离负例和 A/B 诊断
 
 在仓库根使用 PowerShell 7、Node 22.20。先运行单测。下例在仓库外创建独占目录，只从本地 Git 对象导出源码，不切换当前分支。

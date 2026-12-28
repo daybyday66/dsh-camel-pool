@@ -6,10 +6,20 @@ import { register } from "node:module";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const versions = {
+const legacyVersions = {
   "@deepseek-ai/dsh-llm-pi-ai": "0.3.0-rc.5", undici: "8.12.4", "@earendil-works/pi-ai": "1.9.0",
   "@deepseek-ai/schemastery": "3.20.1", "@deepseek-ai/dsh-home-paths": "0.3.0-rc.5",
   "@deepseek-ai/dsh-atomic-write": "0.3.0-rc.5", "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
+};
+// 仅显式选择新宿主时使用安装包的版本与入口摘要。历史 B03 仍按原版本表校验。
+const rc1Entries = {
+  "@deepseek-ai/dsh-llm-pi-ai": ["0.4.0-rc.1", "d4138071d53feeb831299499e786668fe31db082180d6a4814d18e686f5aaed1"],
+  "undici": ["8.12.4", "93fc85c00a59b58f410c901e5477d56770de3816bfbe183e751624aeb4a5e6a5"],
+  "@earendil-works/pi-ai": ["1.11.0", "dae2e8973404eab96233f9c36a99f0981fbb14205f07fec1b0bcbc84f476fffe"],
+  "@deepseek-ai/schemastery": ["3.21.0", "cfcbe46c7416bdb35ce891c252152bbf519e08199bede5930dd7cb880c65f1ef"],
+  "@deepseek-ai/dsh-home-paths": ["0.4.0-rc.1", "eb8d2b6b458f5bf578b8252dc75e0ac695504cdb40b6a1ccfe4353fb14e3833f"],
+  "@deepseek-ai/dsh-atomic-write": ["0.4.0-rc.1", "96c137875cb06d9cbf53f0e3ed2d910f0d759b049fe9d19c9d1f49ecb46b0e50"],
+  "@deepseek-ai/dsh-llm": ["0.4.0-rc.1", "b23434626938745477f239bec0910eacf9fc935853a08340fd0f5ba4014a9614"],
 };
 const importers = ["scripts/check-m6-host.mjs", "lib/index.js", "lib/providers/pool/index.js", "lib/shared/proxy.js"];
 
@@ -23,7 +33,8 @@ function inside(root, path) {
 }
 
 function verify() {
-  requireMatch(process.argv.length === 3 && process.execArgv.includes("--experimental-import-meta-resolve") &&
+  const current = process.argv[3] === "--profile=0.4.0-rc.1";
+  requireMatch(process.argv.length === (current ? 4 : 3) && process.execArgv.includes("--experimental-import-meta-resolve") &&
     isAbsolute(process.env.DSH_HOST_DEPS_DIR ?? ""), "ERR_HOST_ARGS");
   const root = realpathSync(process.argv[2]);
   const host = realpathSync(process.env.DSH_HOST_DEPS_DIR);
@@ -33,6 +44,9 @@ function verify() {
   requireMatch(text(hook) === text(new URL("../../scripts/_hostdeps-hooks.mjs", import.meta.url)), "ERR_HOST_HOOK");
   register(pathToFileURL(hook));
 
+  const versions = current
+    ? Object.fromEntries(Object.entries(rc1Entries).map(([name, [version]]) => [name, version]))
+    : legacyVersions;
   const packages = {};
   for (const [name, version] of Object.entries(versions)) {
     const dir = realpathSync(join(host, name));
@@ -45,7 +59,9 @@ function verify() {
       return entry;
     });
     requireMatch(new Set(entries).size === 1, "ERR_HOST_SOURCE");
-    packages[name] = { version: pkg.version, sha256: createHash("sha256").update(readFileSync(entries[0])).digest("hex") };
+    const sha256 = createHash("sha256").update(readFileSync(entries[0])).digest("hex");
+    if (current) requireMatch(sha256 === rc1Entries[name][1], "ERR_HOST_HASH");
+    packages[name] = { version: pkg.version, sha256 };
   }
   return { node: process.version, source: "DSH_HOST_DEPS_DIR", importers, packages };
 }
