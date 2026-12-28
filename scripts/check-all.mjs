@@ -105,8 +105,8 @@ mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "poolKindOf", "c
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "codearts 区分 IAM 失效");
 mustContain(path.join(ROOT, "lib/core/response-errors.js"), "structuredFailureKind", "池侧读结构化错误体");
 // Independent release expectations. A stale manifest or an older changelog entry must fail.
-const expectedVersion = "2.0.0-rc.3";
-const expectedPatch = "ux-v93";
+const expectedVersion = "2.0.0";
+const expectedPatch = "ux-v94";
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
 if (manifest.version !== expectedVersion) {
   failed++;
