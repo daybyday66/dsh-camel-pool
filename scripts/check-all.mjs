@@ -104,9 +104,14 @@ mustContain(path.join(ROOT, "lib/core/route-selector.js"), "burnExpiringFirst", 
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "poolKindOf", "codearts 错误体归一为池词汇");
 mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "codearts 区分 IAM 失效");
 mustContain(path.join(ROOT, "lib/core/response-errors.js"), "structuredFailureKind", "池侧读结构化错误体");
-// ux-v65：Qoder 会话票（`drt-`）自续。缺任一条，会话一过期就只剩「等桌面 App」
-// 那条路 —— 而 `desktopClaimedBy` 规定同号只归一个槽位，第二个槽位永远等不到。
-const expectedPatch = "ux-v90";
+// Independent release expectations. A stale manifest or an older changelog entry must fail.
+const expectedVersion = "2.0.0-rc.1";
+const expectedPatch = "ux-v91";
+const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+if (manifest.version !== expectedVersion) {
+  failed++;
+  console.error("CONTRACT FAIL: package.json 版本应为 " + expectedVersion);
+}
 mustContain(path.join(ROOT, "lib/providers/pool/index.js"), 'patch: "' + expectedPatch + '"', "内核版本标记已升 " + expectedPatch);
 // ux-v69：DSH 0.3.0-rc.1 plugins.bundle.config 统一配置入口
 mustContain(path.join(ROOT, "lib/client.js"), 'key: "dsh-camel-pool"', "plugins.bundle.config 统一配置入口在位");
@@ -485,9 +490,10 @@ if (!fs.existsSync(changelogPath)) {
   console.error("CONTRACT FAIL: 缺少 CHANGELOG.md —— 内核版本无处可查");
 } else {
   const log = fs.readFileSync(changelogPath, "utf8");
-  if (!log.includes("## 补丁 " + expectedPatch)) {
+  const heading = log.match(/^## 补丁 .+$/m)?.[0].split("（")[0].trim();
+  if (heading !== "## 补丁 " + expectedPatch + " · " + expectedVersion) {
     failed++;
-    console.error("CONTRACT FAIL: CHANGELOG.md 未记录 " + expectedPatch);
+    console.error("CONTRACT FAIL: CHANGELOG.md 首个补丁标题应对应 " + expectedPatch + " · " + expectedVersion);
   } else {
     console.log("[contract] ok: CHANGELOG 覆盖当前内核版本 (CHANGELOG.md)");
   }

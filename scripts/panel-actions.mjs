@@ -537,7 +537,7 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   sandbox.window.innerWidth = 1280;
   sandbox.window.innerHeight = 860;
   const benchDoc = {
-    provider: "dsh-pool", patch: "ux-v90",
+    provider: "dsh-pool", patch: "ux-v91",
     credits: { total: 1500, accounts: [
       { route: "alpha", packageName: "Alpha 签到包", remain: 100, size: 100, endTimeMs: now + 3600_000 },
       { route: "beta", packageName: "Beta 月包", remain: 1400, size: 2000, endTimeMs: now + 20 * 86400_000 },
@@ -618,10 +618,16 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   jumpPacks.props.onClick();
   ok("点击套餐快捷入口直达积分包标签", byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "true" &&
     byClass(draw(), "dcp-row").length === 2);
-  // 7. 顶层「设置」页签复位到偏好设置，子页签可切回积分包
+  // 7. 顶层「设置」页签复位到偏好设置，核对内核标记与工作台摘要同源，子页签可切回积分包
   tab("detail");
   ok("点击顶层设置页签默认落到偏好设置", byClass(draw(), "dcp-switch--aux").length > 0 &&
     byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "false");
+  ok("设置页页脚显示当前响应内核标记 ux-v91", textOf(byClass(draw(), "dcp-note")).includes("内核 ux-v91"));
+  const benchCopyBtn = nodes(draw()).find(n => n.type === "button" && ["复制摘要", "已复制"].includes(textOf(n)));
+  ok("工作台提供复制摘要按钮", !!benchCopyBtn);
+  benchCopyBtn.props.onClick();
+  await tick();
+  ok("工作台复制摘要与设置页同源显示内核 ux-v91", String(written.at(-1) || "").includes("内核 ux-v91"));
   byClass(draw(), "dcp-packages-tab")[0].props.onClick();
   ok("点击积分包子页签切换回积分包明细", byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "true");
   // 8. / 快捷键聚焦搜索框；Escape 清空非空搜索词而不关闭面板
