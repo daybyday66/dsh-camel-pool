@@ -158,3 +158,20 @@ if ($LASTEXITCODE) { throw '解包依赖解析不匹配' }
 - **K02**　从解包目录检查 classic script、结构、全部自引用导出、旧契约及虚拟驱动的模型、转发、余额、双状态、日历、卸载。运行探针只允许解包模块和指定依赖根，宿主解析摘要须与干净检出一致。
 - **K03**　每个场景都用新进程、新临时根，无宿主依赖注入。直接调用包内冷启动的 partial / no-peers 子入口和代理 missing / http-only / broken-socks 子入口。探针限制文件写入、子进程和网络连接，记录模块来源、回环连接和拒绝次数。模拟依赖单独计数，不能并入完整宿主测试。
 - **K04**　外部验收单保留提交、树、包、清单、客户端及环境指纹。B03、P06、L07、R06、K03 必须逐项对照实测提交及前置链。即使包内文件完全相同也保留历史 SHA。没有经确认的复用规则或同提交复测时标记缺口，不改签、不发布。
+
+### K04　冻结包的授权复核
+
+本次只复核 `215bf79` 的既有包和同提交的五项命令。以 `c772832` 为复核起点。维护者批准复用 P06、L07、R06，原始记录、时间、实测 SHA 和手册严格检查均保留。授权结论只适用于这一个包，不延伸到后续版本、桌面验收或发布。
+
+- P06 归档、L07 的 `675f8dc` 和 R06 的 `272a75b` 与冻结包逐文件相同，均为 213/213。允许的仓库差异仅有 `tools/acceptance/` 和 `TODO.md`。
+- P06 原始性能 B 侧为 `ac79bf8`，实际相同 212/213。维护者另行批准仅允许随包测试脚本 `scripts/check-proxy-credits.mjs` 的这一对字节摘要。该脚本的代理测试兼容两种 HTTP 请求形式，运行时代码无差异。性能 A 侧与旧版回退参照独立保留。
+- 复核使用五份既有证据包。将 M7.1-R3.1、M7.2、M7.3、M8.1、M8.2 K01–K03 分别解到仓库外 `$Evidence` 下与 ZIP 同名的子目录（去掉 .zip）。使用原交接手册 `$Kit` 中的 cases.json。在干净的 refactor/v2 根目录执行以下命令。工具只读本地 Git 对象与已归档文件。
+
+```powershell
+node --test tools/acceptance/package/k04.test.mjs tools/acceptance/package/package.test.mjs
+if ($LASTEXITCODE) { throw '复核工具自检失败' }
+node tools/acceptance/package/k04.mjs $Evidence (Join-Path $Kit 'cases.json')
+if ($LASTEXITCODE) { throw '证据或授权范围不匹配' }
+```
+
+原版手册会继续按 SHA 报告 STALE_SHA。授权复核单用 `APPROVED_REUSE` 单独列出来源、前置链、归档提交、实载提交和文件差异。验收项按编号去重，同一前置项在不同批次的凭据分别保留。任何未授权的路径、字节、证据或指纹差异均使复核失败。
