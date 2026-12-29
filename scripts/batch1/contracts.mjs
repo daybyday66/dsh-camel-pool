@@ -249,7 +249,7 @@ function types() {
     return [...block.matchAll(/@property \{.+\} \[?(\w+)/g)].map(m => m[1]).sort();
   };
   assert.deepEqual(schema("CamelPreferences"), Object.keys(defaults).sort());
-  assert.deepEqual(schema("CamelPoolStatus"), "status provider nickname patch active credits models pool codearts codeartsAuth".split(" ").sort());
+  assert.deepEqual(schema("CamelPoolStatus"), "status provider nickname patch firstUse active credits models pool codearts codeartsAuth".split(" ").sort());
   assert.deepEqual(schema("CamelPoolSummary"), "order voucherFirst mergeModels costFirst burnFirst routes latches balance broken supportsRouteRefresh".split(" ").sort());
   assert.deepEqual(schema("CamelTokens"), "input output cacheRead cacheWrite total reasoning".split(" ").sort());
   assert.deepEqual(schema("CamelRouteCredit"),
@@ -270,7 +270,7 @@ function anchors() {
   }, { timeout: 1000 });
   assert.equal(cases.length, 268);
   const digest = createHash("sha256").update(JSON.stringify(cases.sort())).digest("hex");
-  assert.equal(digest, "4a09a0ab034ee57f592dff21f7ec0b2e1833f975019cd66b8289eba47e4c0b7a",
+  assert.equal(digest, "bb0817c246219ba7a8007d8a4e62c2ed31f6174b817883281c32e5614d9c2bb5",
     "check-all literal contracts changed");
   const sources = new Map();
   for (const [type, file, needle, n] of cases) {
