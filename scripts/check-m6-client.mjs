@@ -39,7 +39,7 @@ function harness() {
   const marker = "function PoolCreditsPanel(props)";
   assert.ok(source.includes(marker));
   new vm.Script(source.replace(marker,
-    "window.test = { storeInternals: [typeof shared, typeof readers, typeof patch, typeof statusRead], usePool, snapshotShared, clearBreaker, getJson, postJson, poolHandlePanelKeyDown, PoolCalendarView, PoolRouteProxySettings }; " + marker)).runInNewContext(ctx);
+    "window.test = { storeInternals: [typeof shared, typeof readers, typeof patch, typeof statusRead], usePool, snapshotShared, clearBreaker, getJson, postJson, useAddRoute, setupGuide, safeT, poolHandlePanelKeyDown, PoolCalendarView, PoolRouteProxySettings }; " + marker)).runInNewContext(ctx);
   entry.factory(name => name === "react" ? react : {});
   function mount(live) {
     effects = [];
@@ -231,4 +231,45 @@ test("views only see the store API and a breaker reset cannot restart polling af
   await settle();
   assert.equal(h.reads.length, 2);
   assert.equal(h.intervals.size + h.timers.size, 0);
+});
+
+test("first-use guide distinguishes empty and configured profiles and maps WorkBuddy model keys", async () => {
+  const { compatibility } = await import("../lib/shared/compatibility.js");
+  assert.equal(compatibility("22.18.0", "0.1.6").nodeOk, false);
+  assert.equal(compatibility("22.19.0", "0.1.7").sdkOk, true);
+  assert.equal(compatibility("23.0.0", "0.4.0").sdkOk, false);
+  assert.equal(compatibility("24.0.0", "0.4.0-rc.2").sdkOk, false);
+  assert.equal(compatibility("24.22.3", null).sdkOk, null);
+  for (const configured of [true, false]) {
+    const h = harness();
+    const setup = { ...compatibility("24.22.3", "0.4.0-rc.1"), running: true, llm: true,
+      enabled: true, schema: true, settings: true, mounted: ["workbuddy1"], desktop: { lingxi: false } };
+    const feedback = { panelAlive: { current: true }, cancelLater() {}, later() {} };
+    const page = { t: h.safeT(), st: {}, view: "overview", doc: { firstUse: true } };
+    const component = h.child(() => h.useAddRoute(page, feedback), {});
+    assert.equal(h.reads.length, 1);
+    const channels = [{ id: "workbuddy1", kind: "workbuddy", configured, state: "signed-out" }];
+    h.reads[0].resolve(Response.json({ channels, setup }));
+    await settle();
+    assert.equal(component.render().addOpen, !configured);
+    const nodes = x => Array.isArray(x) ? x.flatMap(nodes)
+      : x && typeof x === "object" ? [x, ...nodes(x.children)] : [];
+    if (!configured) {
+      const tabs = nodes(component.render().addSec).filter(n => n.props?.role === "tab");
+      assert.equal(tabs.length, 11);
+      for (const tab of tabs) {
+        tab.props.onClick();
+        assert.ok(component.render().addSec);
+      }
+    }
+    const row = { key: "workbuddy:workbuddy1", channelId: "workbuddy1" };
+    const doc = { pool: { routes: [row] }, models: [{ id: "sample", routes: [row.key] }] };
+    const showsModel = () => JSON.stringify(h.setupGuide({ t: page.t, setup, channels, doc, tab: "workbuddy" })).includes("sample");
+    assert.equal(showsModel(), false);
+    channels[0].state = "signed-in";
+    assert.equal(showsModel(), true);
+    row.signedOut = true;
+    assert.equal(showsModel(), false);
+    component.stop();
+  }
 });

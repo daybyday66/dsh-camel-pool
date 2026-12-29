@@ -27,10 +27,24 @@
 				const current = () => panelAlive.current && listRead.current === ctrl;
 				setAddListBusy(true);
 				return getJson(AUTH_PATH, 15000, ctrl.signal)
-					.then((v) => { if (current() && v && Array.isArray(v.channels)) setAddList(v); })
+					.then((v) => { if (current() && v && Array.isArray(v.channels)) { setAddList(v); return v; } })
 					.catch((e) => { if (current()) addSay(false, errMsg(e, t, 15000)); })
 					.finally(() => { if (current()) { listRead.current = null; setAddListBusy(false); } });
 			};
+			const attempted = react.useRef(false);
+			const dismissKey = 'dsh-camel-pool.setup.dismissed';
+			react.useEffect(() => {
+				if (attempted.current || addOpen || (!page.doc?.firstUse && !(!page.doc && /HTTP 404/.test(st.error || '')))) return;
+				try { if (localStorage.getItem(dismissKey) === '1') return; } catch {}
+				const revision = selection.current;
+				void addReload().then(value => {
+					if (!value?.setup || !panelAlive.current || selection.current !== revision) return;
+					attempted.current = true;
+					if (value.channels.some(c => c.configured || c.state === 'signed-in') ||
+						value.setup.builtins?.some(c => c.mounted || c.local)) return;
+					setAddOpen(true);
+				});
+			}, [page.doc?.firstUse, st.error]);
 			const { addLogin, cancelLogin, loginPending } = useRouteLogin(page, feedback, addReload, addSay, setAddBusy, writeLock);
 			const selectPlatform = tab => {
 				if (tab !== addTab) {
@@ -42,7 +56,13 @@
 				setAddNote(undefined);
 			};
 			const addToggle = () => {
+				attempted.current = true;
 				const next = addOpen !== true;
+				if (!next) {
+					try { localStorage.setItem(dismissKey, '1'); } catch {}
+					setAddPat({});
+					setAddCustom(prev => ({ ...prev, key: '' }));
+				}
 				setAddOpen(next);
 				setAddNote(undefined);
 				if (!next) {
@@ -63,7 +83,7 @@
 			};
 			const reloginTabOf = (r) => {
 				const k = String((r && r.kind) || '').toLowerCase();
-				if (k === 'workbuddy' || k === 'trae' || k === 'codearts' || k === 'doubao' || k === 'qoder') return k;
+				if (addPlatforms.some(([id]) => id === k)) return k;
 				return '';
 			};
 			const openReloginForRoute = (r) => {
@@ -89,8 +109,8 @@
 				const current = () => panelAlive.current && revision === selection.current;
 				setAddBusy(busy);
 				try {
-					await submit();
-					if (current()) success();
+					const result = await submit();
+					if (current()) success(result);
 				} catch (error) {
 					if (current()) {
 						if (failure) failure(error);
@@ -101,22 +121,26 @@
 					if (panelAlive.current) setAddBusy('');
 				}
 			}
+			function saved(result, message) {
+				const blocked = result?.restartRequired || result?.activation === 'dependency';
+				addSay(!blocked, blocked ? t('guidePending') : message);
+				void addReload();
+				void st.reload();
+			}
 			const addCreateSlot = kind => {
 				const id = String(addDraft[kind] ?? addNextId(kind)).trim();
 				if (!id) return addSay(false, t('addNeedId'));
 				void saveRoute('create:' + kind,
 					() => postJson(AUTH_PATH, { op: 'create', kind, id, displayName: id }),
-					() => { addSay(true, t('addRestartHint', { id })); void addReload(); });
+					result => saved(result, t('guideCreated', { id })));
 			};
 			const addSavePat = channel => {
 				const id = String(channel.id);
 				const value = String(addPat[id] ?? '').trim();
 				if (!value) return addSay(false, t('addNeedPat'));
-				void saveRoute('pat:' + id, () => postJson(AUTH_PATH, { channel: id, secret: value }), () => {
-					addSay(true, t('addPatSaved'));
+				void saveRoute('pat:' + id, () => postJson(AUTH_PATH, { channel: id, secret: value }), result => {
+					saved(result, t('addPatSaved'));
 					setAddPat(prev => prev[id] === addPat[id] ? { ...prev, [id]: '' } : prev);
-					void st.reload();
-					void addReload();
 				});
 			};
 			const [fieldError, setFieldError] = react.useState('');
@@ -132,26 +156,31 @@
 				}
 				const { id, baseUrl, models } = check;
 				const key = String(addCustom.key || '').trim();
+				const authless = addCustom.authless === true;
+				if (!key && !authless) return customProblem('key', 'guideNeedKey');
 				setFieldError('');
 				setAddNote(undefined);
 				let created = false;
 				void saveRoute('custom', async () => {
-					await postJson(AUTH_PATH, { op: 'create', kind: 'custom', id, displayName: id,
+					const result = await postJson(AUTH_PATH, { op: 'create', kind: 'custom', id, displayName: id, authless,
 						baseUrl, apiPath: String(addCustom.apiPath || ''), models });
 					created = true;
-					if (key) await postJson(AUTH_PATH, { channel: id, secret: key });
-				}, () => {
-					addSay(true, t('addCustomDone', { id }));
+					return authless ? result : postJson(AUTH_PATH, { channel: id, secret: key });
+				}, result => {
+					saved(result, t('addCustomDone', { id }));
 					setAddCustom(prev => prev === addCustom ? { id: '', baseUrl: '', apiPath: '/chat/completions', models: '', key: '' } : prev);
-					void addReload();
 				}, error => {
 					addSay(false, created ? t('addPartial', { id }) : errMsg(error, t, 30000));
-					if (created) void addReload();
+					if (created) {
+						setAddCustom(prev => ({ ...prev, key: '' }));
+						void addReload();
+					}
 				});
 			};
 			const addChannels = (addList && Array.isArray(addList.channels)) ? addList.channels : [];
 			const addOf = (kind) => addChannels.filter((c) => c && c.kind === kind);
 			const addNextId = (kind) => {
+				if (['lingxi', 'xiaohuanxiong', 'dumate', 'codearts', 'doubao'].includes(kind)) return kind;
 				if (kind === 'workbuddy') {
 					const n = Number(addList && addList.nextWorkbuddySlot);
 					return 'workbuddy' + (Number.isFinite(n) && n > 0 ? n : addOf('workbuddy').length + 1);
@@ -198,7 +227,7 @@
 					),
 					react.createElement('div', { className: 'dcp-add__row' },
 						react.createElement('input', {
-							className: 'dcp-input', type: 'password', placeholder: t('addPatLabel'),
+							className: 'dcp-input', type: 'password', autoComplete: 'off', 'aria-label': t('addPatLabel'), placeholder: t('addPatLabel'),
 							value: addPat[c.id] === undefined ? '' : addPat[c.id],
 							onChange: (e) => setAddPat(Object.assign({}, addPat, { [c.id]: e.target.value })),
 						}),
@@ -230,32 +259,80 @@
 				addField('baseUrl', t('addCustomBase')),
 				addField('apiPath', t('addCustomPath')),
 				addField('models', t('addCustomModels')),
-				addField('key', t('addCustomKey'), { type: 'password', autoComplete: 'off' }),
+				addCustom.authless ? null : addField('key', t('addCustomKey'), { type: 'password', autoComplete: 'off' }),
+				h('label', { className: 'dcp-add__hint' }, h('input', {
+					type: 'checkbox', checked: Boolean(addCustom.authless), disabled: addBusy === 'custom',
+					onChange: e => { const authless = e.target.checked; setAddCustom(prev => ({ ...prev, authless, key: '' })); setFieldError(''); setAddNote(undefined); },
+				}), t('guideAnon')),
 				react.createElement('button', { type: 'button', className: 'dcp-btn dcp-btn--solid', disabled: addBusy === 'custom', onClick: addSubmitCustom }, addBusy === 'custom' ? t('addCreating') : t('addCustomSubmit')),
 			);
-			const addCodeartsRows = addOf('codearts').length > 0
-				? addOf('codearts').map(addSlotRow)
-				: [addSlotRow({ id: 'codearts', kind: 'codearts', displayName: 'CodeArts', state: 'signed-out' })];
-			const addDoubaoRows = addOf('doubao').length > 0
-				? addOf('doubao').map(addSlotRow)
-				: [addSlotRow({ id: 'doubao', kind: 'doubao', displayName: '豆包工作', state: 'signed-out' })];
+			const setup = addList?.setup;
+			function keyForm(id, label, builtin, replace) {
+				const submit = () => {
+					const secret = (addPat[id] || '').trim();
+					if (!secret) return addSay(false, t('guideNeedKey'));
+					void saveRoute('save:' + id, () => postJson(AUTH_PATH, {
+						...(builtin ? { op: 'builtin', replace } : {}), channel: id, secret,
+					}), result => {
+						setAddPat(prev => ({ ...prev, [id]: '' }));
+						saved(result, t('guideSaved'));
+					});
+				};
+				return h('div', { className: 'dcp-add__row', key: 'key-' + id },
+					h('input', { type: 'password', autoComplete: 'off', 'aria-label': label, className: 'dcp-input',
+						placeholder: label, value: addPat[id] || '', disabled: Boolean(addBusy),
+						onChange: e => { const value = e.target.value; setAddPat(prev => ({ ...prev, [id]: value })); } }),
+					h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: Boolean(addBusy), onClick: submit },
+						t(replace ? 'guideReplace' : 'guideSave')));
+			}
+			function singleton() {
+				const channel = addOf(addTab)[0];
+				const hint = { lingxi: 'guideWps', xiaohuanxiong: 'guideRaccoon', dumate: 'guideDu' }[addTab];
+				const info = text => h('div', { className: 'dcp-add__hint' }, t(text));
+				return h('div', { className: 'dcp-add__card' },
+					hint ? info(hint) : null,
+					!channel ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--solid', disabled: Boolean(addBusy) || !setup?.settings, onClick: () => addCreateSlot(addTab) }, t('guideConnect'))
+					: !hint ? addSlotRow(channel)
+					: h('div', null, info(channel.state === 'signed-in' ? 'guideSigned' : 'guideLogin'),
+						addTab === 'lingxi' ? keyForm(channel.id, 'WPS · wps_sid', false, channel.state === 'signed-in') : null,
+						h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', disabled: Boolean(addBusy),
+							onClick: () => saveRoute('refresh:' + channel.id,
+								() => postJson(AUTH_PATH, { op: 'refresh', channel: channel.id }),
+								result => saved(result, t('guideChecked'))) }, t('guideReconnect'))));
+			}
+			function builtinForm() {
+				const info = setup?.builtins?.find(item => item.id === addTab);
+				const external = info?.mounted && !info.local;
+				return h('div', { className: 'dcp-add__card' },
+					h('div', { className: 'dcp-add__hint' }, t(addTab === 'bailian' ? 'guideBailian' : 'guideQiniu')),
+					h('div', { className: 'dcp-add__hint' }, t(info?.conflict ? 'guideConflict' : external ? 'guideExternal' : 'guideKeyFile')),
+					info && !info.conflict && !external && setup?.settings ? keyForm(addTab, t('addCustomKey'), true, info.local) : null);
+			}
 			const addPlatforms = [
 				['workbuddy', t('addWorkbuddy')],
 				['trae', t('addTrae')],
 				['codearts', t('addCodearts')],
 				['doubao', t('addDoubao')],
 				['qoder', t('addQoder')],
+				['bailian', t('addBailian')],
+				['qiniu', t('addQiniu')],
+				['lingxi', t('addLingxi')],
+				['dumate', t('addDumate')],
+				['xiaohuanxiong', t('addRaccoon')],
 				['custom', t('addCustomPlatform')],
 			];
 			const addBodyByTab = () => {
 				if (addTab === 'workbuddy') return react.createElement('div', { className: 'dcp-add__card' }, addOf('workbuddy').length > 0 ? addOf('workbuddy').map(addSlotRow) : react.createElement('div', { className: 'dcp-add__hint' }, t('addEmpty')), addNewSlot('workbuddy'));
 				if (addTab === 'trae') return react.createElement('div', { className: 'dcp-add__card' }, addOf('trae').length > 0 ? addOf('trae').map(addSlotRow) : react.createElement('div', { className: 'dcp-add__hint' }, t('addEmpty')), addNewSlot('trae'));
-				if (addTab === 'codearts') return react.createElement('div', { className: 'dcp-add__card' }, addCodeartsRows);
-				if (addTab === 'doubao') return react.createElement('div', { className: 'dcp-add__card' }, addDoubaoRows);
+				if (['codearts', 'doubao', 'lingxi', 'xiaohuanxiong', 'dumate'].includes(addTab)) return singleton();
+				if (['bailian', 'qiniu'].includes(addTab)) return builtinForm();
 				if (addTab === 'qoder') return react.createElement('div', { className: 'dcp-add__card' }, addOf('qoder').length > 0 ? addOf('qoder').map(addPatForm) : react.createElement('div', { className: 'dcp-add__hint' }, t('addEmpty')), addNewSlot('qoder'));
-				return react.createElement('div', { className: 'dcp-add__card' }, react.createElement('div', { className: 'dcp-add__hint' }, t('addCustomIntro')), addCustomForm);
+				return react.createElement('div', { className: 'dcp-add__card' }, react.createElement('div', { className: 'dcp-add__hint' }, t('addCustomIntro')),
+					addOf('custom').filter(c => !c.authless && !c.configured).map(c => keyForm(c.id, c.id + ' · API Key', false, false)), addCustomForm);
 			};
 			const addSec = addOpen !== true ? null : h('div', { className: 'dcp-add', ref: addSection },
+				setupGuide({ t, setup, channels: addChannels, doc: page.doc, tab: addTab, busy: addListBusy,
+					retry: () => { void addReload(); void st.reload(); }, finish: addToggle, showModels: () => setView('models') }),
 				h('div', { className: 'dcp-add__hint' }, t('addIntro')),
 				h('div', { className: 'dcp-add__tabs', role: 'tablist' },
 					addPlatforms.map(([pk, pl]) => h('button', {

@@ -151,6 +151,10 @@ async function run() {
     } },
   };
   if (scenario !== "partial") ctx.inject = ([name], fn) => { if (name === "webServer") fn(ctx); };
+  if (scenario === "empty") {
+    ctx.settings = { async update() {} };
+    ctx.inject = ([name], fn) => { if (name === "webServer" || name === "settings") fn(ctx); };
+  }
   if (scenario === "late-llm") {
     const service = ctx.llm;
     delete ctx.llm;
@@ -339,6 +343,44 @@ async function run() {
       write(join(auth, "workbuddy8.json"), {});
       assert.ok(reg.readRegistry().channels.some(c => c.id === "workbuddy8"));
       rmSync(join(auth, "workbuddy8.json"));
+    }
+    if (scenario === "empty") {
+      // Use real panel writes in a profile with no registered providers.
+      const origin = "http://127.0.0.1:" + webPort;
+      const post = async (body, status = 200) => {
+        const response = await fetch(origin + "/plugins/dsh-connect/auth", {
+          method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body),
+        });
+        const result = await response.json();
+        assert.equal(response.status, status);
+        if (body.secret) assert(!JSON.stringify(result).includes(body.secret));
+        return result;
+      };
+      const id = "new-api", model = "first-model";
+      const action = { op: "create", kind: "custom", id, baseUrl: origin + "/v1", models: [model] };
+      const created = await post(action);
+      assert.equal(created.restartRequired, false);
+      assert.equal(created.activation, "credential");
+      assert.equal((await post({ channel: id, secret: "local-fixture" })).activation, "mounted");
+      const status = await get("/plugins/dsh-pool/status");
+      assert.ok(status.models.some(m => m.id === model && m.routes.includes(id)));
+      const before = readFileSync(registry, "utf8");
+      await post(action, 409);
+      await post({ ...action, id: "bailian" }, 409);
+      await post({ op: "builtin", channel: "../other", secret: "invalid" }, 400);
+      const binding = { op: "builtin", channel: "qiniu", secret: "local-only" };
+      assert.equal((await post(binding)).activation, "mounted");
+      await post(binding, 409);
+      process.env.QINIU_API_KEY = "host-only";
+      await post({ ...binding, replace: true }, 409);
+      assert.equal(readFileSync(registry, "utf8"), before);
+      for (const [kind, slot] of [["workbuddy", "workbuddy3"], ["trae", "trae2"], ["qoder", "qoder2"]]) {
+        assert.equal((await post({ op: "create", kind, id: slot })).activation, "registered");
+        for (let i = 0; i < 40 && !adapters.has(slot); i++) await delay(25);
+        assert(adapters.has(slot));
+      }
+      assert(routes.has("/plugins/dsh-workbuddy-connect/3/status"));
+      assert(routes.has("/plugins/dsh-qoder-connect/2/status"));
     }
     assert.deepEqual(errors, []);
     assert.deepEqual(outbound, []);

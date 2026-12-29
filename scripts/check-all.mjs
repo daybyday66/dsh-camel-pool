@@ -106,7 +106,7 @@ mustContain(path.join(ROOT, "lib/providers/codearts/index.js"), "iam_stale", "co
 mustContain(path.join(ROOT, "lib/core/response-errors.js"), "structuredFailureKind", "池侧读结构化错误体");
 // Independent release expectations. A stale manifest or an older changelog entry must fail.
 const expectedVersion = "2.0.0";
-const expectedPatch = "ux-v94";
+const expectedPatch = "ux-v95";
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
 if (manifest.version !== expectedVersion) {
   failed++;
@@ -383,7 +383,7 @@ mustContain(path.join(ROOT, "lib/drivers/channel-status.js"), 'if (kind === "cus
 mustContain(path.join(ROOT, "lib/shared/http.js"), "await readBody(req)", "面板和领取回调共用有界 JSON 读取");
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export function createCustomRoute", "注册表条目 → 池路由的转换器在位");
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "export async function refreshCustomModels", "面板「更新模型」有实现");
-mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "await registerCustomRoutes({ readPreferences, ctx, logger: ctx.logger, signal: shutdown.signal, addDisposer });", "start() 里真的调用了自定义路由装载");
+mustContain(path.join(ROOT, "lib/providers/pool/index.js"), "await registerCustomRoutes({ live, readPreferences, ctx, logger: ctx.logger, signal: shutdown.signal, addDisposer });", "start() 里真的调用了自定义路由装载");
 mustContain(path.join(ROOT, "lib/providers/pool/custom-routes.js"), "options.addDisposer?.(release);", "自定义路由随热重载回收（release 进 addDisposer）");
 mustContain(path.join(ROOT, "lib/core/model-catalog.js"), "const hasBypass = [...group.candidates.keys()].some", "白名单旁路：自定义/豆包模型不被静默过滤（ux-doubao 起变量改名 hasBypass）");
 mustContain(path.join(ROOT, "lib/core/model-catalog.js"), "route.allowUncuratedModels === true", "白名单旁路走 PoolRoute.allowUncuratedModels 契约（custom/doubao/lingxi 声明）");

@@ -24,6 +24,7 @@ export const clientParts = Object.freeze([
   "pool/calendar-view.js",
   "pool/proxy-view.js",
   "pool/auth.js",
+  "pool/setup.js",
   "pool/add-route.js",
   "pool/route-cards.js",
   "pool/models.js",
