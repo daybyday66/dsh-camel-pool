@@ -152,6 +152,28 @@ try {
   assert.equal(refreshCalls, 2, "cooldown must prevent hammering refresh endpoint");
   ok("forceRefresh failure throws session_dead without fallback and enforces cooldown");
 
+  // A late refresh must not replace a newer QR sign-in, even across stores.
+  for (const proactive of [false, true]) {
+    const path = join(tmpHome, "switch-" + proactive + ".json");
+    const gate = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const active = new WorkBuddyCredentialStore({ ownPath: path, desktopPath, refresh: async () => {
+      started.resolve();
+      return gate.promise;
+    } });
+    const newer = new WorkBuddyCredentialStore({ ownPath: path, desktopPath });
+    const first = { ...rotated, expiresAtMs: 1, signedInBy: "scan" };
+    await active.saveOwn(first);
+    const old = proactive ? active.resolve() : active.forceRefresh(first);
+    await started.promise;
+    await newer.saveOwn({ ...first, uid: "replacement", accessToken: "new-session", expiresAtMs: farFuture });
+    gate.resolve({ accessToken: "obsolete-refresh", expiresInSec: 3600 });
+    await assert.rejects(old, err => err.kind === "superseded");
+    assert.equal((await active.resolve()).uid, "replacement");
+    assert.equal((await active.current()).accessToken, "new-session");
+  }
+  ok("a completed sign-in wins over both late refresh paths");
+
   // 5. createWorkBuddyShim: upstream 401 -> forceRefresh -> retry 200; and refresh failure -> 401 session_dead
   const ownPath2 = join(tmpHome, ".wbshim-auth.json");
   writeFileSync(ownPath2, JSON.stringify({
@@ -274,6 +296,7 @@ try {
     token: () => "t",
     models: () => [],
     credits: async () => {
+      if (typeof mode === "function") return mode();
       if (mode === "ok") return { credits: { total: 1234, accounts: [{ remain: 1234 }] } };
       if (mode === "net") throw new Error("fetch failed");
       throw new Error(`workbuddy upstream returned non-JSON (http 401): ${OPENRESTY_401}`);
@@ -296,7 +319,35 @@ try {
     assert.equal(afterAuth?.stale, false);
     assert.equal(afterAuth?.remaining, undefined);
     assert.doesNotMatch(String(afterAuth?.error ?? ""), /<html|<head/i);
-    ok("pool refreshPoolCredits keeps stale on network error but clears on 401 auth error");
+    const { poolQuotaSnapshot } = await import("../lib/core/status-document.js");
+    const { quotaDocument } = await import("../lib/providers/pool/local-api.js");
+    const { invalidatePoolCredits } = await import("../lib/shared/pool.js");
+    const status = () => quotaDocument(poolQuotaSnapshot(), []).channels.find(c => c.key === routeKey);
+    assert.equal(status().status, "offline");
+    assert.equal(status().balance, null);
+    invalidatePoolCredits(routeKey);
+    mode = "net";
+    await refreshPoolCredits({ force: true, only: [routeKey] });
+    assert.equal(status().status, "error");
+    assert.ok(!poolRouteCredits(routeKey).signedOut);
+    mode = "ok";
+    await refreshPoolCredits({ force: true, only: [routeKey] });
+    assert.equal(status().status, "ok");
+    assert.equal(status().balance, 1234);
+    ok("quota distinguishes a dead login from a transient outage and recovers");
+    const reading = Promise.withResolvers();
+    const pending = Promise.withResolvers();
+    mode = () => { reading.resolve(); return pending.promise; };
+    const previous = refreshPoolCredits({ force: true, only: [routeKey] });
+    await reading.promise;
+    invalidatePoolCredits(routeKey);
+    mode = "ok";
+    await refreshPoolCredits({ force: true, only: [routeKey] });
+    pending.reject(new Error("session_dead (http 401)"));
+    await previous;
+    assert.equal(status().status, "ok");
+    assert.equal(status().balance, 1234);
+    ok("late expiry from the previous login cannot overwrite the new balance");
   } finally {
     clearBreakers(routeKey);
     unregisterPoolRoute(routeKey);

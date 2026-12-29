@@ -2,6 +2,11 @@
 // check-lingxi.mjs —— WPS 灵犀渠道单元测试
 // 覆盖：模型目录归一与倍率解析、reasoning_effort 映射、智点余额/分包/到期计算、签到解析、跨渠道并池合并。
 import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mountOptionalRoute } from "../lib/providers/pool/auto-routes.js";
+import { entryOf } from "../lib/core/route-table.js";
 import {
   normalizeLingxiModelId,
   parsePlansCatalog,
@@ -556,6 +561,41 @@ assert.equal(limitReached.checkin.limitReached, true);
   try {
     process.env.DSH_LINGXI_ORIGIN = `http://127.0.0.1:${port}`;
     process.env.DSH_LINGXI_WPS_SID = "mock-sid-token";
+    // A slow desktop login must not gate the HTTP balance or route registration.
+    const root = mkdtempSync(join(tmpdir(), "camel-lingxi-"));
+    const prevRoot = process.env.LINGXI_HOME;
+    let release;
+    try {
+      process.env.LINGXI_HOME = root;
+      mkdirSync(join(root, "app-server-data"));
+      writeFileSync(join(root, "app-server-data", "config.json"), "{}");
+      const dir = join(root, "app_server_7.12.0", "service");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "lingxi.exe"), "");
+      const logs = [];
+      const driver = lingxiMod.lingxiDriver;
+      const options = { driver, configured: true, ctx: { logger: {
+        warn: message => logs.push(message), info: () => {},
+      } }, addDisposer: dispose => { release = dispose; } };
+      const cancelled = AbortSignal.abort();
+      assert.equal(await driver.start(options.ctx.logger, { configured: true, signal: cancelled }), undefined);
+      await mountOptionalRoute(options);
+      const active = entryOf("lingxi")?.route;
+      assert.ok(active);
+      assert.equal(active.kind, "lingxi");
+      const read = await active.credits();
+      assert.equal(read.status, "ok");
+      assert.equal(read.credits.remain ?? read.credits.remaining ?? read.credits.total, balance);
+      assert.equal(postCount, 0);
+      assert.deepEqual(logs, []);
+      release();
+      release = undefined;
+      assert.equal(entryOf("lingxi"), undefined);
+    } finally {
+      release?.();
+      if (prevRoot === undefined) delete process.env.LINGXI_HOME; else process.env.LINGXI_HOME = prevRoot;
+      rmSync(root, { recursive: true, force: true });
+    }
     const first = await lingxiMod.lingxiClaimCheckin();
     assert.equal(first.state, "claimed");
     assert.equal(first.credited, 100);
