@@ -601,6 +601,71 @@ try {
       }
       ok("checkin: overnight DuMate responses cannot suppress the next automatic check-in");
       ok("checkin: 24-attempt cap, exhausted promotion, cross-day rollover & scheduler cleanup");
+      // 启动后一直没有打开过面板，或面板已闲置超过宿主回环凭据的有效期。
+      const { clearLoopback, freshCachedLoopbackHeaders } = await import("../lib/core/loopback.js");
+      const { buildDumateRouteSpec } = await import("../lib/providers/dumate/index.js");
+      const dmRoute = buildDumateRouteSpec();
+      const hasHook = typeof dmRoute.claimCheckin === "function";
+      const savedPort = process.env.DSH_PORT;
+      const savedURL = process.env.DSH_WEB_URL;
+      delete process.env.DSH_PORT;
+      delete process.env.DSH_WEB_URL;
+      clearLoopback();
+      let direct = 0;
+      const calls = [];
+      dmRoute.claimCheckin = async (...args) => {
+        direct++;
+        calls.push(args);
+        return { state: "claimed", credited: 300 };
+      };
+      const off = registerPoolRoute(dmRoute);
+      const stops = [];
+      scheduleCheckinRetry({ effect: fn => stops.push(fn()) }, { prefs: () => ({ autoCheckin: false }), channels: () => [] });
+      try {
+        writeFileSync(retryFile, JSON.stringify({ version: 1, updatedAt: "", days: {}, pending: {} }));
+        hits.length = 0;
+        await runCheckinRetrySweep({ ...deps, prefs: () => ({ autoCheckin: false }) });
+        await runCheckinRetrySweep({ ...deps, prefs: () => ({ autoCheckin: true, disabledChannels: ["dumate"] }) });
+        await runCheckinRetrySweep({ ...deps, channels: () => [{ ...dmCh, disabled: true }] });
+        assert.equal(direct, 0, "disabled routes and auto check-in preference must be respected");
+        await Promise.all([runCheckinRetrySweep(deps), runCheckinRetrySweep(deps)]);
+        await runCheckinRetrySweep(deps);
+        assert.equal(direct, 1, "mounted driver handles check-in before the first panel request");
+        assert.ok(hasHook, "production driver must expose the same hook");
+        assert.equal(readRetryDoc().days[dayKeyOf()]?.dumate?.state, "done");
+        fanoutOptions({ headers: { host: `127.0.0.1:${port}`, cookie: "fixture=session" },
+          socket: { localAddress: "127.0.0.1", localPort: port, remoteAddress: "127.0.0.1" } });
+        assert.ok(freshCachedLoopbackHeaders().cookie);
+        clock = tomorrowMs + 13 * 3600000;
+        globalThis.Date = class extends RealDate {
+          constructor(...args) { super(...(args.length ? args : [clock])); }
+          static now() { return clock; }
+        };
+        assert.deepEqual(freshCachedLoopbackHeaders(), {});
+        await runCheckinRetrySweep(deps);
+        assert.equal(direct, 2);
+        assert.deepEqual(calls, [[], []], "host headers never enter the provider");
+        assert.equal(hits.length, 0, "no HTTP call to the host");
+        clock += 86400000;
+        let checks = 0;
+        await runCheckinRetrySweep({ ...deps, prefs: () => ({ autoCheckin: ++checks === 1 }) });
+        assert.equal(direct, 2, "respect preferences changed during a sweep");
+        dmRoute.claimCheckin = async () => {
+          off();
+          return { state: "claimed" };
+        };
+        await runCheckinRetrySweep(deps);
+        assert.equal(readRetryDoc().days[dayKeyOf()]?.dumate, undefined, "do not write back after a driver was removed");
+      } finally {
+        globalThis.Date = RealDate;
+        off();
+        dmRoute.dispose();
+        for (const stop of stops) stop?.();
+        clearLoopback();
+        if (savedPort !== undefined) process.env.DSH_PORT = savedPort;
+        if (savedURL !== undefined) process.env.DSH_WEB_URL = savedURL;
+      }
+      ok("checkin: mounted DuMate driver works without an open panel or cached host authorization");
     } finally {
       server.close();
       server.closeAllConnections();
