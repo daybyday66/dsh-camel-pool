@@ -339,6 +339,7 @@ try {
   {
     const hits = [];
     let dmStatus = { status: "signed-in", checkin: { supported: true, claimable: true, checkedIn: false } };
+    let dmSubmit;
     let xhxPostBody = null;
     const server = http.createServer((req, res) => {
       let raw = "";
@@ -346,10 +347,14 @@ try {
       req.on("end", () => {
         hits.push({ method: req.method, url: req.url, interactive: req.headers["x-camel-interactive"], body: raw });
         res.writeHead(200, { "content-type": "application/json" });
+        if (req.url === "/plugins/dsh-connect/dumate/status" && req.method === "GET") {
+          return res.end(JSON.stringify(dmStatus));
+        }
         if (req.url === "/plugins/dsh-connect/dumate/checkin" && req.method === "GET") {
           return res.end(JSON.stringify(dmStatus.checkin));
         }
         if (req.url === "/plugins/dsh-connect/dumate/checkin" && req.method === "POST") {
+          if (dmSubmit) return res.end(JSON.stringify(dmSubmit()));
           // Raw 410105 response without pre-mapped state
           return res.end(JSON.stringify({ result: { code: 410105, success: false, message: "请更新成最新版本" } }));
         }
@@ -389,6 +394,20 @@ try {
       assert.equal(post410105.state, "manual");
       assert.deepEqual(breakerReport(), []);
       ok("checkin: DuMate 410105 maps consistently in claimPayload/checkinOf/normalizeClaim/observeClaimOutcome");
+
+      // 本机账本仅按路由记，用户换号后不能把旧账号的 done 盖在实时返回之上。
+      observeClaimOutcome(dmCh, { state: "already-claimed" });
+      const liveDm = () => probeChannel(dmCh, { base, autoCheckin: true });
+      hits.length = 0;
+      assert.equal((await liveDm()).checkin.state, "manual");
+      assert.equal(hits.filter(x => x.method === "POST").length, 1);
+      dmStatus.checkin = { checkedIn: false, claimable: false };
+      assert.equal((await liveDm()).checkin.state, "unknown");
+      dmStatus.checkin = { checkedIn: true, claimable: false };
+      assert.equal((await liveDm()).checkin.state, "done");
+      assert.equal(hits.filter(x => x.method === "POST").length, 1, "状态不明和已签都不提交");
+      dmStatus.checkin = { checkedIn: false, claimable: true };
+      ok("checkin: current DuMate status supersedes a prior account receipt; unknown stays read-only");
 
       // Disabled channel skipped in single and batch checkin
       const hitsBeforeDisabled = hits.length;
@@ -437,8 +456,10 @@ try {
       assert.equal(confirmPending.body.state, "manual");
       assert.equal(hits.every((h) => h.method === "GET"), true);
       dmStatus.checkin = { checkedIn: true };
+      credits.set(dmCh.id, { remaining: 1 });
       const confirmDone = await callRouter("prefix", HUB_CHECKIN_ROUTE, "POST", `${HUB_CHECKIN_ROUTE}/dumate?confirm=1`, undefined);
       assert.equal(confirmDone.body.state, "done");
+      assert.equal(credits.has(dmCh.id), false, "确认成功后不得保留旧余额");
       assert.equal(hits.every((h) => h.method === "GET"), true);
       ok("checkin: read-only confirm enforces capability and uses GET only");
 
@@ -554,7 +575,31 @@ try {
       const effects = [];
       scheduleCheckinRetry({ effect: (fn) => effects.push(fn()) }, { prefs: () => ({ autoCheckin: false }), channels: () => [] });
       assert.equal(effects.length, 1);
-      effects[0]?.();
+      // 前一晚发出的请求跨日返回，不能把新一天标成已签或尝试过。下一轮应可正常首次领取。
+      const { fanoutOptions } = await import("../lib/core/loopback.js");
+      fanoutOptions({ headers: { host: `127.0.0.1:${port}` }, socket: { localAddress: "127.0.0.1", localPort: port } });
+      const deps = { prefs: () => ({ autoCheckin: true, disabledChannels: [] }), channels: () => [dmCh] };
+      let clock = tomorrowMs - 200;
+      globalThis.Date = class extends RealDate {
+        constructor(...args) { super(...(args.length ? args : [clock])); }
+        static now() { return clock; }
+      };
+      try {
+        dmSubmit = () => { clock = tomorrowMs + 300; return { state: "failed", message: "日期已变化" }; };
+        hits.length = 0;
+        await runCheckinRetrySweep(deps);
+        assert.equal(hits.length, 1, "before midnight");
+        assert.equal(readRetryDoc().days[dayKeyOf()]?.dumate, undefined, "late response must not consume the next day");
+        dmSubmit = () => ({ state: "claimed" });
+        await Promise.all([runCheckinRetrySweep(deps), runCheckinRetrySweep(deps)]);
+        await runCheckinRetrySweep(deps);
+        assert.equal(hits.length, 2, "only one first claim in the new day");
+        assert.equal(readRetryDoc().days[dayKeyOf()]?.dumate?.state, "done");
+      } finally {
+        globalThis.Date = RealDate;
+        effects[0]?.();
+      }
+      ok("checkin: overnight DuMate responses cannot suppress the next automatic check-in");
       ok("checkin: 24-attempt cap, exhausted promotion, cross-day rollover & scheduler cleanup");
     } finally {
       server.close();

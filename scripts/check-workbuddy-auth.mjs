@@ -475,8 +475,10 @@ try {
   assert.equal(xhxParsed.credits.accounts.length, 5);
   assert.equal(xhxParsed.credits.endTime, Date.parse("2026-12-30T23:59:59+08:00"));
   assert.equal(xhxParsed.credits.expiring, 0);
-  const expMeta = resolveCreditExpiry(xhxParsed.credits);
-  assert.equal(expMeta.expiryAmount, 73);
+  // Both sides must use the fixture clock, including when the suite runs in a later year.
+  const expiryAt = now => resolveCreditExpiry(xhxParsed.credits, undefined, undefined, undefined, now);
+  assert.equal(expiryAt(fixedNow).expiryAmount, 73);
+  assert.equal(expiryAt(Date.parse("2027-01-01T00:00:00+08:00")).expiryAmount, 3000);
   assert.equal(parseGrantExpiryMs(xhxBills.items[4]), Date.parse("2027-12-15T04:23:44+08:00"));
   // Legacy numeric signature still works
   const xhxLegacy = formatXhxBalance(xhxDoc, Date.parse("2026-12-26T23:59:59+08:00"), fixedNow);

@@ -463,7 +463,7 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   };
   const closeToast = mount(draw);
   tab("overview");
-  const checkinBtn = button("一键签到") || button("签到中…") || button("已提交领取") || button("签到失败");
+  const checkinBtn = button("一键签到") || button("签到中…") || button("签到完成") || button("签到失败");
   ok("找到签到按钮", Boolean(checkinBtn));
   checkinBtn.props.onClick();
   await tick();
@@ -478,7 +478,30 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
     toastTitle.includes("WorkBuddy 账号 1: 已签") && toastTitle.includes("WPS 灵犀: 新领")
     && toastTitle.includes("商汤小浣熊: 需手动") && toastTitle.includes("百度搭子: 未响应"),
     toastTitle);
-  let launches = 0, confirms = 0, dmChecked = false;
+  const otherDone = Array.from({ length: 8 }, (_, i) => ({ id: "route-" + i, state: "done" }));
+  const dmRefresh = [];
+  sandbox.fetch = async url => {
+    if (url.endsWith("/checkin")) return reply({
+      summary: { claimed: 1, done: 8, manual: 0, unavailable: 0, failed: 0 },
+      results: [...otherDone, { id: "dumate", displayName: "DuMate", state: "claimed", note: "已领取 (+500)" }],
+    });
+    dmRefresh.push(url);
+    return reply(doc);
+  };
+  const priorTimers = new Set(pending.keys());
+  checkinBtn.props.onClick();
+  await tick();
+  const receipt = textOf(byClass(draw(), "dcp-receipt"));
+  ok("百度搭子自动领取后显示 9 / 9 与实际到账明细，无手动提示",
+    receipt.includes("9 / 9") && receipt.includes("+500") && !!button("签到完成") &&
+    !button("打开百度搭子") && !button("核对签到") && toast().includes("新领 1"), receipt);
+  for (const [key, job] of [...pending]) {
+    if (!priorTimers.has(key) && job.ms === 600) { pending.delete(key); job.fn(); }
+  }
+  await tick();
+  ok("仅一条新领时只强制刷新百度搭子", dmRefresh.length === 1 &&
+    dmRefresh[0].endsWith("?refresh=1&route=dumate"), dmRefresh.join(", "));
+  let launches = 0, confirms = 0, dmChecked = false, dmOnly = false;
   sandbox.fetch = async (url, init) => {
     if (url.endsWith("/dumate/checkin")) {
       if (init.headers["x-camel-interactive"] === "open-dumate") launches++;
@@ -489,6 +512,9 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
       return reply({ state: dmChecked ? "done" : "manual" });
     }
     if (!url.endsWith("/checkin")) return reply(doc);
+    if (dmOnly) return reply({ summary: { claimed: 0, done: 8, manual: 1, failed: 0 },
+      results: [...otherDone, { id: "dumate", displayName: "DuMate", state: "manual",
+        note: "验证服务暂不可用", canOpenDesktop: true }] });
     return reply({ summary: { claimed: 0, done: 7, manual: 1, failed: 1 },
       results: [{ id: "dumate", displayName: "DuMate", state: "manual", canOpenDesktop: true },
         { id: "alpha", displayName: "测试线路", state: "failed" }] });
@@ -502,12 +528,18 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   button("核对签到").props.onClick();
   await tick();
   ok("尚未确认时保留入口且只按点击次数启动", launches === 1 && confirms === 1 && !!button("核对签到"));
+  dmOnly = true;
+  checkinBtn.props.onClick();
+  await tick();
+  ok("只有百度搭子须确认时展示原因，不重复报错", !toast() && !!button("核对签到") &&
+    textOf(draw()).includes("验证服务暂不可用") && !!button("一键签到"));
   const focus = new Set();
   sandbox.window.addEventListener = (type, fn) => { if (type === "focus") focus.add(fn); };
   sandbox.window.removeEventListener = (type, fn) => { if (type === "focus") focus.delete(fn); };
   closeToast();
   const closeReturned = mount(draw);
   await tick();
+  ok("重挂面板未完成验证时静默复查", !toast() && confirms === 2 && launches === 1);
   dmChecked = true;
   for (const fn of focus) fn();
   await tick();
@@ -537,7 +569,7 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   sandbox.window.innerWidth = 1280;
   sandbox.window.innerHeight = 860;
   const benchDoc = {
-    provider: "dsh-pool", patch: "ux-v95",
+    provider: "dsh-pool", patch: "ux-v96",
     credits: { total: 1500, accounts: [
       { route: "alpha", packageName: "Alpha 签到包", remain: 100, size: 100, endTimeMs: now + 3600_000 },
       { route: "beta", packageName: "Beta 月包", remain: 1400, size: 2000, endTimeMs: now + 20 * 86400_000 },
@@ -578,7 +610,7 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   ok("点击代金券卡展开明细并回退 remain 字段", voucherBtn().props["aria-expanded"] === true &&
     textOf(byClass(draw(), "dcp-voucher__detail")).includes("1 张券"));
   // 2. 签到回执在提交后持续保留
-  (button("一键签到") || button("已提交领取") || button("签到失败")).props.onClick();
+  (button("一键签到") || button("签到完成") || button("签到失败")).props.onClick();
   await tick();
   ok("签到回执展示 2 / 2 且保留逐条结果", textOf(byClass(draw(), "dcp-receipt")).includes("签到明细") &&
     textOf(byClass(draw(), "dcp-receipt")).includes("2 / 2") && textOf(byClass(draw(), "dcp-receipt")).includes("Alpha 线路"));
@@ -622,12 +654,12 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   tab("detail");
   ok("点击顶层设置页签默认落到偏好设置", byClass(draw(), "dcp-switch--aux").length > 0 &&
     byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "false");
-  ok("设置页页脚显示当前响应内核标记 ux-v95", textOf(byClass(draw(), "dcp-note")).includes("内核 ux-v95"));
+  ok("设置页页脚显示当前响应内核标记 ux-v96", textOf(byClass(draw(), "dcp-note")).includes("内核 ux-v96"));
   const benchCopyBtn = nodes(draw()).find(n => n.type === "button" && ["复制摘要", "已复制"].includes(textOf(n)));
   ok("工作台提供复制摘要按钮", !!benchCopyBtn);
   benchCopyBtn.props.onClick();
   await tick();
-  ok("工作台复制摘要与设置页同源显示内核 ux-v95", String(written.at(-1) || "").includes("内核 ux-v95"));
+  ok("工作台复制摘要与设置页同源显示内核 ux-v96", String(written.at(-1) || "").includes("内核 ux-v96"));
   byClass(draw(), "dcp-packages-tab")[0].props.onClick();
   ok("点击积分包子页签切换回积分包明细", byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "true");
   // 8. / 快捷键聚焦搜索框；Escape 清空非空搜索词而不关闭面板
@@ -718,7 +750,7 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
       ? reply({ summary: { claimed: 0, done: 1, manual: 1, unavailable: 0, failed: 0 }, results: [{ id: "alpha", state: "done" }, { id: "xiaohuanxiong", state: "manual", challengeId: "dup-test" }] })
       : reply(benchDoc);
     tab("overview");
-    const cBtn = button("一键签到") || button("已提交领取") || button("签到失败");
+    const cBtn = button("一键签到") || button("签到完成") || button("签到失败");
     cBtn.props.onClick();
     await tick();
     const vNode = nodes(draw()).find((n) => n.props?.challenge?.challengeId === "dup-test");

@@ -10,7 +10,17 @@ const STUBS = {
   "@deepseek-ai/dsh-home-paths":
     "export function getDshHomeDir(){return process.env.DSH_HOME||process.cwd();}export function resolveDshHome(){return process.env.DSH_HOME||process.cwd();}",
   "@deepseek-ai/schemastery":
-    "const p=new Proxy(function(){},{get(t,k){if(k in t)return t[k];return ()=>p;}});export default p;",
+    // 模拟可写字段元数据。旧的万能函数把 .dict 也变成函数，脱离宿主时白名单测试永远得到空键集。
+    `function field(type, arg) {
+       const target = { type, meta: {}, ...(type === "object" ? { dict: arg } : type === "array" ? { inner: arg } : {}) };
+       const proxy = new Proxy(target, { get(obj, key) {
+         if (key in obj) return obj[key];
+         if (key === "then" || key === "dict") return undefined;
+         return value => { obj.meta[key] = value ?? true; return proxy; };
+       } });
+       return proxy;
+     }
+     export default new Proxy(function(){}, { get: (_, type) => arg => field(type, arg) });`,
   "@earendil-works/pi-ai":
     "export function createProvider(cfg){return {id:cfg?.id,name:cfg?.name,models:cfg?.models||[]};}",
   "@earendil-works/pi-ai/api/openai-completions.lazy":

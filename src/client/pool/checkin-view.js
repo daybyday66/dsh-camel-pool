@@ -21,7 +21,7 @@
 						(lastCheckin.length - checkinIssuesCount) + ' / ' + lastCheckin.length), chevron(false)),
 				lastCheckin.map(row => h('div', { className: 'dcp-receipt__row', key: row.id },
 					h('span', null, row.displayName || row.id),
-					h('span', { className: 'dcp-receipt__note' }, row.note || ''),
+					h('span', { className: 'dcp-receipt__note', title: row.note || undefined }, row.note || ''),
 					h('span', { className: 'dcp-tag ' + (success(row) ? 'dcp-tag--ok' : 'dcp-tag--warn') },
 						t('checkinState_' + String(row.state || 'failed').replace('-', '_'))))));
 		}
@@ -29,7 +29,8 @@
 		function poolDuMateConfirmRow({ duMate, duMateBusy, claim, checkDuMate, attnRow, t }) {
 			if (!duMate) return null;
 			const h = react.createElement;
-			return attnRow('dumate-checkin', 'warn', 'DuMate', h('span', { style: { whiteSpace: 'normal' } }, t('dumateHint')),
+			const note = duMate.note || t('dumateHint');
+			return attnRow('dumate-checkin', 'warn', 'DuMate', h('span', { style: { whiteSpace: 'normal' } }, note),
 				h('span', { className: 'dcp-attn__actions' },
 					duMate.canOpen ? h('button', {
 						type: 'button', className: 'dcp-btn dcp-btn--sm',
@@ -39,7 +40,7 @@
 						type: 'button', className: 'dcp-btn dcp-btn--sm',
 						disabled: duMateBusy || claim === 'busy', onClick: () => void checkDuMate(),
 					}, t('dumateConfirm'))),
-				t('dumateHint'));
+				note);
 		}
 
 		// 仅在用户点击一键签到且领取预检成功时挂载。第三方 SDK 在不透明来源的 iframe

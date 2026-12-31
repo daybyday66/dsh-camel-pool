@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// 用渠道 POST 的返回形状验证手动、自动签到与一键汇总。只调用归一化函数，不发请求。
+// 用归一化与回环服务验证手动、自动签到与一键汇总。只使用合成账号和离线验证组件。
 import assert from "node:assert/strict";
 import { installHostDepsStub } from "./_hostdeps-stub.mjs";
 
 installHostDepsStub();
+await import("./check-dumate-checkin.mjs");
 const { normalizeChannel, normalizeClaim, summarizeClaims } = await import("../lib/panel.js");
 const results = [];
 const channels = [
@@ -202,6 +203,9 @@ try {
     // DuMate routes
     if (url === "/api/dumate/points/loginBonusInfo") {
       if (dmMode === "info-down") return send({}, 503);
+      if (dmMode === "info-malformed") return send({ code: 0, result: {} });
+      if (dmMode === "info-partial") return send({ code: 0, result: { signInDays: [] } });
+      if (dmMode === "info-dated") return send({ code: 0, result: { signInDays: [today] } });
       if (dmMode === "unauthorized") {
         res.writeHead(302, { location: "https://login.bce.baidu.com" });
         res.end();
@@ -223,6 +227,11 @@ try {
       } });
       if (dmMode === "other-error") return send({ code: 410106, success: false, message: "活动暂不可用" });
       if (dmMode === "busy") return send({ code: 410107, success: false, message: "请勿重复请求" });
+      if (dmMode === "lost") {
+        dmIssued = true;
+        dmTotal += 300;
+        return req.socket.destroy();
+      }
       res.writeHead(200, { "content-type": "application/json" });
       if (dmMode === "unconfirmed") {
         res.end(JSON.stringify({ code: 0, success: true, result: false }));
@@ -343,6 +352,20 @@ try {
   dmMode = "unconfirmed";
   const dmUnconf = await dumateMod.dumateClaimCheckin();
   assert.equal(dmUnconf.state, "failed"); // 绝不能误报 done
+  const priorPosts = dmPostCount;
+  dmMode = "info-malformed";
+  assert.equal((await dumateMod.dumateClaimCheckin()).state, "failed");
+  dmMode = "info-partial";
+  assert.equal((await dumateMod.dumateClaimCheckin()).state, "failed");
+  dmMode = "info-dated";
+  assert.equal((await dumateMod.dumateClaimCheckin()).state, "already-claimed");
+  assert.equal(dmPostCount, priorPosts, "缺失签到字段时不得盲领");
+  dmMode = "lost";
+  const recovered = await dumateMod.dumateClaimCheckin();
+  assert.equal(recovered.state, "claimed");
+  assert.equal(recovered.credited, 300);
+  assert.equal(dmPostCount, priorPosts + 1, "断连时只核账、不重发");
+  dmIssued = false;
   dmMode = "other-error";
   assert.equal((await dumateMod.dumateClaimCheckin()).state, "failed");
   dmMode = "busy";
@@ -357,11 +380,13 @@ try {
   assert.match(dmRows[0].note, /百度搭子.*立即签到/);
   assert.equal(summarizeClaims(dmRows).failed, 0);
   const postsAtGate = dmPostCount;
+  const quotasAtGate = quotas;
   assert.equal((await panelMod.claimOne(dmChannel, dmOptions)).state, "manual");
   assert.equal((await confirmDm()).state, "manual");
   dmIssued = true;
   assert.equal((await confirmDm()).state, "done");
   assert.equal(dmPostCount, postsAtGate, "切回或重复点击不得重放被拒的签到");
+  assert.equal(quotas, quotasAtGate, "正常确认不探余额或模型");
   dmIssued = false;
   dmMode = "info-down";
   const nowSec = Math.floor(Date.now() / 1000);
