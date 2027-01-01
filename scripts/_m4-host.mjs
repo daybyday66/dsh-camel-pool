@@ -1,28 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { once } from "node:events";
+import { listenForBrowser as listen } from "../lib/shared/browser-loopback.js";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installHostDeps } from "./_paths.mjs";
 import { installHostDepsStub } from "./_hostdeps-stub.mjs";
 
-// Windows can assign ports below 10081 to listen(0). Fetch rejects these
-// ports before connecting. Rebind the fixture only, never replay a request.
-const fetchBadPorts = new Set([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061,
-  6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
-
-export async function listen(server) {
-  for (let attempt = 0; attempt < 16; attempt++) {
-    const ready = once(server, "listening");
-    server.listen(0, "127.0.0.1");
-    await ready;
-    const { port } = server.address();
-    if (port >= 1024 && !fetchBadPorts.has(port)) return "http://127.0.0.1:" + port;
-    await new Promise(resolve => server.close(resolve));
-  }
-  throw new Error("No Fetch-compatible loopback port available");
-}
+export { listen };
 
 // Create an untrusted localhost certificate only inside the disposable test home.
 // Git for Windows bundles OpenSSL, but normally only git.exe is on PATH.

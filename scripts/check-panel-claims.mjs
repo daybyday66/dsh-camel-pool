@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 用归一化与回环服务验证手动、自动签到与一键汇总。只使用合成账号和离线验证组件。
 import assert from "node:assert/strict";
+import { listenForBrowser } from "../lib/shared/browser-loopback.js";
 import { installHostDepsStub } from "./_hostdeps-stub.mjs";
 
 installHostDepsStub();
@@ -298,7 +299,7 @@ try {
     res.writeHead(404);
     res.end("{}");
   });
-  await new Promise((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+  await listenForBrowser(mockServer);
   const port = mockServer.address().port;
   process.env.DSH_DUMATE_API_BASE_URL = `http://127.0.0.1:${port}`;
   process.env.DSH_ASTRON_API_BASE = `http://127.0.0.1:${port}/xingchen-studio/`;

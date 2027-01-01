@@ -14,6 +14,7 @@
 import { register } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
+import { listenForBrowser } from '../lib/shared/browser-loopback.js';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -91,7 +92,7 @@ const assert = (cond, label) => {
   if (!cond) { console.error('FAIL ' + label); process.exitCode = 1; }
 };
 
-function startMock(script) {
+async function startMock(script) {
   const calls = [];
   const server = createServer((req, res) => {
     let body = '';
@@ -104,9 +105,8 @@ function startMock(script) {
       res.end(JSON.stringify(answer.json === undefined ? {} : answer.json));
     });
   });
-  return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({ server: server, calls: calls, port: server.address().port }));
-  });
+  await listenForBrowser(server);
+  return { server, calls, port: server.address().port };
 }
 
 const ledgerPath = () => join(stubDir, '.trae-checkin-devices.json');

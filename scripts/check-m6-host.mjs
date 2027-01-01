@@ -70,9 +70,12 @@ test("loopback fixtures avoid Fetch bad ports before any test request", async t 
   const server = createServer((req, res) => { hits++; res.end("ok"); });
   t.after(() => { server.close(); server.closeAllConnections(); });
   // Simulate a low OS dynamic port without reserving a fixed port on CI.
-  t.mock.method(server, "address", () => ({ port: 6000 }), { times: 1 });
+  const bad = [6000, 6665, 6669, 10080];
+  let attempt = 0;
+  t.mock.method(server, "address", () => ({ port: bad[attempt++] }), { times: bad.length });
   const url = await listen(server);
-  assert.notEqual(new URL(url).port, "6000");
+  assert.equal(attempt, bad.length);
+  assert.ok(!bad.includes(Number(new URL(url).port)));
   assert.equal(await (await fetch(url)).text(), "ok");
   assert.equal(hits, 1);
 });

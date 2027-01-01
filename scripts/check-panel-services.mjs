@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { installHostDeps } from "./_paths.mjs";
+import { listenForBrowser } from "../lib/shared/browser-loopback.js";
 import { installHostDepsStub } from "./_hostdeps-stub.mjs";
 import { findLayerViolations } from "./check-imports.mjs";
 
@@ -374,7 +375,7 @@ try {
         res.end(JSON.stringify({ state: "unsupported" }));
       });
     });
-    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    await listenForBrowser(server);
     const port = server.address().port;
     const base = `http://127.0.0.1:${port}`;
     try {
@@ -531,7 +532,7 @@ try {
         }
         res.end(JSON.stringify({ state: "already-claimed" }));
       });
-      await new Promise((r) => sweepServer.listen(0, "127.0.0.1", r));
+      await listenForBrowser(sweepServer);
       try {
         const triggerCh = { id: "wb-first", kind: "workbuddy", displayName: "WB0", statusPath: "/plugins/dsh-workbuddy-connect/1/status", checkinPath: "/plugins/dsh-workbuddy-connect/1/checkin" };
         const { fanoutOptions } = await import("../lib/core/loopback.js");
@@ -666,6 +667,40 @@ try {
         if (savedURL !== undefined) process.env.DSH_WEB_URL = savedURL;
       }
       ok("checkin: mounted DuMate driver works without an open panel or cached host authorization");
+
+      await import("./check-workbuddy-checkin.mjs");
+      const workSlots = [1, 2].map(n => ({ id: "workbuddy" + n, kind: "workbuddy", displayName: "WB" + n }));
+      const receipts = [];
+      const cleanups = [];
+      const wbDeps = { channels: () => workSlots, prefs: () => ({ autoCheckin: true, disabledChannels: [] }) };
+      const remove = workSlots.map(slot => registerPoolRoute({
+        key: "workbuddy:" + slot.id, channelId: slot.id, kind: slot.kind,
+        chatUrl: () => "http://127.0.0.1:1", token: () => "fixture", models: () => [],
+        claimCheckin: async active => {
+          assert.equal(active(), true);
+          receipts.push(slot.id);
+          return { state: "already-claimed" };
+        },
+      }));
+      scheduleCheckinRetry({ effect: fn => cleanups.push(fn()) }, { prefs: () => ({ autoCheckin: false }), channels: () => [] });
+      try {
+        writeFileSync(retryFile, JSON.stringify({ version: 1, updatedAt: "", days: {}, pending: {} }));
+        await runCheckinRetrySweep({ ...wbDeps, prefs: () => ({ autoCheckin: true, disabledChannels: ["workbuddy2"] }) });
+        assert.deepEqual(receipts, ["workbuddy1"]);
+        await Promise.all(Array.from({ length: 8 }, () => runCheckinRetrySweep(wbDeps)));
+        assert.deepEqual(receipts, ["workbuddy1", "workbuddy2"]);
+        const before = readRetryDoc().days[dayKeyOf()];
+        assert.deepEqual(workSlots.map(c => before[c.id].state), ["done", "done"]);
+        observeClaimOutcome(workSlots[0], { state: "failed", message: "connection reset" });
+        assert.deepEqual(readRetryDoc().days[dayKeyOf()], before, "late transport failure must preserve a confirmed receipt");
+        observeClaimOutcome(workSlots[1], { state: "signed-out" });
+        assert.equal(readRetryDoc().days[dayKeyOf()].workbuddy2.state, "attempted");
+        assert.equal(readRetryDoc().days[dayKeyOf()].workbuddy1.state, "done");
+      } finally {
+        remove.forEach(dispose => dispose());
+        cleanups.forEach(dispose => dispose());
+      }
+      ok("checkin: isolated WorkBuddy accounts, direct sweeps and stable same-day receipts");
     } finally {
       server.close();
       server.closeAllConnections();
@@ -910,7 +945,7 @@ try {
       probeHits += 1;
       return res.end(JSON.stringify({ status: "signed-in", account: "p1-probe" }));
     });
-    await new Promise((r) => mockSrv.listen(0, "127.0.0.1", r));
+    await listenForBrowser(mockSrv);
     const mockPort = mockSrv.address().port;
     const mockBase = `http://127.0.0.1:${mockPort}`;
     const prevAstronBase = process.env.DSH_ASTRON_API_BASE;
