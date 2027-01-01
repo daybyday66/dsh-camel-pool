@@ -26,7 +26,7 @@ function packageContract(pkg) {
   });
   assert.equal(pkg.type, "module");
   assert.equal(pkg.engines.node, "^22.19.0 || >=24.0.0");
-  assert.equal(pkg.dsh.compatibility.dsh, ">=0.1.7 <0.4.0-0 || 0.4.0-rc.1");
+  assert.equal(pkg.dsh.compatibility.dsh, ">=0.1.7 <0.4.0-0 || 0.4.0-rc.1 || 0.4.0-rc.2");
   assert(!Object.hasOwn(pkg.engines, "dsh"), "dsh-app-boot must evaluate all dsh peers");
   for (const section of ["dependencies", "devDependencies", "optionalDependencies", "bundledDependencies"]) {
     assert.deepEqual(Object.keys(pkg[section] ?? {}), [], "Review " + section + " before adding dependencies");
@@ -34,7 +34,7 @@ function packageContract(pkg) {
   const peers = ["cordis", "dsh-atomic-write", "dsh-attachment", "dsh-home-paths", "dsh-host-webserver",
     "dsh-llm", "dsh-llm-pi-ai", "dsh-settings", "schemastery"].map(id => "@deepseek-ai/" + id);
   peers.push("@earendil-works/pi-ai", "react", "react-dom", "undici");
-  const dshRange = "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2 || >=0.2.0-rc.1 <0.4.0-0 || 0.4.0-rc.1";
+  const dshRange = "^0.1.5-rc.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.2 || >=0.2.0-rc.1 <0.4.0-0 || 0.4.0-rc.1 || 0.4.0-rc.2";
   for (const peer of peers) {
     assert.equal(pkg.peerDependenciesMeta[peer]?.optional, true, peer);
     if (peer.startsWith("@deepseek-ai/dsh-")) assert.equal(pkg.peerDependencies[peer], dshRange, peer);
@@ -250,7 +250,7 @@ function types() {
   };
   assert.deepEqual(schema("CamelPreferences"), Object.keys(defaults).sort());
   assert.deepEqual(schema("CamelPoolStatus"), "status provider nickname patch firstUse active credits models pool codearts codeartsAuth".split(" ").sort());
-  assert.deepEqual(schema("CamelPoolSummary"), "order voucherFirst mergeModels costFirst burnFirst routes latches balance broken supportsRouteRefresh".split(" ").sort());
+  assert.deepEqual(schema("CamelPoolSummary"), "order voucherFirst mergeModels costFirst burnFirst routes latches balance broken supportsRouteRefresh nextPriceChangeAt".split(" ").sort());
   assert.deepEqual(schema("CamelTokens"), "input output cacheRead cacheWrite total reasoning".split(" ").sort());
   assert.deepEqual(schema("CamelRouteCredit"),
     "at lastGoodAt remaining total accounts signedOut stale creditsUnknown error syntheticBalance identity expiryMs expiryAmount expiryEstimated expirySource expiryPolicy expiryUrls expiryNote expiring expiringAtMs voucher".split(" ").sort());
@@ -270,7 +270,7 @@ function anchors() {
   }, { timeout: 1000 });
   assert.equal(cases.length, 268);
   const digest = createHash("sha256").update(JSON.stringify(cases.sort())).digest("hex");
-  assert.equal(digest, "966049f5634bd55add59048377917a721d185a612f901d3805991ca49929d889",
+  assert.equal(digest, "fa5f98d1eb7557847964b8b94e14916cd20195fdd31bb001d043951b1dba8db1",
     "check-all literal contracts changed");
   const sources = new Map();
   for (const [type, file, needle, n] of cases) {

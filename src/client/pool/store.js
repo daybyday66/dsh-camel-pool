@@ -69,6 +69,9 @@
 					}
 				};
 				consider(shared.doc?.pool?.broken);
+				// 开始限免和额度重置时，旧快照可能连对应的模型都没有。
+				const priceDelay = shared.doc?.pool?.nextPriceChangeAt - shared.at;
+				if (priceDelay > 0 && priceDelay < 2147480000) first = Math.min(first, priceDelay);
 				const routes = shared.doc?.pool?.routes;
 				if (Array.isArray(routes)) {
 					for (const r of routes) {

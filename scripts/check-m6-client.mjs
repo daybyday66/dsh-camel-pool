@@ -238,11 +238,16 @@ test("first-use guide distinguishes empty and configured profiles and maps WorkB
   assert.equal(compatibility("22.18.0", "0.1.6").nodeOk, false);
   assert.equal(compatibility("22.19.0", "0.1.7").sdkOk, true);
   assert.equal(compatibility("23.0.0", "0.4.0").sdkOk, false);
-  assert.equal(compatibility("24.0.0", "0.4.0-rc.2").sdkOk, false);
+  for (const sdk of ["0.4.0-rc.1", "0.4.0-rc.2", "0.4.0-rc.2+local"]) {
+    assert.equal(compatibility("24.22.3", sdk).sdkOk, true, sdk);
+  }
+  for (const sdk of ["0.4.0-rc.0", "0.4.0-rc.3", "0.4.0-rc.20", "0.4.0", "0.4.1"]) {
+    assert.equal(compatibility("24.22.3", sdk).sdkOk, false, sdk);
+  }
   assert.equal(compatibility("24.22.3", null).sdkOk, null);
   for (const configured of [true, false]) {
     const h = harness();
-    const setup = { ...compatibility("24.22.3", "0.4.0-rc.1"), running: true, llm: true,
+    const setup = { ...compatibility("24.22.3", "0.4.0-rc.2"), running: true, llm: true,
       enabled: true, schema: true, settings: true, mounted: ["workbuddy1"], desktop: { lingxi: false } };
     const feedback = { panelAlive: { current: true }, cancelLater() {}, later() {} };
     const page = { t: h.safeT(), st: {}, view: "overview", doc: { firstUse: true } };

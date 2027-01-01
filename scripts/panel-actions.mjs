@@ -349,6 +349,32 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   result = doc;
   await reloadStatus();
   ok("更新后的正常快照撤销旧冷却任务", timers().length === 0);
+  result = { ...doc, pool: { ...doc.pool, nextPriceChangeAt: now + 6000 }, models: [] };
+  await reloadStatus();
+  ok("模型全部用尽时仍安排一次跨日复查", timers().length === 1);
+  result = { ...doc, models: [{ id: "restored", rate: 0, free: true }] };
+  await expire();
+  ok("到点自动显示恢复的免费线路，不强刷余额", calls.join(",") === "/plugins/dsh-pool/status" &&
+    textOf(byClass(draw(), "dcp-offers__chip")).includes("restored") && !timers().length);
+  result = { ...result, pool: { ...doc.pool, routes: doc.pool.routes.map(r => ({ ...r, kind: "workbuddy" })) } };
+  await reloadStatus();
+  const leaveModels = mount(draw);
+  const pricePoll = [...pending.values()].find(timer => timer.ms === 15000);
+  ok("打开 WorkBuddy 模型页时跟进宿主报价", !!pricePoll);
+  calls.length = 0;
+  sandbox.document.visibilityState = "hidden";
+  now += 15000;
+  pricePoll.fn();
+  await tick();
+  ok("页面不可见时不轮询报价", !calls.length);
+  sandbox.document.visibilityState = "visible";
+  result = { ...result, models: [{ id: "restored", rate: 0.11, free: false }] };
+  pricePoll.fn();
+  await tick();
+  ok("活动提前结束时自动撤标，保留付费倍率", calls.join(",") === "/plugins/dsh-pool/status" &&
+    !byClass(draw(), "dcp-offers__chip").length && textOf(byClass(draw(), "dcp-lib__row")).includes("0.11"));
+  leaveModels();
+  ok("离开模型页清理专用定时器", ![...pending.values()].includes(pricePoll));
   const freeUntil = new Date(now + 6000).toISOString();
   result = { ...doc, models: [
     { id: "free-base", free: true, rate: 0 },
@@ -615,7 +641,7 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   sandbox.window.innerWidth = 1280;
   sandbox.window.innerHeight = 860;
   const benchDoc = {
-    provider: "dsh-pool", patch: "ux-v98",
+    provider: "dsh-pool", patch: "ux-v99",
     credits: { total: 1500, accounts: [
       { route: "alpha", packageName: "Alpha 签到包", remain: 100, size: 100, endTimeMs: now + 3600_000 },
       { route: "beta", packageName: "Beta 月包", remain: 1400, size: 2000, endTimeMs: now + 20 * 86400_000 },
@@ -700,12 +726,12 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   tab("detail");
   ok("点击顶层设置页签默认落到偏好设置", byClass(draw(), "dcp-switch--aux").length > 0 &&
     byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "false");
-  ok("设置页页脚显示当前响应内核标记 ux-v98", textOf(byClass(draw(), "dcp-note")).includes("内核 ux-v98"));
+  ok("设置页页脚显示当前响应内核标记 ux-v99", textOf(byClass(draw(), "dcp-note")).includes("内核 ux-v99"));
   const benchCopyBtn = nodes(draw()).find(n => n.type === "button" && ["复制摘要", "已复制"].includes(textOf(n)));
   ok("工作台提供复制摘要按钮", !!benchCopyBtn);
   benchCopyBtn.props.onClick();
   await tick();
-  ok("工作台复制摘要与设置页同源显示内核 ux-v98", String(written.at(-1) || "").includes("内核 ux-v98"));
+  ok("工作台复制摘要与设置页同源显示内核 ux-v99", String(written.at(-1) || "").includes("内核 ux-v99"));
   byClass(draw(), "dcp-packages-tab")[0].props.onClick();
   ok("点击积分包子页签切换回积分包明细", byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "true");
   // 8. / 快捷键聚焦搜索框；Escape 清空非空搜索词而不关闭面板

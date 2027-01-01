@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { workBuddyCapResetAt } from "../lib/providers/workbuddy/model-cap.js";
+import { workBuddyCapResetAt, workBuddyStreamError } from "../lib/providers/workbuddy/model-cap.js";
 
 const now = Date.parse("2026-12-31T23:45:00+08:00");
 const midnight = Date.parse("2027-01-01T00:00:00+08:00");
@@ -40,4 +40,18 @@ for (const bad of [
   { error: { code: 500, details: JSON.stringify(cap) } },
   { error: "reported code 6004" }, { tool_calls: [{ arguments: cap }] },
 ]) check(bad, undefined);
+for (const [frame, expected] of [
+  ['data: {"code":500,"msg":"busy"}', "upstream"],
+  [{ bizCode: "12153", message: "expired" }, "auth"],
+  [{ code: 14018 }, "quota"],
+  [{ error: { type: "invalid_request_error" } }, "invalid"],
+  [{ error: { type: "invalid_request_error", code: "context_length_exceeded" } }, "context_overflow"],
+  [{ code: 200, message: "OK" }, undefined],
+  [{ code: 0, msg: "OK" }, undefined],
+  [{ choices: [{ delta: { content: '{"code":500,"msg":"busy"}' } }] }, undefined],
+  [{ error: { type: "content_filter" } }, undefined],
+]) {
+  assert.equal(workBuddyStreamError(frame)?.kind, expected);
+  checks++;
+}
 console.log(`[wb-cap] ${checks} checks passed`);

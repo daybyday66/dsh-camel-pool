@@ -4,6 +4,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installHostDepsStub } from "./_hostdeps-stub.mjs";
+import { workBuddyCapResetAt, workBuddyStreamError } from "../lib/providers/workbuddy/model-cap.js";
+import { shimFreeCheck } from "../lib/shared/free-guard.js";
 
 const home = mkdtempSync(join(tmpdir(), "camel-replay-"));
 Object.assign(process.env, {
@@ -85,9 +87,76 @@ async function exercise(phase) {
   }
 }
 
+async function checkFreeFallback() {
+  const ds = model, hy = "hy4.1-flash", key = "workbuddy:workbuddy1";
+  const opening = 'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}\r\n\r\n';
+  const cap = 'data: {"error":{"bizCode":6004,"message":"quota exceeded"}}\n\n';
+  const error = code => 'data: {"error":{"code":"' + code + '"}}\n\n';
+  const stream = (...parts) => new Response(new ReadableStream({
+    start(controller) {
+      for (const part of parts) controller.enqueue(Buffer.from(part));
+      controller.close();
+    },
+  }), { headers });
+  const capHttp = () => Response.json({ error: { kind: "model_cap" } }, { status: 429 });
+  const exercise = async (requested, reply, expected, status = 200, aggregate = false) => {
+    const calls = [], automatic = requested === "free-auto";
+    let rate = 0;
+    // Deliberately register the paid routes in the opposite order of their priority.
+    const stops = [key, "late", "next"].map((route, i) => registerPoolRoute({
+      key: route, kind: "workbuddy", priority: [0, 2, 1][i], protectFreePrice: true, freeShim: true,
+      models: () => i ? [{ id: ds, rate: 0.1 }] : [{ id: ds, rate }, ...(automatic ? [{ id: hy, rate }] : [])],
+      token: () => "", chatUrl: () => "http://127.0.0.1:1",
+      isModelCapFrame: value => workBuddyCapResetAt(value) !== undefined, streamBodyError: workBuddyStreamError,
+      fetch(url, init) {
+        const id = JSON.parse(init.body).model;
+        const check = shimFreeCheck(init);
+        if (i === 0 && reply === "repriced") rate = 0.11;
+        check?.();
+        calls.push(i ? route : id);
+        if (i || automatic && id === ds) return stream(good);
+        return reply();
+      },
+    }));
+    try {
+      const response = await fetch(proxy.baseUrl() + "/v1/chat/completions", {
+        method: "POST", signal: AbortSignal.timeout(5000),
+        headers: { authorization: "Bearer " + proxy.token(), "content-type": "application/json" },
+        body: JSON.stringify({ model: requested, stream: !aggregate, messages: [{ role: "user", content: "fixture" }] }),
+      });
+      const body = await response.text();
+      assert.equal(response.status, status, body);
+      assert.deepEqual(calls, expected);
+      if (status === 200 && (automatic || expected.includes("next"))) {
+        if (aggregate) assert.equal(JSON.parse(body).choices[0].message.content, "first");
+        else assert.equal(body, good);
+      }
+    } finally {
+      for (const stop of stops) stop();
+    }
+  };
+  await exercise(ds, capHttp, [ds, "next"]);
+  await exercise(ds, () => stream(opening + cap), [ds, "next"]);
+  await exercise(ds, () => stream(opening.trimEnd(), "\r\n\r\n", cap), [ds, "next"]);
+  await exercise(ds, () => stream(opening, 'data: {"code":500,"msg":"unavailable"}\n\n'), [ds, "next"]);
+  await exercise(ds, "repriced", ["next"]);
+  await exercise(key + "/" + ds, capHttp, [ds], 402);
+  await exercise(ds, () => stream(opening, error("context_length_exceeded")), [ds], 400);
+  await exercise(ds, () => Response.json({ error: { kind: "invalid" } }, { status: 400 }), [ds], 400);
+  await exercise("free-auto", () => stream(opening, cap), [hy, ds], 200, true);
+  await exercise("free-auto", () => stream(opening, error("upstream")), [hy], 502);
+  await exercise("free-auto", "repriced", [], 402);
+  // Never splice in a second answer after a visible token, reasoning or a tool call.
+  for (const delta of [{ content: "answer" }, { reasoning_content: "thinking" }, { tool_calls: [{ index: 0 }] }]) {
+    await exercise(ds, () => stream(opening, "data: " + JSON.stringify({ choices: [{ delta }] }) + "\n\n" + cap), [ds]);
+  }
+  console.log("[replay] free candidate caps, ordered fallback, pinned route, repricing, invalid requests, stream boundary: PASS");
+}
+
 try {
   await proxy.ready;
   for (const phase of ["connect", "probe", "committed"]) await exercise(phase);
+  await checkFreeFallback();
   const reload = await import("../lib/shared/usage.js?replay-reload");
   reload.usageDocument();
   reload.flushUsage();

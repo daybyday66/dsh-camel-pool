@@ -17,7 +17,7 @@ R3.1 基于 `48eadd7`，R2 基于 `0e629d1`，沿用 R1 的隔离与源码校验
 - H06 用 `POST /plugins/dsh-connect/auth` 及 `{ "op": "refresh", "channel": "<合成槽位>" }`。校验 HTTP 200、业务结果、模型来源、目录回读与对照槽位。400、404 不能作为刷新成功。离线回归见 `scripts/check-proxy-settings.mjs`。
 - H07 对只读驱动和托管路由同时加入合成身份私有字段。两条状态、日历、配额和日志的命中数都必须为零。验证共享钱包单次计入，冲突提醒正确，原缓存保持不变。离线回归见 `scripts/check-driver-e2e.mjs`。
 
-## RC2 在 dsh 0.4.0-rc.1 上的离线核验
+## dsh 0.4.0-rc.1 和 0.4.0-rc.2 的离线核验
 
 用独立检出和已核对的宿主依赖副本，在隔离的 HOME、DSH_HOME 和临时目录中运行。将 `DSH_HOST_DEPS_DIR` 指向该副本的绝对 `node_modules` 路径，将 `$unpacked` 指向 K01 解出的 `package` 目录。使用与目标宿主匹配的 Node 24。无需启动桌面或创建版本豁免。
 
@@ -29,6 +29,8 @@ if ($LASTEXITCODE) { throw '解包依赖校验失败' }
 node --experimental-vm-modules tools/acceptance/package/verify-dsh04.mjs $unpacked
 if ($LASTEXITCODE) { throw '宿主加载或版本边界校验失败' }
 ```
+
+核验 0.4.0-rc.2 时，将上面两条命令中的宿主参数换成 `--profile=0.4.0-rc.2` 并切换至对应依赖副本。两个版本共用相同的入口摘要，按所选宿主逐包核对版本。
 
 B03 新参数固定七个运行依赖的版本和入口摘要，省略时仍按旧宿主表核对。加载测试用宿主 `dsh-app-boot` 读取一次性 profile，检查插件层、补丁内容、七项依赖逐个移除目标版本的结果及相邻版本拒绝。K02/K03 中需要解析测试计数的子进程显式指定 TAP。用旧版 kit 扫描五命令日志时也要为 Node 24 指定 `--test-reporter=tap`。
 

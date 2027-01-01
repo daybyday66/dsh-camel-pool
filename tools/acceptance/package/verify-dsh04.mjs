@@ -16,7 +16,7 @@ for (const name of [".git", "node_modules"]) assert(!existsSync(join(root, name)
 const files = snapshot(root);
 const pkg = JSON.parse(readFileSync(join(root, "package.json")));
 assert.equal(pkg.name, "dsh-camel-pool");
-assert.equal(pkg.dsh.compatibility.dsh, ">=0.1.7 <0.4.0-0 || 0.4.0-rc.1");
+assert.equal(pkg.dsh.compatibility.dsh, ">=0.1.7 <0.4.0-0 || 0.4.0-rc.1 || 0.4.0-rc.2");
 assert(!Object.hasOwn(pkg.engines, "dsh"));
 const peers = Object.keys(pkg.peerDependencies).filter(name => name.startsWith("@deepseek-ai/dsh-")).sort();
 assert.equal(peers.length, 7);
@@ -27,13 +27,14 @@ const appBootSha256 = digest(readFileSync(entry));
 assert.equal(appBootSha256, "301398a745bafd73cae5137f0b580c6dfe484f281da67ebc3845a1c89ebc589e");
 const boot = await import(pathToFileURL(entry));
 const runtime = boot.getDshRuntimeVersion();
-assert.equal(runtime, "0.4.0-rc.1");
+const supported04 = ["0.4.0-rc.1", "0.4.0-rc.2"];
+assert.ok(supported04.includes(runtime));
 assert.equal(JSON.parse(readFileSync(anchor)).version, runtime);
 assert.equal(boot.evaluatePluginCompatibility(pkg), undefined);
 const matrix = [];
-for (const version of ["0.3.0-rc.5", runtime, "0.4.0-rc.0", "0.4.0-rc.2", "0.4.0", "0.4.1"]) {
+for (const version of ["0.3.0-rc.5", ...supported04, "0.4.0-rc.0", "0.4.0-rc.3", "0.4.0", "0.4.1"]) {
   const result = boot.evaluatePluginCompatibility(pkg, {}, version);
-  if (version === runtime || version === "0.3.0-rc.5") assert.equal(result, undefined);
+  if (supported04.includes(version) || version === "0.3.0-rc.5") assert.equal(result, undefined);
   else {
     assert.equal(result.exempted, false);
     assert.deepEqual(Object.keys(result.requirements).sort(), peers);
@@ -44,8 +45,9 @@ for (const version of ["0.3.0-rc.5", runtime, "0.4.0-rc.0", "0.4.0-rc.2", "0.4.0
 for (const peer of peers) {
   const partial = structuredClone(pkg);
   const range = partial.peerDependencies[peer];
-  assert(range.endsWith(" || " + runtime));
-  partial.peerDependencies[peer] = range.slice(0, -(" || " + runtime).length);
+  const alternatives = range.split(" || ");
+  assert.ok(alternatives.includes(runtime));
+  partial.peerDependencies[peer] = alternatives.filter(value => value !== runtime).join(" || ");
   const result = boot.evaluatePluginCompatibility(partial);
   assert.equal(result.exempted, false);
   assert.deepEqual(Object.keys(result.requirements), [peer]);

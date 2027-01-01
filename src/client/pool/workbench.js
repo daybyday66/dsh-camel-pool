@@ -132,6 +132,17 @@
 			const { view, setView } = page;
 			const { later } = feedback;
 			const { accounts, livePack, filteredRoutes } = data;
+			// 上游可提前结束活动。仅在模型页可见时跟进宿主快照，复用余额缓存。
+			const followPrices = view === 'models' && page.doc?.pool?.routes?.some(r => r.kind === 'workbuddy');
+			react.useEffect(() => {
+				if (!followPrices) return;
+				const update = () => {
+					if (document.visibilityState !== 'hidden' && Date.now() - snapshotShared().at >= 10000) void loadPool(false);
+				};
+				update();
+				const timer = setInterval(update, 15000);
+				return () => clearInterval(timer);
+			}, [followPrices]);
 			const [expanded, setExpanded] = react.useState(false);
 			const [expOpen, setExpOpen] = react.useState(false);
 			const [attnOpen, setAttnOpen] = react.useState(false);

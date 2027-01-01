@@ -456,6 +456,191 @@ try {
     hook.deregister();
   }
 
+  {
+    // 同一域名的连接选择与故障冷却可共享。凭据与额度结果不能按域名共享。
+    const { createQuotaFetch } = await import("../lib/providers/workbuddy/quota-transport.js");
+    const personal = "https://www.codebuddy.cn/v2/billing/meter/get-user-resource";
+    const company = "https://www.codebuddy.cn/v2/billing/meter/get-enterprise-user-usage";
+    const globalQuota = "https://www.workbuddy.ai/v2/billing/meter/get-user-resource";
+    const call = (send, url, slot, signal) => send(url, { method: "POST", body: slot, ...(signal ? { signal } : {}) });
+    const a = { address: "192.0.2.1", family: 4 };
+    const b = { address: "192.0.2.2", family: 4 };
+    const c = { address: "2001:db8::1", family: 6 };
+    const requests = [], probes = [];
+    let time = 0, resolutions = 0, answers = [a, a, b], down = new Set([a.address]);
+    let responseMode = "ok";
+    const failIps = new Set();
+    const send = createQuotaFetch(async (url, init, lookup) => {
+      const address = await new Promise((yes, no) => lookup(new URL(url).hostname, {}, (error, ip, family) => {
+        if (error) return no(error);
+        assert.equal(family, ip.includes(":") ? 6 : 4);
+        yes(ip);
+      }));
+      requests.push([url, address, init.body]);
+      if (responseMode === "reset-ips" && failIps.has(address)) {
+        throw Object.assign(new Error("connection reset"), { code: "ECONNRESET" });
+      }
+      if (responseMode === "cert") {
+        throw Object.assign(new Error("certificate altname mismatch"), { code: "ERR_TLS_CERT_ALTNAME_INVALID" });
+      }
+      if (responseMode === "reset") throw Object.assign(new Error("connection reset"), { code: "ECONNRESET" });
+      return responseMode === "denied" ? new Response(null, { status: 401 }) : Response.json({ slot: init.body });
+    }, {
+      now: () => time,
+      resolve: async (host, opts) => {
+        assert.deepEqual(opts, { all: true });
+        resolutions++;
+        return host === "www.workbuddy.ai" ? [c] : answers;
+      },
+      probe: async (host, row, signal) => {
+        probes.push([host, row.address]);
+        signal.throwIfAborted();
+        if (down.has(row.address)) throw new Error("network unavailable");
+      },
+    });
+    const replies = await Promise.all([call(send, personal, "slot-one"), call(send, company, "slot-two")]);
+    assert.equal(resolutions, 1);
+    assert.deepEqual(probes, [["www.codebuddy.cn", a.address], ["www.codebuddy.cn", b.address]]);
+    const sortReqs = rows => [...rows].sort((x, y) => String(x[2]).localeCompare(String(y[2])) || String(x[1]).localeCompare(String(y[1])));
+    assert.deepEqual(sortReqs(requests), sortReqs([[personal, b.address, "slot-one"], [company, b.address, "slot-two"]]));
+    assert.deepEqual(await Promise.all(replies.map(r => r.json())), [{ slot: "slot-one" }, { slot: "slot-two" }]);
+    ok("both WorkBuddy slots share only address selection, skip reset and duplicate addresses");
+
+    await call(send, globalQuota, "global");
+    assert.deepEqual(requests.at(-1), [globalQuota, c.address, "global"]);
+    responseMode = "denied";
+    assert.equal((await call(send, personal, "denied")).status, 401);
+    assert.equal(requests.length, 4);
+    assert.equal(resolutions, 2);
+    await assert.rejects(call(send, "https://www.codebuddy.cn/v2/chat/completions", "x"), /Invalid/);
+    await assert.rejects(call(send, personal.replace("codebuddy.cn", "example.org"), "x"), /Invalid/);
+    await assert.rejects(call(send, personal.replace("https:", "http:"), "x"), /Invalid/);
+    assert.equal(requests.length, 4);
+    ok("region separation, 401 passthrough and strict billing URL allowlist");
+
+    // 同一只读额度查询遇到传输层 ECONNRESET 时，当次切换至未尝试过的同域名地址并保留故障冷却。
+    responseMode = "reset-ips";
+    failIps.clear();
+    failIps.add(b.address);
+    down = new Set();
+    answers = [b, a];
+    const failoverReply = await call(send, personal, "failover");
+    assert.deepEqual(await failoverReply.json(), { slot: "failover" });
+    assert.deepEqual(requests.slice(-2), [[personal, b.address, "failover"], [personal, a.address, "failover"]]);
+    assert.equal(resolutions, 3);
+    // 缓存过期后（未满 5 分钟冷却），b 依然被惩罚，优先选中 a。
+    time += 31_000;
+    responseMode = "ok";
+    const afterTtlReply = await call(send, personal, "after-ttl");
+    assert.deepEqual(await afterTtlReply.json(), { slot: "after-ttl" });
+    assert.deepEqual(requests.at(-1), [personal, a.address, "after-ttl"]);
+    assert.equal(resolutions, 4);
+    ok("same-call failover on ECONNRESET succeeds on untried IP and keeps 5-min failure cooldown");
+
+    // 并发遇到同一故障地址时共享一次故障切换探测，两条路由各自完成。
+    {
+      const cReqs = [];
+      let cRes = 0;
+      let cProbes = 0;
+      let cRelease;
+      const cBarrier = new Promise(resolve => { cRelease = resolve; });
+      const cSend = createQuotaFetch(async (url, init, lookup) => {
+        const address = await new Promise((yes, no) => lookup(new URL(url).hostname, {}, (error, ip) => error ? no(error) : yes(ip)));
+        cReqs.push([url, address, init.body]);
+        if (address === b.address) {
+          await cBarrier;
+          throw Object.assign(new Error("connection reset"), { code: "ECONNRESET" });
+        }
+        return Response.json({ slot: init.body });
+      }, {
+        now: () => time,
+        resolve: async () => { cRes++; return [b, a]; },
+        probe: async () => { cProbes++; },
+      });
+      const concurrentPromise = Promise.all([call(cSend, personal, "c1"), call(cSend, company, "c2")]);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      cRelease();
+      const concurrentReplies = await concurrentPromise;
+      assert.deepEqual(await Promise.all(concurrentReplies.map(r => r.json())), [{ slot: "c1" }, { slot: "c2" }]);
+      assert.equal(cRes, 2);
+      assert.equal(cProbes, 2);
+      assert.equal(cReqs.length, 4);
+      assert.deepEqual(
+        [...cReqs].sort((x, y) => String(x[1]).localeCompare(String(y[1])) || String(x[2]).localeCompare(String(y[2]))),
+        [
+          [personal, a.address, "c1"],
+          [company, a.address, "c2"],
+          [personal, b.address, "c1"],
+          [company, b.address, "c2"],
+        ],
+      );
+      ok("concurrent failover from flaky IP shares one probe and completes both accounts");
+    }
+
+    // 响应头 200 已到达但响应体中途 ECONNRESET (aborted) 时，也必须在当次捕获、冷却并切换。
+    {
+      const mbReqs = [];
+      let mbTime = 0;
+      const mbSend = createQuotaFetch(async (url, init, lookup) => {
+        const address = await new Promise((yes, no) => lookup(new URL(url).hostname, {}, (error, ip) => error ? no(error) : yes(ip)));
+        mbReqs.push([url, address, init.body]);
+        if (address === b.address) {
+          const brokenStream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"partial":'));
+              controller.error(Object.assign(new Error("aborted"), { code: "ECONNRESET" }));
+            },
+          });
+          return new Response(brokenStream, { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return Response.json({ slot: init.body });
+      }, {
+        now: () => mbTime,
+        resolve: async () => [b, a],
+        probe: async () => {},
+      });
+      const mbReply = await call(mbSend, personal, "mid-body");
+      assert.deepEqual(await mbReply.json(), { slot: "mid-body" });
+      assert.deepEqual(mbReqs, [[personal, b.address, "mid-body"], [personal, a.address, "mid-body"]]);
+      // 30 秒 TTL 过期后但仍在 5 分钟冷却内，仍优先选中健康地址 a。
+      mbTime += 31_000;
+      const mbNext = await call(mbSend, personal, "mid-body-next");
+      assert.deepEqual(await mbNext.json(), { slot: "mid-body-next" });
+      assert.deepEqual(mbReqs.at(-1), [personal, a.address, "mid-body-next"]);
+      ok("mid-body ECONNRESET after HTTP 200 headers fails over same-call and keeps 5-min cooldown");
+    }
+
+    // TLS 证书错误、单地址耗尽与主动取消不得重试。
+    const reqsBeforeNoRetry = requests.length;
+    responseMode = "cert";
+    await assert.rejects(call(send, personal, "bad-cert"), error => error.code === "ERR_TLS_CERT_ALTNAME_INVALID");
+    assert.equal(requests.length, reqsBeforeNoRetry + 1);
+
+    time += 31_000;
+    answers = [c];
+    responseMode = "reset";
+    await assert.rejects(call(send, personal, "single-ip"), error => error.code === "ECONNRESET");
+    assert.equal(requests.length, reqsBeforeNoRetry + 2);
+
+    const abortedController = new AbortController();
+    abortedController.abort();
+    await assert.rejects(call(send, personal, "aborted", abortedController.signal), error => error.name === "AbortError");
+    assert.equal(requests.length, reqsBeforeNoRetry + 2);
+    ok("no retry on TLS cert error, single-IP exhaustion, or caller abort");
+
+    time += 31_000;
+    answers = [c];
+    down.add(c.address);
+    const reqsBeforeDown = requests.length;
+    await assert.rejects(call(send, personal, "unreachable"), /连接失败/);
+    assert.equal(requests.length, reqsBeforeDown);
+    down.clear();
+    responseMode = "ok";
+    await call(send, personal, "recovered");
+    assert.deepEqual(requests.at(-1), [personal, c.address, "recovered"]);
+    ok("expired addresses are discarded, total failure sends no credentials, later lookup recovers");
+  }
+
   // 9. Xiaohuanxiong type=income bills: expiry parsing, active total, FIFO allocation, earliest active expiry
   const fixedNow = Date.parse("2026-12-25T10:00:00+08:00");
   const xhxDoc = { data: { available_points: 6373, daily_points: 373, reward_points: 6000, total_chargeable_points: 6373 } };

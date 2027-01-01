@@ -33,8 +33,12 @@ function inside(root, path) {
 }
 
 function verify() {
-  const current = process.argv[3] === "--profile=0.4.0-rc.1";
-  requireMatch(process.argv.length === (current ? 4 : 3) && process.execArgv.includes("--experimental-import-meta-resolve") &&
+  // rc.2 与 rc.1 的七个入口摘要相同，只有四个 DSH 包的版本号变化。
+  const profile = new Map([
+    ["--profile=0.4.0-rc.1", "0.4.0-rc.1"],
+    ["--profile=0.4.0-rc.2", "0.4.0-rc.2"],
+  ]).get(process.argv[3]);
+  requireMatch(process.argv.length === (profile ? 4 : 3) && process.execArgv.includes("--experimental-import-meta-resolve") &&
     isAbsolute(process.env.DSH_HOST_DEPS_DIR ?? ""), "ERR_HOST_ARGS");
   const root = realpathSync(process.argv[2]);
   const host = realpathSync(process.env.DSH_HOST_DEPS_DIR);
@@ -44,8 +48,9 @@ function verify() {
   requireMatch(text(hook) === text(new URL("../../scripts/_hostdeps-hooks.mjs", import.meta.url)), "ERR_HOST_HOOK");
   register(pathToFileURL(hook));
 
-  const versions = current
-    ? Object.fromEntries(Object.entries(rc1Entries).map(([name, [version]]) => [name, version]))
+  const versions = profile
+    ? Object.fromEntries(Object.entries(rc1Entries).map(([name, [version]]) =>
+      [name, name.startsWith("@deepseek-ai/dsh-") ? profile : version]))
     : legacyVersions;
   const packages = {};
   for (const [name, version] of Object.entries(versions)) {
@@ -60,7 +65,7 @@ function verify() {
     });
     requireMatch(new Set(entries).size === 1, "ERR_HOST_SOURCE");
     const sha256 = createHash("sha256").update(readFileSync(entries[0])).digest("hex");
-    if (current) requireMatch(sha256 === rc1Entries[name][1], "ERR_HOST_HASH");
+    if (profile) requireMatch(sha256 === rc1Entries[name][1], "ERR_HOST_HASH");
     packages[name] = { version: pkg.version, sha256 };
   }
   return { node: process.version, source: "DSH_HOST_DEPS_DIR", importers, packages };

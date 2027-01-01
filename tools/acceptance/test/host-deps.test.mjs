@@ -36,7 +36,8 @@ test("B03: use the actual importer and reject even same-version shadowing and di
   assert.equal(JSON.parse(clean.stdout).packages.undici.version, "8.12.4");
   assert.ok(!clean.stdout.includes("camel-accept-"));
   assert.match(run("--profile=0.4.0-rc.1").stderr, /ERR_HOST_VERSION/);
-  assert.match(run("--profile=0.4.0-rc.2").stderr, /ERR_HOST_ARGS/);
+  assert.match(run("--profile=0.4.0-rc.2").stderr, /ERR_HOST_VERSION/);
+  assert.match(run("--profile=0.4.0-rc.3").stderr, /ERR_HOST_ARGS/);
   assert.match(run("--profile=0.4.0").stderr, /ERR_HOST_ARGS/);
   install(join(tree, "lib/providers/pool/node_modules"), "undici");
   const shadow = run();
