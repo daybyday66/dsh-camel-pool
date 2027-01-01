@@ -3,6 +3,16 @@
 		// 切换窗口可能关闭浮层。只在本次会话保留待核对标记，不保存登录信息。
 		let pendingDuMate = null;
 		const checkinDay = () => Math.floor((Date.now() + 28800000) / 86400000);
+		const raccoonId = 'xiaohuanxiong';
+		const raccoonDone = row => row?.state === 'done' || row?.state === 'claimed';
+		const receiptFields = ({ id, displayName, state, note, reward }) => ({ id, displayName, state, note, reward });
+
+		// 今日快照只补齐未操作过的渠道。保留本轮的新领数、失败原因及其他账号的明细。
+		function mergeCheckinRows(daily, batch) {
+			const rows = new Map(daily.map(row => [row.id, row]));
+			for (const row of batch) rows.set(row.id, row);
+			return [...rows.values()];
+		}
 
 		function useAccountActions(page, feedback, data, drawer) {
 			const { t, st, doc, broken } = page;
@@ -16,11 +26,21 @@
 			const duMateLock = react.useRef(false);
 			const duMateCtrlRef = react.useRef(null);
 			const [challenge, setChallenge] = react.useState(null);
-			const [lastCheckin, setLastCheckin] = react.useState([]);
+			const activeChallenge = react.useRef(null);
+			const [batch, setLastCheckin] = react.useState([]);
+			const [daily, setDaily] = react.useState(null);
+			const statusRead = react.useRef(null);
+			const awaitingReward = react.useRef(null);
 			const receiptDay = react.useRef(today);
+			const syncRaccoon = st.prefs?.autoCheckin === true && !st.prefs.disabledChannels?.includes(raccoonId) &&
+				routes.some(r => r.key === raccoonId);
+			const lastCheckin = mergeCheckinRows(syncRaccoon && daily?.day === today ? daily.rows : [],
+				receiptDay.current === today ? batch : []);
+			const raccoon = !challenge && lastCheckin.find(row => row.id === raccoonId && row.state === 'manual');
 			react.useEffect(() => {
 				if (receiptDay.current === today) return;
 				receiptDay.current = today;
+				activeChallenge.current = null;
 				setLastCheckin([]);
 				setChallenge(null);
 				setClaim(value => value === 'busy' ? value : 'idle');
@@ -80,7 +100,7 @@
 						const confirmed = rows => rows.map(r => r?.id === 'dumate' ? { ...r, state: 'done', note: t('dumateDone') } : r);
 						setLastCheckin(confirmed);
 						// 同时有小浣熊待验证时，其完成提示也应使用最新回执。
-						setChallenge(prev => !prev ? prev : { ...prev, rows: confirmed(prev.rows), sum: { ...prev.sum,
+						setChallenge(prev => !prev?.sum ? prev : { ...prev, rows: confirmed(prev.rows), sum: { ...prev.sum,
 							done: (Number(prev.sum.done) || 0) + 1, manual: Math.max(0, (Number(prev.sum.manual) || 0) - 1),
 						} });
 						showToast({ ok: true, text: t('dumateDone') });
@@ -106,9 +126,61 @@
 			}, [duMate]);
 			react.useEffect(() => { if (duMate) void checkDuMate(false, true); }, []);
 
+			// 重新打开或切回时只核对官方状态，不准备挑战、不发起领取。
+			react.useEffect(() => {
+				if (!syncRaccoon) return;
+				const refresh = async () => {
+					if (document.visibilityState === 'hidden' || statusRead.current || claimLock.current || activeChallenge.current?.submitting) return;
+					const started = checkinDay();
+					const ctrl = new AbortController();
+					statusRead.current = ctrl;
+					try {
+						const result = await getJson('/plugins/dsh-connect/status' + '?checkin=' + raccoonId, 16000, ctrl.signal);
+						if (ctrl.signal.aborted || !panelAlive.current || started !== checkinDay() ||
+							result?.day !== new Date(started * 86400000).toISOString().slice(0, 10) || !Array.isArray(result.results)) return;
+						const rows = result.results.filter(row => row?.id).map(receiptFields);
+						setDaily({ day: started, rows });
+						const row = rows.find(item => item.id === raccoonId);
+						// 切换账号后，新的待验证状态也能撤下上一账号的已签回执。
+						if (row && ['done', 'manual', 'signed-out'].includes(row.state)) {
+							setLastCheckin(prev => prev.filter(item => item.id !== raccoonId ||
+								(raccoonDone(row) && raccoonDone(item))));
+						}
+						if (row?.state === 'manual') awaitingReward.current = started;
+						if (row?.state === 'signed-out' || (raccoonDone(row) && awaitingReward.current === started)) {
+							awaitingReward.current = null;
+							activeChallenge.current = null;
+							setChallenge(null);
+							if (raccoonDone(row)) void loadPool(false);
+						}
+					} catch { /* 核对失败时保留现有回执，下次聚焦再查。 */ }
+					finally { if (statusRead.current === ctrl) statusRead.current = null; }
+				};
+				void refresh();
+				window.addEventListener('focus', refresh);
+				document.addEventListener('visibilitychange', refresh);
+				return () => {
+					window.removeEventListener('focus', refresh);
+					document.removeEventListener('visibilitychange', refresh);
+					statusRead.current?.abort();
+					statusRead.current = null;
+				};
+			}, [syncRaccoon, today]);
+
+			const openVerification = challenge => {
+				const active = { challengeId: challenge.challengeId, submitting: false };
+				activeChallenge.current = active;
+				setChallenge({ ...challenge, beginSubmit: () => {
+					if (!panelAlive.current || activeChallenge.current !== active || active.submitting || challenge.day !== checkinDay()) return false;
+					statusRead.current?.abort();
+					active.submitting = true;
+					return true;
+				} });
+			};
 			const checkinIssues = (rows, sum) => poolCheckinIssues(rows, sum, t);
 			const onCheckin = async () => {
-				if (claimLock.current || challenge || duMateLock.current) return;
+				if (claimLock.current || activeChallenge.current || duMateLock.current) return;
+				statusRead.current?.abort();
 				const started = checkinDay();
 				claimLock.current = new AbortController();
 				if (claimTimerRef.current !== null) { cancelLater(claimTimerRef.current); claimTimerRef.current = null; }
@@ -125,13 +197,17 @@
 						return;
 					}
 					receiptDay.current = started;
-					setLastCheckin(resRows.filter(x => x && x.state !== 'unsupported'));
+					const rows = resRows.filter(x => x && x.state !== 'unsupported').map(receiptFields);
+					setDaily(null);
+					setLastCheckin(rows);
 					const dm = resRows.find(x => x?.id === 'dumate' && x.state === 'manual');
 					pendingDuMate = dm ? { day: started, canOpen: dm.canOpenDesktop === true, note: dm.note } : null;
 					setDuMate(pendingDuMate);
-					const pending = resRows.find(x => x?.id === 'xiaohuanxiong' && x.state === 'manual' && x.challengeId);
+					const waiting = resRows.find(x => x?.id === raccoonId && x.state === 'manual');
+					awaitingReward.current = waiting ? started : null;
+					const pending = waiting?.challengeId;
 					if (pending) {
-						setChallenge({ challengeId: pending.challengeId, rows: resRows, sum });
+						openVerification({ challengeId: pending, day: started, rows, sum });
 						showToast(null);
 					}
 					const notes = resRows.filter(Boolean).map(x => {
@@ -166,24 +242,65 @@
 				}
 				claimTimerRef.current = later(() => { claimTimerRef.current = null; setClaim('idle'); }, 5000);
 			};
+			const recordReward = (result, detail) => {
+				awaitingReward.current = null;
+				const row = { id: raccoonId, displayName: t('addRaccoon'), state: result.state, note: detail };
+				setLastCheckin(rows => mergeCheckinRows(rows, [row]));
+				void loadPool(false);
+			};
+			const onVerifyRaccoon = async () => {
+				if (!raccoon || claimLock.current || activeChallenge.current || duMateLock.current || checkinDay() !== today) return;
+				statusRead.current?.abort();
+				const ctrl = new AbortController();
+				claimLock.current = ctrl;
+				if (claimTimerRef.current !== null) { cancelLater(claimTimerRef.current); claimTimerRef.current = null; }
+				setClaim('busy');
+				showToast(null);
+				try {
+					const result = await postJson(POOL_CHECKIN_PATH + '/' + raccoonId, { action: 'prepare' },
+						30000, { 'x-camel-interactive': '1' }, ctrl.signal);
+					if (ctrl.signal.aborted || !panelAlive.current || checkinDay() !== today) return;
+					if (raccoonDone(result)) {
+						const detail = result.note || t('addRaccoon') + ' · ' + t('checkinState_done');
+						recordReward(result, detail);
+						showToast({ ok: true, text: detail });
+					} else if (result?.state === 'manual' && result.challengeId) {
+						openVerification({ challengeId: result.challengeId, day: today });
+					} else showToast({ ok: false, text: result?.note || t('verifyFail') });
+				} catch (e) {
+					if (!ctrl.signal.aborted && panelAlive.current && checkinDay() === today)
+						showToast({ ok: false, text: errMsg(e, t, 30000) });
+				} finally {
+					if (claimLock.current === ctrl) claimLock.current = null;
+					if (panelAlive.current) setClaim('idle');
+				}
+			};
 			const finishVerification = result => {
-				if (!panelAlive.current || !challenge) return;
-				const ok = result?.state === 'claimed' || result?.state === 'done';
+				if (!panelAlive.current || !challenge || activeChallenge.current?.challengeId !== challenge.challengeId) return;
+				activeChallenge.current = null;
+				setChallenge(null);
+				setClaim('idle');
+				if (challenge.day !== checkinDay()) return;
+				const ok = raccoonDone(result);
+				const detail = result?.note || (ok ? t('addRaccoon') + ' · ' + t('checkinState_done') : t('verifyFail'));
+				if (ok) {
+					statusRead.current?.abort();
+					recordReward(result, detail);
+				}
+				if (!ok || !challenge.sum) {
+					showToast({ ok, text: detail });
+					return;
+				}
 				const sum = challenge.sum;
 				const msg = t('checkinSummary', {
 					claimed: (Number(sum.claimed) || 0) + (result?.state === 'claimed' ? 1 : 0),
 					done: (Number(sum.done) || 0) + (result?.state === 'done' ? 1 : 0),
 				});
-				const detail = result?.note || (ok ? t('verifyTitle').split(' · ')[0] + ' · ' + t('checkinState_done') : t('verifyFail'));
 				const rest = challenge.rows.filter(x => x && x.id !== 'xiaohuanxiong')
 					.map(x => (x.displayName || x.id) + ' · ' + t('checkinState_' + String(x.state).replace('-', '_')) + (x.note ? ' · ' + x.note : ''));
 				const manual = Math.max(0, (Number(sum.manual) || 0) - 1);
 				const summary = msg + checkinIssues(challenge.rows.filter(x => x?.id !== 'xiaohuanxiong'), { ...sum, manual });
-				setChallenge(null);
-				setLastCheckin(rows => rows.map(r => r.id === 'xiaohuanxiong' ? { ...r, state: result?.state || 'failed', note: detail } : r));
-				setClaim('idle');
 				showToast({ ok: ok && !sum.failed && !manual && !sum.unavailable, text: detail + ' · ' + summary, title: [detail, ...rest].join('\n') }, 9500);
-				if (ok) void loadPool(true, 'xiaohuanxiong');
 			};
 			// —— CodeArts 状态计算：正常态内嵌进概览卡片，异常态在顶部告警并提供重新登录 ——
 			const ca = (doc && doc.codearts && typeof doc.codearts === 'object') ? doc.codearts : null;
@@ -279,8 +396,9 @@
 					canRelogin ? h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm', onClick: () => openReloginForRoute(r) }, t('routeRelogin')) : null,
 					cleanErr || undefined);
 			});
-			const overviewAlert = broken.length > 0 || caAlert || authBrokenRoutes.length > 0 || !!duMate;
+			const overviewAlert = broken.length > 0 || caAlert || authBrokenRoutes.length > 0 || !!duMate || !!raccoon;
 			return {
+				raccoon, onVerifyRaccoon,
 				claim, duMate, duMateBusy, challenge, lastCheckin, brkBusy, onResetBreaker, checkDuMate,
 				onCheckin, finishVerification, caAlert, attnRow, codeartsRow, authBrokenRows,
 				overviewAlert,

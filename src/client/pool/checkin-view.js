@@ -16,7 +16,7 @@
 			const success = row => row.state === 'done' || row.state === 'claimed';
 			const checkinIssuesCount = lastCheckin.filter(row => !success(row)).length;
 			return h('details', { className: 'dcp-receipt' },
-				h('summary', null, glyph(icons.checkin, 15), t('checkinDetails'),
+				h('summary', { title: t('checkinDetailsHint') }, glyph(icons.checkin, 15), t('checkinDetails'),
 					h('span', { className: 'dcp-tag ' + (checkinIssuesCount ? 'dcp-tag--warn' : 'dcp-tag--ok') },
 						(lastCheckin.length - checkinIssuesCount) + ' / ' + lastCheckin.length), chevron(false)),
 				lastCheckin.map(row => h('div', { className: 'dcp-receipt__row', key: row.id },
@@ -43,12 +43,25 @@
 				note);
 		}
 
-		// 仅在用户点击一键签到且领取预检成功时挂载。第三方 SDK 在不透明来源的 iframe
+		function poolRaccoonConfirmRow({ raccoon, claim, duMateBusy, onVerifyRaccoon, attnRow, t }) {
+			if (!raccoon) return null;
+			const h = react.createElement;
+			const points = Number(raccoon.reward);
+			const note = Number.isFinite(points) && points > 0 ? t('raccoonReward', { points }) : t('raccoonPending');
+			return attnRow('raccoon-checkin', 'warn', t('addRaccoon'), h('span', { style: { whiteSpace: 'normal' } }, note),
+				h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm',
+					disabled: duMateBusy || claim === 'busy', onClick: () => void onVerifyRaccoon(),
+				}, t('raccoonVerify')), note);
+		}
+
+		// 仅在用户点击签到或验证且领取预检成功时挂载。第三方 SDK 在不透明来源的 iframe
 		// 中运行，不能读取宿主 DOM、凭据或挑战编号。只使用 SDK 返回的真实验证参数。
 		function poolCreateRaccoonVerification({ checkinPath, fallbackT }) {
 			const h = react.createElement;
 			return function RaccoonVerification({ challenge, onVerified, t = fallbackT(), inline = false }) {
 				const frame = react.useRef(null);
+				const latest = react.useRef(onVerified);
+				latest.current = onVerified;
 				const [sending, setSending] = react.useState(false);
 				react.useEffect(() => {
 					const ctrl = new AbortController();
@@ -57,7 +70,7 @@
 					const end = result => {
 						if (stopped) return;
 						stopped = true;
-						onVerified(result);
+						latest.current(result);
 					};
 					let timer = setTimeout(() => end(), 15000);
 					const receive = async e => {
@@ -71,6 +84,7 @@
 						}
 						const param = e.data.param;
 						if (e.data.event !== 'verify' || typeof param !== 'string' || !param || param.length > 32768) return;
+						if (challenge.beginSubmit && !challenge.beginSubmit()) return end();
 						submitted = true;
 						setSending(true);
 						clearTimeout(timer);

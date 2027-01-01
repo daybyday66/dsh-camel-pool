@@ -636,12 +636,126 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   closeReturned();
   ok("关闭浮层后停止复查", focus.size === 0);
 
+  // 小浣熊核对使用独立只读入口。模拟冷启动、切换账号、旧请求迟到和官方客户端返回。
+  {
+    const xhx = "xiaohuanxiong";
+    const pool = { ...doc, pool: { routes: [{ key: xhx, remaining: 50 }] } };
+    const day = new Date(now + 8 * 3600_000).toISOString().slice(0, 10);
+    const manual = { id: xhx, displayName: "小浣熊", state: "manual", reward: 300 };
+    const snapshot = state => ({ day, results: [
+      ...otherDone.slice(1), { id: "route-0", state: "pending" }, { ...manual, state },
+    ] });
+    const reads = [], writes = [], poolReads = [];
+    let state = "manual", delayed;
+    sandbox.fetch = async (url, init) => {
+      if (url.includes("/settings")) return reply({ autoCheckin: true });
+      if (url === "/plugins/dsh-connect/status?checkin=xiaohuanxiong") {
+        reads.push(init);
+        return delayed?.promise || reply(snapshot(state));
+      }
+      if (url.includes("/checkin")) {
+        writes.push({ url, init });
+        if (url.endsWith("/checkin")) return reply({
+          summary: { claimed: 1, done: 7, manual: 1 },
+          results: [...otherDone.slice(1), { id: "route-0", state: "claimed", note: "其他渠道 +58" }, manual],
+        });
+        return reply({ ...manual, challengeId: "challenge-" + writes.length });
+      }
+      poolReads.push(url);
+      return reply(pool);
+    };
+    const progress = () => textOf(byClass(draw(), "dcp-receipt"));
+    const challenge = () => nodes(draw()).find(n => n.props?.challenge)?.props;
+    const refocus = () => { for (const fn of focus) fn(); };
+    await reloadStatus();
+    const stop = mount(draw);
+    await tick();
+    ok("打开面板只读核对，旧账号的已签不掩盖待验证，待核对不计成功",
+      reads.length === 1 && reads[0].method === "GET" && !writes.length && !challenge() &&
+      !!button("去验证") && textOf(draw()).includes("300 积分待验证") &&
+      progress().includes("7 / 9") && progress().includes("待核对"), progress());
+    checkinBtn.props.onClick();
+    await tick();
+    delayed = Promise.withResolvers();
+    refocus();
+    for (const fn of visible) fn();
+    const go = button("去验证");
+    go?.props.onClick();
+    go?.props.onClick();
+    await tick();
+    const prep = writes[1];
+    ok("聚焦与可见复用核对，单渠道连点只预检一次并中断旧核对",
+      reads.length === 2 && reads[1].signal.aborted && writes.length === 2 &&
+      prep.url === "/plugins/dsh-connect/checkin/xiaohuanxiong" && prep.init.method === "POST" &&
+      prep.init.headers["x-camel-interactive"] === "1" && JSON.parse(prep.init.body).action === "prepare" &&
+      challenge()?.challenge.challengeId === "challenge-2");
+    delayed.resolve(reply(snapshot("done")));
+    await tick();
+    const prior = challenge();
+    prior?.onVerified();
+    ok("取消验证保留重试入口与其他账号明细", !!button("去验证") && progress().includes("8 / 9") &&
+      progress().includes("其他渠道 +58"), progress());
+    button("去验证")?.props.onClick();
+    await tick();
+    prior?.onVerified({ state: "claimed" });
+    delayed = Promise.withResolvers();
+    refocus();
+    const retry = challenge();
+    const submitting = retry?.challenge.beginSubmit();
+    refocus();
+    delayed.resolve(reply(snapshot("manual")));
+    delayed = null;
+    retry?.onVerified({ state: "claimed", note: "+300" });
+    await tick();
+    ok("重新验证后忽略旧挑战和在途核对，只更新一项并复用余额缓存",
+      submitting && reads.length === 3 && reads[2].signal.aborted && writes.length === 3 &&
+      progress().includes("9 / 9") && progress().includes("其他渠道 +58") && progress().includes("+300") &&
+      poolReads.at(-1) === "/plugins/dsh-pool/status", progress());
+    refocus();
+    await tick();
+    ok("同日切换账号后重新显示待验证入口", !!button("去验证") && progress().includes("8 / 9"));
+    delayed = Promise.withResolvers();
+    refocus();
+    now += 86400_000;
+    delayed.resolve(reply(snapshot("done")));
+    delayed = null;
+    await tick();
+    now -= 86400_000;
+    ok("跨北京时间午夜迟到的回执不生效", !!button("去验证") && progress().includes("8 / 9"));
+    state = "done";
+    for (const fn of visible) fn();
+    await tick();
+    ok("官方客户端领取后切回仅核对，进度恢复且保留其他渠道新领明细",
+      writes.length === 3 && reads.every(req => req.method === "GET") && !button("去验证") &&
+      progress().includes("9 / 9") && progress().includes("其他渠道 +58"), progress());
+    state = "manual";
+    refocus();
+    await tick();
+    button("去验证")?.props.onClick();
+    await tick();
+    const expired = challenge();
+    now += 86400_000;
+    ok("跨日后不提交前一天的验证", expired?.challenge.beginSubmit() === false);
+    expired?.onVerified();
+    now -= 86400_000;
+    button("去验证")?.props.onClick();
+    await tick();
+    const oldAccount = challenge();
+    state = "signed-out";
+    refocus();
+    await tick();
+    ok("确认已退出登录时关闭旧账号挑战并拒绝迟到的验证",
+      !challenge() && oldAccount?.challenge.beginSubmit() === false && progress().includes("未登录"));
+    stop();
+    ok("关闭面板移除小浣熊聚焦与可见监听", !focus.size && !visible.size);
+  }
+
   // 工作台交互回归：分布条、路由搜索/筛选、路由↔模型互跳、偏好/积分包切换、/ 与 Esc 快捷键、展开宽视图、签到回执与代金券折叠。
   const prevWin = { innerWidth: sandbox.window.innerWidth, innerHeight: sandbox.window.innerHeight };
   sandbox.window.innerWidth = 1280;
   sandbox.window.innerHeight = 860;
   const benchDoc = {
-    provider: "dsh-pool", patch: "ux-v100",
+    provider: "dsh-pool", patch: "ux-v101",
     credits: { total: 1500, accounts: [
       { route: "alpha", packageName: "Alpha 签到包", remain: 100, size: 100, endTimeMs: now + 3600_000 },
       { route: "beta", packageName: "Beta 月包", remain: 1400, size: 2000, endTimeMs: now + 20 * 86400_000 },
@@ -726,12 +840,12 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   tab("detail");
   ok("点击顶层设置页签默认落到偏好设置", byClass(draw(), "dcp-switch--aux").length > 0 &&
     byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "false");
-  ok("设置页页脚显示当前响应内核标记 ux-v100", textOf(byClass(draw(), "dcp-note")).includes("内核 ux-v100"));
+  ok("设置页页脚显示当前响应内核标记 ux-v101", textOf(byClass(draw(), "dcp-note")).includes("内核 ux-v101"));
   const benchCopyBtn = nodes(draw()).find(n => n.type === "button" && ["复制摘要", "已复制"].includes(textOf(n)));
   ok("工作台提供复制摘要按钮", !!benchCopyBtn);
   benchCopyBtn.props.onClick();
   await tick();
-  ok("工作台复制摘要与设置页同源显示内核 ux-v100", String(written.at(-1) || "").includes("内核 ux-v100"));
+  ok("工作台复制摘要与设置页同源显示内核 ux-v101", String(written.at(-1) || "").includes("内核 ux-v101"));
   byClass(draw(), "dcp-packages-tab")[0].props.onClick();
   ok("点击积分包子页签切换回积分包明细", byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "true");
   // 8. / 快捷键聚焦搜索框；Escape 清空非空搜索词而不关闭面板

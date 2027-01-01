@@ -280,12 +280,15 @@ try {
 
     // Xiaohuanxiong routes
     if (url === "/api/web/office/v3/setting_info") {
+      assert.equal(req.method, "GET");
+      if (claimMode === "switch-on-read") writeFileSync(xhxFile, JSON.stringify({ access_token: "changed" }));
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ code: 0, data: { daily_point_claim: { enabled: true, status: xhxStatus, points: 300 } } }));
       return;
     }
     if (url === "/api/web/points/v1/balance") {
       balanceReads++;
+      if (claimMode === "switch-on-balance") writeFileSync(xhxFile, JSON.stringify({ access_token: "different" }));
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ code: 0, data: { available_points: 6000, total_chargeable_points: 6000, daily_points: 300 } }));
       return;
@@ -444,6 +447,10 @@ try {
   assert.deepEqual([balanceReads, billReads], [1, 1]);
   const xhxManual = await xhxMod.xiaohuanxiongClaimCheckin();
   assert.equal(xhxManual.state, "manual-required");
+  const mounted = xhxMod.buildXiaohuanxiongRouteSpec();
+  assert.equal((await mounted.claimCheckin(() => false)).state, "unavailable");
+  assert.equal((await mounted.claimCheckin()).reward, 300);
+  assert.equal(submitted, 0);
   assert.equal(prepared, 0);
   const channel = { id: "xiaohuanxiong", kind: "xiaohuanxiong", displayName: "小浣熊",
     statusPath: xhxMod.XIAOHUANXIONG_STATUS_PATH, checkinPath: xhxMod.XIAOHUANXIONG_CHECKIN_PATH };
@@ -501,6 +508,21 @@ try {
   assert.equal(xhxWeird.state, "failed"); // 未知状态不误报 already-claimed
   const xhxWeirdStatus = await xhxMod.xiaohuanxiongStatus({ force: true });
   assert.equal(xhxWeirdStatus.checkin.claimedToday, false);
+  const requests = [prepared, submitted];
+  xhxStatus = "claimed";
+  assert.equal((await mounted.claimCheckin()).state, "already-claimed");
+  claimMode = "switch-on-read";
+  assert.equal((await mounted.claimCheckin()).state, "signed-out", "do not credit a stale account");
+  claimMode = "switch-on-balance";
+  assert.equal((await xhxMod.credits(null, { force: true })).obsolete, true, "drop the previous account's late balance");
+  claimMode = "ok";
+  writeFileSync(xhxFile, "{}");
+  assert.equal((await xhxMod.xiaohuanxiongStatus()).status, "signed-out");
+  writeFileSync(xhxFile, JSON.stringify({ access_token: "restored" }));
+  assert.equal((await xhxMod.xiaohuanxiongStatus()).status, "signed-in", "do not reuse a signed-out snapshot after login");
+  mounted.dispose();
+  assert.equal((await mounted.claimCheckin()).state, "unavailable");
+  assert.deepEqual([prepared, submitted], requests, "the scheduler cannot prepare or submit verification");
   console.log("[claims] Xiaohuanxiong tightened status/claim states: PASS");
 } finally {
   mockServer?.close();

@@ -138,10 +138,11 @@
 				routeSearch, openRouteKey, setOpenRouteKey, routeButtons, openPackages, openModels,
 			} = navigation;
 			const { reloginTabOf, openReloginForRoute } = drawer;
-			const { duMate, brkBusy, onResetBreaker, caAlert } = actions;
+			const { duMate, raccoon, brkBusy, onResetBreaker, caAlert } = actions;
 			const { expSorted } = overview;
 			const pendingRoute = r => r.error || r.creditsUnknown || r.stale || r.signedOut || r.identity?.deviceCollision ||
-				brokenKeys.has(r.key) || deniedModels.has(r.key) || refusedModels.has(r.key) || (r.key === 'codearts' && caAlert) || (r.key === 'dumate' && duMate);
+				brokenKeys.has(r.key) || deniedModels.has(r.key) || refusedModels.has(r.key) || (r.key === 'codearts' && caAlert) ||
+				(r.key === 'dumate' && duMate) || (r.key === 'xiaohuanxiong' && raccoon);
 			const { modelIndex, searchRoutes, visibleRoutes, hiddenRouteCount } = poolRouteSearch({
 				routes, filteredRoutes, models: doc?.models, expSorted, pendingRoute, routeQuery, routeFilter, showAllRoutes,
 			});

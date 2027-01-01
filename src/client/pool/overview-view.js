@@ -70,9 +70,9 @@
 				action);
 		}
 
-		function poolAttentionSection({ t, duMateRow, codeartsRow, authBrokenRows, breakerBar }) {
-			if (!duMateRow && !codeartsRow && (!authBrokenRows || authBrokenRows.length === 0) && !breakerBar) return null;
-			return react.createElement('section', { className: 'dcp-attn', 'aria-label': t('attnTitle') }, duMateRow, codeartsRow, authBrokenRows, breakerBar);
+		function poolAttentionSection({ t, duMateRow, raccoonRow, codeartsRow, authBrokenRows, breakerBar }) {
+			if (!duMateRow && !raccoonRow && !codeartsRow && (!authBrokenRows || authBrokenRows.length === 0) && !breakerBar) return null;
+			return react.createElement('section', { className: 'dcp-attn', 'aria-label': t('attnTitle') }, duMateRow, raccoonRow, codeartsRow, authBrokenRows, breakerBar);
 		}
 
 		function poolOverviewView({ t, pending, totalCard, addSec, attention, receipt, voucherSummary, expiryBar, routesSec }) {
@@ -135,6 +135,7 @@
 						attnOpen ? t('showLess') : t('attnMore', { count: brokenRest })) : null,
 					h('button', { type: 'button', className: 'dcp-btn dcp-btn--sm dcp-btn--end', disabled: brkBusy !== '', onClick: () => void onResetBreaker('') }, t('breakerClearAll'))) : null);
 			const duMateRow = poolDuMateConfirmRow({ duMate, duMateBusy, claim, checkDuMate, attnRow, t });
-			const attention = poolAttentionSection({ t, duMateRow, codeartsRow, authBrokenRows, breakerBar });
+			const raccoonRow = poolRaccoonConfirmRow({ raccoon: actions.raccoon, onVerifyRaccoon: actions.onVerifyRaccoon, claim, duMateBusy, attnRow, t });
+			const attention = poolAttentionSection({ t, duMateRow, raccoonRow, codeartsRow, authBrokenRows, breakerBar });
 			return { expSorted, expiryBar, totalCard, attention };
 		}

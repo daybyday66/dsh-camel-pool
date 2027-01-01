@@ -45,13 +45,13 @@ const { registerPanel } = await import("../lib/panel.js");
 const { breakerReport, clearBreakers, noteRouteFailure } = await import("../lib/core/circuit-breaker.js");
 const { credits, invalidatePoolCredits, refreshPoolCredits } = await import("../lib/core/credits-service.js");
 const { registerPoolRoute } = await import("../lib/core/route-registry.js");
-const { dayKeyOf, noteClaimOutcome, observeClaimOutcome, readRetryDoc, runCheckinRetrySweep } = await import("../lib/core/checkin.js");
+const { autoClaim, dayKeyOf, noteClaimOutcome, observeClaimOutcome, readRetryDoc, runCheckinRetrySweep } = await import("../lib/core/checkin.js");
 const { readProbe } = await import("../lib/core/loopback.js");
 const { probeChannel } = await import("../lib/core/channel-probes.js");
 const { RETRY_FILE } = await import("../lib/state/migrations.js");
 const { logPoolEvent, setPoolEventObserver } = await import("../lib/state/route-log.js");
 const {
-  HUB_AUTH_ROUTE, HUB_CHECKIN_ROUTE, registerHubRoutes,
+  HUB_AUTH_ROUTE, HUB_CHECKIN_ROUTE, HUB_STATUS_ROUTE, registerHubRoutes,
 } = await import("../lib/panel/router.js");
 const {
   assembleCheckinReceipt, checkin, runCheckinRetry, scheduleCheckinRetry, summarizeClaims,
@@ -342,6 +342,9 @@ try {
     let dmStatus = { status: "signed-in", checkin: { supported: true, claimable: true, checkedIn: false } };
     let dmSubmit;
     let xhxPostBody = null;
+    const xhxCh = { id: "xiaohuanxiong", kind: "xiaohuanxiong", displayName: "小浣熊",
+      statusPath: "/plugins/dsh-connect/xiaohuanxiong/status", checkinPath: "/plugins/dsh-connect/xiaohuanxiong/checkin" };
+    let xhxCheckin = { checkedIn: false, claimable: true };
     const server = http.createServer((req, res) => {
       let raw = "";
       req.on("data", (c) => { raw += c; });
@@ -359,7 +362,10 @@ try {
           // Raw 410105 response without pre-mapped state
           return res.end(JSON.stringify({ result: { code: 410105, success: false, message: "请更新成最新版本" } }));
         }
-        if (req.url === "/plugins/dsh-connect/xiaohuanxiong/checkin" && req.method === "POST") {
+        if (req.url === xhxCh.statusPath && req.method === "GET") {
+          return res.end(JSON.stringify({ status: "signed-in", checkin: xhxCheckin }));
+        }
+        if (req.url === xhxCh.checkinPath && req.method === "POST") {
           xhxPostBody = raw ? JSON.parse(raw) : null;
           if (xhxPostBody?.action === "prepare") {
             return res.end(JSON.stringify({ state: "manual-required", challengeId: "cid-1", message: "需验证" }));
@@ -440,7 +446,7 @@ try {
         prefs: () => ({ ...HUB_DEFAULTS, disabledChannels: [] }),
         channels: () => [
           { id: "dumate", kind: "dumate", displayName: "DuMate", statusPath: "/plugins/dsh-connect/dumate/status", checkinPath: "/plugins/dsh-connect/dumate/checkin" },
-          { id: "xiaohuanxiong", kind: "xiaohuanxiong", displayName: "小浣熊", statusPath: "/plugins/dsh-connect/xiaohuanxiong/status", checkinPath: "/plugins/dsh-connect/xiaohuanxiong/checkin" },
+          xhxCh,
         ],
         settingsApi: () => ({ update: async () => {} }),
       }, port);
@@ -701,6 +707,210 @@ try {
         cleanups.forEach(dispose => dispose());
       }
       ok("checkin: isolated WorkBuddy accounts, direct sweeps and stable same-day receipts");
+
+      // 小浣熊后台只核对官方状态，不能从回环 HTTP 启动验证或领取。
+      const xhxPrefs = { autoCheckin: true, disabledChannels: [] };
+      const xhxDeps = { channels: () => [xhxCh], prefs: () => xhxPrefs };
+      const sweep = () => runCheckinRetrySweep(xhxDeps);
+      const row = () => readRetryDoc().days[dayKeyOf()]?.[xhxCh.id];
+      const xhxStops = [];
+      const start = () => scheduleCheckinRetry({ effect: fn => xhxStops.push(fn()) }, xhxDeps);
+      const callbacks = [];
+      let creditReads = 0;
+      let reply = () => ({ state: "manual-required" });
+      const route = {
+        key: xhxCh.id, channelId: xhxCh.id, kind: xhxCh.kind,
+        chatUrl: () => "http://127.0.0.1:1", token: () => "fixture", models: () => [],
+        credits: async () => { creditReads++; return { remaining: 300 }; },
+        claimCheckin: async active => {
+          callbacks.push(active());
+          return reply(active);
+        },
+      };
+      let unmount;
+      try {
+        clock = tomorrowMs - 3 * 3600000;
+        globalThis.Date = class extends RealDate {
+          constructor(...args) { super(...(args.length ? args : [clock])); }
+          static now() { return clock; }
+        };
+        const legacy = JSON.stringify({ version: 1, updatedAt: "", pending: {},
+          days: { [dayKeyOf()]: { [xhxCh.id]: { state: "attempted", at: new Date().toISOString() } } } });
+        writeFileSync(retryFile, legacy);
+        hits.length = 0;
+        fanoutOptions({ headers: { host: `127.0.0.1:${port}` }, socket: { localAddress: "127.0.0.1", localPort: port } });
+        await sweep();
+        assert.equal(hits.length, 0, "an unmounted channel cannot fall back to the panel API");
+        clearLoopback();
+        delete process.env.DSH_PORT;
+        delete process.env.DSH_WEB_URL;
+        unmount = registerPoolRoute(route);
+        start();
+        assert.equal((await autoClaim(xhxCh, { mounted: route })).state, "unavailable", "no direct auto claim without an opt-in check");
+        xhxPrefs.autoCheckin = false;
+        await sweep();
+        xhxPrefs.autoCheckin = true;
+        xhxPrefs.disabledChannels = [xhxCh.id];
+        await sweep();
+        xhxPrefs.disabledChannels = [];
+        assert.deepEqual(callbacks, []);
+        await Promise.all(Array.from({ length: 10 }, sweep));
+        assert.deepEqual(callbacks, [true]);
+        assert.equal(readFileSync(retryFile, "utf8"), legacy, "manual confirmation must not rewrite attempted");
+        xhxStops.pop()();
+        start();
+        clock += 20 * 60000;
+        reply = () => ({ state: "failed" });
+        await sweep();
+        assert.deepEqual(callbacks, [true, true]);
+        assert.equal(readFileSync(retryFile, "utf8"), legacy, "a transient failure is still just attempted");
+        assert.equal(creditReads, 0);
+        clock += 20 * 60000;
+        credits.set(route.key, { remaining: 0, accounts: [] });
+        reply = () => ({ state: "already-claimed" });
+        await sweep();
+        await sweep();
+        assert.deepEqual(callbacks, [true, true, true], "do not keep polling a confirmed channel");
+        assert.equal(row().state, "done");
+        assert.equal(creditReads, 1, "the external reward supersedes the cached wallet exactly once");
+        assert.equal(credits.get(route.key)?.remaining, 300);
+        assert.equal(hits.length, 0);
+        ok("checkin: mounted raccoon reconciles existing attempts after manual verification or network failure");
+
+        const probe = async () => (await probeChannel(xhxCh, { base, cache: true, autoCheckin: true })).checkin.state;
+        xhxCheckin = { checkedIn: true, claimable: false };
+        assert.equal(await probe(), "done");
+        xhxCheckin = { checkedIn: false, claimable: false };
+        assert.equal(await probe(), "unknown");
+        xhxCheckin = { checkedIn: false, claimable: true };
+        assert.equal(await probe(), "claimable");
+        assert.deepEqual(hits.map(h => h.method), ["GET", "GET", "GET"]);
+        assert.equal(callbacks.length, 3);
+        assert.equal(creditReads, 1);
+        clock = tomorrowMs;
+        reply = () => ({ state: "manual-required" });
+        await sweep();
+        assert.equal(row().state, "attempted", "yesterday's receipt must not suppress a fresh status check");
+        const pending = readFileSync(retryFile, "utf8");
+        clock += 20 * 60000;
+        await sweep();
+        assert.equal(readFileSync(retryFile, "utf8"), pending);
+        xhxCheckin = { checkedIn: true, claimable: false };
+        assert.equal(await probe(), "done");
+        assert.equal(await probe(), "done");
+        await sweep();
+        assert.equal(row().state, "done");
+        assert.equal(callbacks.length, 5);
+        assert.equal(creditReads, 2, "the panel and sweep share one daily reconciliation");
+        assert.ok(hits.every(h => h.method === "GET"));
+        clock += 86400000;
+        invalidatePoolCredits(route.key);
+        reply = () => ({ state: "already-claimed" });
+        await sweep();
+        assert.equal(row().state, "done");
+        assert.equal(creditReads, 2, "no additional wallet query without a cached balance");
+        ok("checkin: raccoon panel never starts verification or trusts a stale receipt");
+
+        const stillActive = [];
+        clock += 86400000;
+        reply = active => {
+          xhxPrefs.autoCheckin = false;
+          stillActive.push(active());
+          return { state: "manual-required" };
+        };
+        await sweep();
+        assert.equal(row(), undefined);
+        xhxPrefs.autoCheckin = true;
+        let running = true;
+        reply = active => {
+          running = false;
+          stillActive.push(active());
+          return { state: "already-claimed" };
+        };
+        await runCheckinRetrySweep(xhxDeps, () => running);
+        assert.equal(row(), undefined, "stopping the scheduler must cancel a pending check-in");
+        reply = active => {
+          clock += 86400000;
+          stillActive.push(active());
+          return { state: "already-claimed" };
+        };
+        await sweep();
+        assert.equal(row(), undefined);
+        reply = () => {
+          noteClaimOutcome(xhxCh, { state: "already-claimed" });
+          return { state: "manual-required" };
+        };
+        await sweep();
+        noteClaimOutcome(xhxCh, { state: "failed" });
+        assert.equal(row().state, "done", "a late callback cannot overwrite a confirmed receipt");
+        clock += 86400000;
+        reply = active => {
+          unmount();
+          stillActive.push(active());
+          return { state: "already-claimed" };
+        };
+        await sweep();
+        assert.equal(row(), undefined);
+        assert.deepEqual(stillActive, [false, false, false, false]);
+        ok("checkin: raccoon discards late results after opt-out, midnight and unmount");
+        unmount = registerPoolRoute(route);
+        const other = Array.from({ length: 8 }, (_, i) => ({ id: "slot" + i, displayName: "Slot " + i, kind: "workbuddy" }));
+        for (const ch of other) noteClaimOutcome(ch, { state: "already-claimed" });
+        const all = [...other, xhxCh, { id: "off", kind: "trae", disabled: true }, { id: "local", kind: "custom" }];
+        const router = makeMockRouter({ ...xhxDeps, channels: () => all }, port);
+        const receipt = async (id = xhxCh.id) => (await router("exact", HUB_STATUS_ROUTE, "GET",
+          HUB_STATUS_ROUTE + "?auto=1&checkin=" + id)).body;
+        hits.length = 0;
+        callbacks.length = 0;
+        xhxPrefs.autoCheckin = false;
+        assert.deepEqual((await receipt()).results, []);
+        xhxPrefs.autoCheckin = true;
+        xhxPrefs.disabledChannels = [xhxCh.id];
+        assert.deepEqual((await receipt()).results, []);
+        xhxPrefs.disabledChannels = [];
+        assert.deepEqual((await receipt("slot0")).results, []);
+        assert.equal(callbacks.length, 0);
+        reply = () => ({ state: "manual-required", reward: 300, challengeId: "private", note: "private" });
+        const before = await receipt();
+        assert.equal(before.day, dayKeyOf());
+        assert.equal(before.results.length, 9);
+        assert.equal(before.summary.done, 8);
+        assert.equal(before.summary.manual, 1);
+        assert.equal(before.results.at(-1).reward, 300);
+        assert.doesNotMatch(JSON.stringify(before), /private|challengeId/);
+        reply = () => ({ state: "already-claimed" });
+        assert.equal((await receipt()).summary.done, 9);
+        assert.equal(row().state, "done");
+        reply = () => ({ state: "claimed" });
+        assert.equal((await receipt()).summary.done, 8, "a non-query payload cannot claim today's reward");
+        clock += 86400000;
+        reply = () => ({ state: "manual-required" });
+        const tomorrow = await receipt();
+        assert.equal(tomorrow.summary.done, 0);
+        assert.equal(tomorrow.summary.pending, 8);
+        assert.equal(tomorrow.summary.failed, 0);
+        const waiting = Promise.withResolvers();
+        const late = Promise.withResolvers();
+        reply = () => { waiting.resolve(); return late.promise; };
+        const inFlight = receipt();
+        await waiting.promise;
+        clock += 86400000;
+        reply = () => ({ state: "manual-required" });
+        const next = receipt();
+        late.resolve({ state: "already-claimed" });
+        assert.equal((await inFlight).results.length, 0);
+        assert.equal((await next).summary.manual, 1, "do not coalesce checks across midnight");
+        assert.equal(row().state, "attempted");
+        assert.equal(hits.length, 0, "checkin query with auto=1 must never fan out");
+        ok("checkin: scoped read-only receipt reflects 8/9, 9/9 and a clean next day");
+      } finally {
+        globalThis.Date = RealDate;
+        unmount?.();
+        for (const stop of xhxStops) stop();
+        clearLoopback();
+        if (savedPort !== undefined) process.env.DSH_PORT = savedPort;
+        if (savedURL !== undefined) process.env.DSH_WEB_URL = savedURL;
+      }
     } finally {
       server.close();
       server.closeAllConnections();
