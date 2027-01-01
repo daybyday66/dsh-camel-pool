@@ -3,6 +3,34 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import "./check-workbuddy-cap.mjs";
 
+// Use the mounted provider here so the test also exercises its private, per-account credits request.
+async function checkRewardBalance(core, client, route) {
+  const { noteClaimOutcome } = await import("../lib/core/checkin.js");
+  const original = client.fetchCredits;
+  const old = Promise.withResolvers();
+  const only = [route.key];
+  let reads = 0;
+  client.fetchCredits = async () => ++reads === 1 ? old.promise : { total: 200 };
+  const pending = core.refreshPoolCredits({ only, force: true });
+  try {
+    for (let i = 0; !reads && i < 100; i++) await delay(10);
+    assert.equal(reads, 1);
+    noteClaimOutcome({ kind: route.kind, id: route.channelId }, { state: "claimed" });
+    const current = core.refreshPoolCredits({ only });
+    await delay(0);
+    old.resolve({ total: 100 });
+    await Promise.all([pending, current]);
+    assert.equal(reads, 2, "do not reuse a pre-check-in WorkBuddy query after a reward");
+    assert.equal(core.poolRouteCredits(route.key).remaining, 200);
+  } finally {
+    old.resolve({ total: 100 });
+    await pending;
+    client.fetchCredits = original;
+    core.invalidatePoolCredits(route.key);
+  }
+  console.log("[wb-checkin] post-reward credits supersede the in-flight account balance: PASS");
+}
+
 export async function checkWorkBuddyPricing(wb, core, proxy) {
   const hy = "hy4.1-flash", ds = "deepseek-v4.1-flash", glm = "glm-5.3-flash";
   const ids = [hy, ds, glm];
@@ -138,6 +166,7 @@ export async function checkWorkBuddyPricing(wb, core, proxy) {
     assert.equal(route().protectFreePrice, true);
     assert.equal(route().streamBodyError('data: {"code":500,"msg":"busy"}').kind, "upstream");
     assert.deepEqual(active(), ids);
+    await checkRewardBalance(core, client, route());
     const doc = await core.poolStatusDocument({ refresh: false });
     assert.deepEqual(doc.models.find(m => m.id === ds).freeRoutes, [route().key]);
     assert.ok(doc.pool.nextPriceChangeAt > clock && doc.pool.nextPriceChangeAt < end);
