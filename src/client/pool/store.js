@@ -83,6 +83,12 @@
 					for (const model of shared.doc.models) {
 						consider(model?.accessDenied);
 						consider(model?.contentPaused);
+						// 与冷却共用最近一次截止时间。响应仍是旧价格时，不再安排已过期的任务。
+						if (model?.freeUntil === undefined || !modelFreeNow(model, shared.at)) continue;
+						for (const end of [model.freeUntil, ...Object.values(model.freeRouteEnds || {})]) {
+							const left = toEpochMs(end) - shared.at;
+							if (left > 0 && left < first && left < 2147480000) first = left;
+						}
 					}
 				}
 				if (!Number.isFinite(first)) return;

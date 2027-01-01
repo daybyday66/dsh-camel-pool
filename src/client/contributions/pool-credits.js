@@ -3,6 +3,16 @@
 			const st = usePool(true);
 			const [view, setView] = react.useState('overview');
 			const inUsage = view === 'usage';
+			// Only an open model library needs frequent updates for newly announced offers.
+			react.useEffect(() => {
+				if (view !== 'models') return;
+				const check = () => {
+					if (document.visibilityState !== 'hidden' && Date.now() - snapshotShared().at >= 15000) void loadPool(false);
+				};
+				check();
+				const timer = setInterval(check, 20000);
+				return () => clearInterval(timer);
+			}, [view]);
 			const usagePane = usePoolUsage(inUsage, POLL_MS, REQUEST_TIMEOUT_MS);
 			const onClose = typeof props.onClose === 'function' ? props.onClose : () => {};
 			const doc = st.doc;

@@ -10,12 +10,12 @@
 				libOpenId, setLibOpenId, jumpToRoute,
 			} = navigation;
 			const libModels = view === 'models' && Array.isArray(doc?.models) ? doc.models : [];
-			const offerModels = libModels.filter((m) => m && (m.free === true || (m.freeUntil !== undefined && Date.parse(String(m.freeUntil)) > Date.now()))).slice(0, 12);
+			const offerModels = libModels.filter(m => modelFreeNow(m, nowMs)).slice(0, 12);
 			const offersList = offerModels.length === 0 || libQuery || modelRoute || libFilter !== 'all' ? null : h('div', { className: 'dcp-offers' },
 				h('span', { className: 'dcp-offers__label' }, t('modelOffers')),
 				offerModels.map((m, i) => {
 					const left = freeLeft(m.freeUntil);
-					const sub = left !== '' ? t('freeLeft', left) : (m && m.freeLabel ? String(m.freeLabel) : t('freeNow'));
+					const sub = left !== '' ? t('freeLeft', left) : (m.freeLabel ? String(m.freeLabel) : t('libFree'));
 					return h('button', {
 						type: 'button', onClick: () => { setLibQuery(String(m.id || m.name)); setLibOpenId(String(m.id || '')); },
 						className: 'dcp-offers__chip', key: String((m && m.id) || '') + ':' + i,
@@ -30,7 +30,7 @@
 			const libFiltered = libModels.filter((m) => {
 			if (!m) return false;
 			if (modelRoute && !m.routes?.includes(modelRoute)) return false;
-			if (libFilter === 'free' && m.free !== true && !(Date.parse(m.freeUntil) > nowMs)) return false;
+			if (libFilter === 'free' && !modelFreeNow(m, nowMs, modelRoute)) return false;
 			if (libFilter === 'reasoning' && m.reasoning !== true) return false;
 			if (libQ === '') return true;
 			const hay = (String(m.baseName || '') + ' ' + String(m.name || '') + ' ' + String(m.id || '') + ' ' + (Array.isArray(m.channelLabels) ? m.channelLabels.join(' ') : '')).toLowerCase();
@@ -47,6 +47,7 @@
 				const refusedList = Array.isArray(m.contentPaused) ? m.contentPaused : [];
 				const limited = new Set([...deniedList, ...refusedList].map(item => item?.key).filter(Boolean)).size;
 				const rateN = m.rate !== undefined ? Number(m.rate) : NaN;
+				const free = modelFreeNow(m, nowMs, modelRoute);
 				const isOpen = libOpenId === mId && mId !== '';
 				const attempts = isOpen && Array.isArray(m.attemptOrder) ? m.attemptOrder : null;
 				const shownRoutes = attempts ? attempts.concat(cRoutes.filter((k) => !attempts.includes(k))) : cRoutes;
@@ -54,6 +55,8 @@
 				const ctxK = Number(m.contextWindow) > 0 ? Math.round(Number(m.contextWindow) / 1000) : 0;
 				const chips = !isOpen ? null : (shownRoutes.length > 0 ? shownRoutes : labels).map((rk, rkIdx) => {
 					const rkStr = String(rk);
+					// 旧宿主只提供合并结果，不能凭组级免费标记推断每条路由的价格。
+					const routeFree = Array.isArray(m.freeRoutes) && modelFreeNow(m, nowMs, rkStr);
 					const isLatch = activeLatch !== '' && rkStr === activeLatch;
 					const breaker = brokenByKey.get(rkStr);
 					const denied = deniedList.find(item => item?.key === rkStr);
@@ -71,7 +74,7 @@
 						...(go ? { type: 'button', onClick: () => jumpToRoute(rkStr), title: t('routeJump', { name: routeNameByKey.get(rkStr) }) } : {}),
 						key: rkStr + ':' + rkIdx,
 						className: 'dcp-lib__chip' + (cooling || refused || reason || winWait > 0 ? ' dcp-lib__chip--off' : (isLatch ? ' dcp-lib__chip--latch' : '')) + (go ? ' dcp-lib__chip--go' : ''),
-					}, prefix + (routeNameByKey.get(rkStr) || rkStr), state ? ' · ' + state : '',
+					}, prefix + (routeNameByKey.get(rkStr) || rkStr), routeFree ? ' · ' + t('libFree') : '', state ? ' · ' + state : '',
 					(cooling || refused) && pause?.leftMs > 0 ? h(BreakerCountdown, { leftMs: pause.leftMs, fetchedAt: st.at }) : (winWait > 0 ? h(BreakerCountdown, { leftMs: winWait, fetchedAt: st.at }) : null),
 					isLatch ? ' · ' + t('libLatch') : '');
 				});
@@ -82,12 +85,12 @@
 					},
 					h('span', { className: 'dcp-lib__rank' }, String(i + 1)),
 					h('div', { className: 'dcp-lib__main' },
-						h('div', { className: 'dcp-lib__name', title: String(m.routeName || nm) }, nm),
+						h('div', { className: 'dcp-lib__name', title: m.free && !free ? nm : String(m.routeName || nm) }, nm),
 						(showRoutesOn || !mergeOn || m.unmerged === true) && labels.length > 0
 							? h('div', { className: 'dcp-lib__src' }, labels.map(String).join(' · ')) : null),
 					h('div', { className: 'dcp-lib__tags' },
 						limited > 0 ? h('span', { className: 'dcp-tag dcp-tag--warn' }, t('libLimited', { count: limited })) : null,
-						m.free === true ? h('span', { className: 'dcp-tag dcp-tag--ok' }, t('libFree')) : null,
+						free ? h('span', { className: 'dcp-tag dcp-tag--ok' }, t('libFree')) : null,
 						Number.isFinite(rateN) && rateN > 0 ? h('span', { className: 'dcp-lib__rate', title: t('rateTitle') }, t('rate', { value: fmt(rateN) })) : null),
 					chevron(isOpen)),
 					mId ? h('button', { type: 'button', className: 'dcp-iconbtn dcp-copy-id', title: t('modelIdCopy'),

@@ -349,6 +349,52 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   result = doc;
   await reloadStatus();
   ok("更新后的正常快照撤销旧冷却任务", timers().length === 0);
+  const freeUntil = new Date(now + 6000).toISOString();
+  result = { ...doc, models: [
+    { id: "free-base", free: true, rate: 0 },
+    { id: "flash-a", free: true, rate: 0, freeUntil, routes: ["alpha", "beta"], freeRoutes: ["beta"] },
+    { id: "flash-b", free: true, rate: 0, freeUntil },
+    { id: "paid", free: false, rate: 0.1, freeUntil },
+    { id: "future", free: true, rate: 0, freeFrom: new Date(now + 60000).toISOString() },
+  ] };
+  await reloadStatus();
+  const offers = () => byClass(draw(), "dcp-offers__chip");
+  ok("只有生效中的免费模型上榜，两个同时到期的模型共用一个任务",
+    offers().length === 3 && textOf(offers()).includes("flash-a") && timers().length === 1);
+  const flashRow = () => byClass(draw(), "dcp-lib__row").find(row => textOf(row).includes("flash-a"));
+  flashRow().props.onClick();
+  ok("混合价格的模型只在明确免费的路由后标注免费",
+    byClass(draw(), "dcp-lib__chip").map(textOf).join(",") === "alpha,beta · 免费");
+  const selectRoute = key => {
+    tab("overview");
+    const header = byClass(draw(), "dcp-route-card__top").find(row => textOf(row).includes(key));
+    if (header.props["aria-expanded"] !== "true") header.props.onClick();
+    button("查看模型").props.onClick();
+  };
+  selectRoute("alpha");
+  ok("筛到付费路由时不显示同名模型的免费标记", flashRow() && !textOf(flashRow()).includes("免费"));
+  button("免费").props.onClick();
+  ok("单路免费筛选排除付费候选", !flashRow());
+  selectRoute("beta");
+  button("免费").props.onClick();
+  ok("单路免费筛选保留免费候选", textOf(flashRow()).includes("免费"));
+  button("全部").props.onClick();
+  nodes(draw()).find(n => n.props?.["aria-label"] === "清除筛选").props.onClick();
+  await expire(); // 接口仍返回带旧免费标记的同一份快照
+  ok("过期只刷新一次，保留基础零倍率，不重复调度过期快照",
+    calls.join(",") === "/plugins/dsh-pool/status" && !timers().length &&
+    offers().length === 1 && textOf(offers()).includes("free-base"));
+  button("免费").props.onClick();
+  ok("免费筛选与限免列表使用相同的时段判断",
+    byClass(draw(), "dcp-lib__row").length === 1 && textOf(byClass(draw(), "dcp-lib__row")).includes("free-base"));
+  button("全部").props.onClick();
+  tab("overview");
+  sandbox.navigator.clipboard.writeText = async text => written.push(text);
+  nodes(draw()).find(n => n.type === "button" && ["复制摘要", "已复制"].includes(textOf(n))).props.onClick();
+  await tick();
+  ok("摘要不把过期限免继续显示为免费或零倍率",
+    written.at(-1).includes("free-base [免费]") && !written.at(-1).includes("* flash-") &&
+    !/flash-[ab] (?:\[免费\]|0×)/.test(written.at(-1)));
   result = { ...doc, credits: { total: 0, accounts: [] }, pool: { routes: [
     { key: "unknown", creditsUnknown: true, remaining: 0, includedInTotal: false },
     { key: "error", error: "offline", remaining: 0, includedInTotal: false },
@@ -569,7 +615,7 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   sandbox.window.innerWidth = 1280;
   sandbox.window.innerHeight = 860;
   const benchDoc = {
-    provider: "dsh-pool", patch: "ux-v97",
+    provider: "dsh-pool", patch: "ux-v98",
     credits: { total: 1500, accounts: [
       { route: "alpha", packageName: "Alpha 签到包", remain: 100, size: 100, endTimeMs: now + 3600_000 },
       { route: "beta", packageName: "Beta 月包", remain: 1400, size: 2000, endTimeMs: now + 20 * 86400_000 },
@@ -654,12 +700,12 @@ export async function checkPanelActions({ sandbox, reactMock, render, renderComp
   tab("detail");
   ok("点击顶层设置页签默认落到偏好设置", byClass(draw(), "dcp-switch--aux").length > 0 &&
     byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "false");
-  ok("设置页页脚显示当前响应内核标记 ux-v97", textOf(byClass(draw(), "dcp-note")).includes("内核 ux-v97"));
+  ok("设置页页脚显示当前响应内核标记 ux-v98", textOf(byClass(draw(), "dcp-note")).includes("内核 ux-v98"));
   const benchCopyBtn = nodes(draw()).find(n => n.type === "button" && ["复制摘要", "已复制"].includes(textOf(n)));
   ok("工作台提供复制摘要按钮", !!benchCopyBtn);
   benchCopyBtn.props.onClick();
   await tick();
-  ok("工作台复制摘要与设置页同源显示内核 ux-v97", String(written.at(-1) || "").includes("内核 ux-v97"));
+  ok("工作台复制摘要与设置页同源显示内核 ux-v98", String(written.at(-1) || "").includes("内核 ux-v98"));
   byClass(draw(), "dcp-packages-tab")[0].props.onClick();
   ok("点击积分包子页签切换回积分包明细", byClass(draw(), "dcp-packages-tab")[0]?.props["aria-pressed"] === "true");
   // 8. / 快捷键聚焦搜索框；Escape 清空非空搜索词而不关闭面板

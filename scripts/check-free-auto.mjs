@@ -199,6 +199,8 @@ try {
   proxy = pool.createPoolProxy({ readPreferences: () => ({ poolEnabled: true }) });
   await proxy.ready;
   await loopback(pool, core, proxy);
+  const { checkWorkBuddyPricing } = await import("./check-workbuddy-pricing.mjs");
+  await checkWorkBuddyPricing(await import("../lib/providers/workbuddy/index.js"), core, proxy);
   (await import("../lib/shared/usage.js")).flushUsage();
 } finally {
   proxy?.close();

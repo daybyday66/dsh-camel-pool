@@ -21,9 +21,10 @@
 		}
 		}
 		const allModels = Array.isArray(s.models) ? s.models : [];
+		const now = Date.now();
 		for (const m of allModels) {
-		if (m && (m.free === true || (m.freeUntil !== undefined && Date.parse(String(m.freeUntil)) > Date.now()))) {
-		lines.push('  * ' + String((m.name || m.id) || '?') + '  ' + (m.freeUntil !== undefined ? t('freeUntil', { time: clockIso(m.freeUntil) }) : t('freeNow')));
+		if (modelFreeNow(m, now)) {
+		lines.push('  * ' + String((m.name || m.id) || '?') + '  ' + (m.freeUntil !== undefined ? t('freeUntil', { time: clockIso(m.freeUntil) }) : (m.freeLabel || t('libFree'))));
 		}
 		}
 		lines.push('');
@@ -31,7 +32,7 @@
 		for (let li = 0; li < allModels.length; li++) {
 		const lm = allModels[li];
 		const ln = String((lm && lm.name) || (lm && lm.id) || '?');
-		const lt = (lm && lm.free === true) ? ' [' + t('libFree') + ']' : (lm && lm.rate !== undefined ? ' ' + t('rate', { value: fmt(lm.rate) }) : '');
+		const lt = modelFreeNow(lm, now) ? ' [' + t('libFree') + ']' : (lm?.rate > 0 ? ' ' + t('rate', { value: fmt(lm.rate) }) : '');
 		lines.push('  ' + String(li + 1) + '. ' + ln + lt);
 		}
 		lines.push(t('patch', { patch: String(s.patch || '-') }) + ' · ' + t('fetchedAt', { time: clock(at) }));

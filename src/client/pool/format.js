@@ -82,8 +82,16 @@
 		const shortRoute = r.includes(':') ? r.split(':').pop() : r;
 		return { badge: shortRoute, name: p || shortRoute || ('account ' + (idx + 1)), full: [r, p].filter(Boolean).join(' · ') };
 		}
+		// 刷新失败时面板仍保留上次快照。旧的免费标记不能越过活动截止时间。
+		function modelFreeNow(model, now, routeKey) {
+			return model?.free === true && (model.rate === undefined || model.rate === 0) &&
+				(!routeKey || !Array.isArray(model.freeRoutes) || model.freeRoutes.includes(routeKey)) &&
+				(!routeKey || !model.freeRouteEnds?.[routeKey] || now < toEpochMs(model.freeRouteEnds[routeKey])) &&
+				(model.freeFrom === undefined || toEpochMs(model.freeFrom) <= now) &&
+				(model.freeUntil === undefined || now < toEpochMs(model.freeUntil));
+		}
 		function freeLeft(v) {
-		const ms = Date.parse(String(v || ''));
+		const ms = toEpochMs(v);
 		if (!Number.isFinite(ms)) return '';
 		const diff = ms - Date.now();
 		if (diff <= 0) return '';

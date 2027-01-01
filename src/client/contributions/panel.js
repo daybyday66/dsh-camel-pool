@@ -283,13 +283,20 @@
 					} else {
 						const added = Array.isArray(body?.added) ? body.added : [];
 						const effortChanged = Array.isArray(body?.efforts?.changed) ? body.efforts.changed : [];
-						if (added.length > 0) {
-							showNote({ tone: "ok", text: t("refreshAdded", { count: String(added.length), names: added.slice(0, 6).join(", ") + (added.length > 6 ? "…" : "") }) });
-						} else if (effortChanged.length > 0) {
-							showNote({ tone: "ok", text: t("refreshEfforts", { count: String(effortChanged.length) }) });
-						} else {
-							showNote({ tone: "muted", text: t("refreshCurrent", { count: String(body?.count ?? "") }) });
+						const prices = Array.isArray(body?.pricing?.changed) ? body.pricing.changed : [];
+						const notes = [];
+						if (prices.length > 0) {
+							const rate = value => Number.isFinite(value) && value >= 0 ? value + "×" : "—";
+							const changes = prices.slice(0, 3).map(item => item.id + " " + rate(item.from) + " → " + rate(item.to));
+							notes.push(t("refreshPricing", { count: String(prices.length), changes: changes.join(", ") + (prices.length > 3 ? "…" : "") }));
 						}
+						if (added.length > 0) {
+							notes.push(t("refreshAdded", { count: String(added.length), names: added.slice(0, 6).join(", ") + (added.length > 6 ? "…" : "") }));
+						} else if (effortChanged.length > 0) {
+							notes.push(t("refreshEfforts", { count: String(effortChanged.length) }));
+						}
+						showNote(notes.length ? { tone: "ok", text: notes.join(" · ") }
+							: { tone: "muted", text: t("refreshCurrent", { count: String(body?.count ?? "") }) });
 						onUpdated?.();
 					}
 				} catch (error) {
@@ -1254,6 +1261,7 @@
 			refreshBusy: "更新中…",
 			refreshAdded: "新增 {count} 个模型，已自动勾选：{names}",
 			refreshEfforts: "{count} 个模型的思考档位已更新",
+			refreshPricing: "{count} 个模型的倍率已更新 · {changes}",
 			refreshCurrent: "已是最新（{count} 个模型）",
 			refreshFailed: "更新失败",
 			refresh: "刷新",
@@ -1382,6 +1390,7 @@
 			refreshBusy: "Updating…",
 			refreshAdded: "{count} new model(s), auto-enabled: {names}",
 			refreshEfforts: "Thinking levels updated for {count} model(s)",
+			refreshPricing: "Updated rates for {count} model(s) · {changes}",
 			refreshCurrent: "Up to date ({count} models)",
 			refreshFailed: "Update failed",
 			refresh: "Refresh",
